@@ -307,6 +307,16 @@ small{color:#aeb0b9}footer{max-width:1120px;margin:28px auto;padding:0 18px 30px
   </div>
 </section>
 </section>
+<section class="panel">
+ <div class="top"><strong>Publishing center</strong><span class="badge">Manual upload · account authorisation not connected</span></div>
+ <p class="meta">Your finished MP4 stays on your device. Download it first, then use the official upload page. REELBOT will not post anything automatically.</p>
+ <div class="controls">
+  <a href="https://studio.youtube.com/" target="_blank" rel="noopener noreferrer">YouTube Studio ↗</a>
+  <a href="https://www.tiktok.com/upload" target="_blank" rel="noopener noreferrer">TikTok Upload ↗</a>
+  <a href="https://www.instagram.com/" target="_blank" rel="noopener noreferrer">Instagram ↗</a>
+ </div>
+ <div class="meta">Before posting: check creator permission and attribution, music rights, privacy, platform rules, caption, visibility and final video playback. Instagram Reels automatic publishing needs a publicly accessible video URL; this zero-cloud-storage version does not upload your video to a hosting service.</div>
+</section>
 </main><footer>REELBOT AI · Human approval required · No automatic downloading or publishing · Creator attribution and watermarks must be preserved.</footer>
 <script>
 const $=id=>document.getElementById(id);let items=[];
