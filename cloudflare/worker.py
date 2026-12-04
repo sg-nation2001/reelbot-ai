@@ -300,7 +300,7 @@ small{color:#aeb0b9}footer{max-width:1120px;margin:28px auto;padding:0 18px 30px
   <div class="studio-box">
     <h2>9:16 preview</h2>
     <canvas id="studioCanvas" width="720" height="1280"></canvas>
-    <div class="studio-help">The export renders a vertical video with your headline, caption and creator credit. Audio is included when the browser and source allow it. Export is WebM; MP4 conversion is not built into this free browser editor.</div>
+    <div class="studio-help">The export renders a vertical video with your headline, caption, creator credit and timed SRT subtitles. Trim clips, mix one background audio track, and choose fades or hard cuts. Export WebM, then optionally convert locally to H.264/AAC MP4 with FFmpeg.wasm (up to 120 MB input; first load is large).</div>
     <video id="studioVideo" class="hidden" playsinline></video><audio id="studioMusic" class="hidden"></audio>
     <div class="studio-fields"><label><input id="studioRights" type="checkbox"> I own these clips or have verified permission and licence terms for reuse.</label></div>
     <a id="studioDownload" class="hidden" download="reelbot-short.webm">Download finished Short</a>
