@@ -351,8 +351,18 @@ footer{max-width:1160px;margin:32px auto;padding:0 20px 34px;color:#858b8b;font-
       <label>Music volume <input id="studioMusicVolume" type="range" min="0" max="100" value="25"></label>
       <label>Timed subtitles (.srt)<input id="studioSubtitleFile" type="file" accept=".srt,text/plain"></label>
       <label>Clip transition <select id="studioTransition"><option value="fade">Fade to black</option><option value="cut">Hard cut</option></select></label>
+      <label>Canvas format <select id="studioRatio"><option value="9:16">Vertical 9:16 · Shorts/Reels</option><option value="1:1">Square 1:1</option><option value="16:9">Landscape 16:9</option></select></label>
+      <label>Video framing <select id="studioFit"><option value="cover">Fill frame (crop edges)</option><option value="contain">Fit entire video</option></select></label>
+      <label>Playback speed <select id="studioSpeed"><option value="0.5">0.5× slow</option><option value="0.75">0.75×</option><option value="1" selected>1× normal</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2× fast</option></select></label>
+      <label>Brightness <input id="studioBrightness" type="range" min="50" max="150" value="100"></label>
+      <label>Contrast <input id="studioContrast" type="range" min="50" max="150" value="100"></label>
+      <label>Saturation <input id="studioSaturation" type="range" min="0" max="200" value="100"></label>
+      <label>Text size <input id="studioTextSize" type="range" min="28" max="72" value="48"></label>
+      <label>Text colour <select id="studioTextColor"><option value="#ffffff">White</option><option value="#ffb36b">Warm orange</option><option value="#fff176">Yellow</option><option value="#b8e6ff">Ice blue</option></select></label>
     </div>
     <div class="row"><strong>Timeline</strong><span id="sceneCount" class="badge">0 clips</span></div>
+    <div class="studio-actions" style="margin:10px 0"><button id="studioPreviewPlay">Play preview</button><button id="studioPreviewStop">Stop preview</button><button id="studioPreviewNext">Next clip</button></div>
+    <div class="studio-help">Arrange clips in order. Use the up/down controls on each clip. Start and end values are seconds.</div>
     <div id="studioScenes" class="meta"><div class="empty">Add a video to begin.</div></div>
     <div class="studio-actions" style="margin-top:14px"><button id="studioClear">Clear timeline</button><button id="studioExport" class="primary">Export Short (WebM)</button><button id="studioMp4">Convert last export to MP4</button></div>
     <div id="studioStatus" class="studio-status">Ready. Add at least one video.</div>
@@ -360,6 +370,7 @@ footer{max-width:1160px;margin:32px auto;padding:0 20px 34px;color:#858b8b;font-
   <div class="studio-box">
     <h2>9:16 preview</h2>
     <canvas id="studioCanvas" width="720" height="1280"></canvas>
+    <div class="studio-help">Live preview · Changes update the frame and are applied during export.</div>
     <div class="studio-help">The export renders a vertical video with your headline, caption, creator credit and timed SRT subtitles. Trim clip start/end points, mix up to four background audio tracks, and choose fades or hard cuts. Export WebM, then optionally convert locally to H.264/AAC MP4 with FFmpeg.wasm (up to 120 MB input; first load is large).</div>
     <video id="studioVideo" class="hidden" playsinline></video><audio id="studioMusic" class="hidden"></audio>
     <div class="studio-fields"><label><input id="studioRights" type="checkbox"> I own these clips or have verified permission and licence terms for reuse.</label></div>
@@ -425,16 +436,20 @@ function drawStudioFrame(){
  studioCtx.fillStyle="#08090c";studioCtx.fillRect(0,0,w,h);
  if(studioVideo.readyState>=2){
   const vw=studioVideo.videoWidth||16,vh=studioVideo.videoHeight||9;
-  const scale=Math.max(w/vw,h/vh),dw=vw*scale,dh=vh*scale;
+  const fit=$("studioFit")?$("studioFit").value:"cover";
+  const scale=fit==="contain"?Math.min(w/vw,h/vh):Math.max(w/vw,h/vh),dw=vw*scale,dh=vh*scale;
+  studioCtx.save();
+  studioCtx.filter="brightness("+($("studioBrightness")?.value||100)+"%) contrast("+($("studioContrast")?.value||100)+"%) saturate("+($("studioSaturation")?.value||100)+"%)";
   studioCtx.drawImage(studioVideo,(w-dw)/2,(h-dh)/2,dw,dh);
+  studioCtx.restore();
  }
  if(studioFadeAlpha>0){studioCtx.fillStyle="rgba(0,0,0,"+Math.min(1,studioFadeAlpha)+")";studioCtx.fillRect(0,0,w,h)}
  const projectTime=studioTimelineOffset+Math.max(0,studioVideo.currentTime-studioClipStart);
  const activeCue=studioSubtitleCues.find(c=>projectTime>=c.start&&projectTime<=c.end);
  const top=$("studioTop").value.trim(),caption=activeCue?activeCue.text:$("studioCaption").value.trim(),credit=$("studioCredit").value.trim();
  studioCtx.textAlign="center";studioCtx.lineJoin="round";
- if(top){studioCtx.font="bold 48px Arial";studioCtx.lineWidth=8;studioCtx.strokeStyle="#000";studioCtx.fillStyle="#fff";studioCtx.strokeText(top,w/2,105,w-70);studioCtx.fillText(top,w/2,105,w-70)}
- if(caption){studioCtx.font="bold 43px Arial";studioCtx.lineWidth=9;studioCtx.strokeStyle="#000";studioCtx.fillStyle="#fff";const words=caption.split(/\s+/);let lines=[],line="";for(const word of words){const test=line?line+" "+word:word;if(studioCtx.measureText(test).width>w-90&&line){lines.push(line);line=word}else line=test}if(line)lines.push(line);lines.slice(0,3).forEach((t,i)=>{const y=h-235+(i*54);studioCtx.strokeText(t,w/2,y,w-80);studioCtx.fillText(t,w/2,y,w-80)})}
+ if(top){studioCtx.font="bold "+($("studioTextSize")?.value||48)+"px Arial";studioCtx.lineWidth=8;studioCtx.strokeStyle="#000";studioCtx.fillStyle=$("studioTextColor")?.value||"#fff";studioCtx.strokeText(top,w/2,105,w-70);studioCtx.fillText(top,w/2,105,w-70)}
+ if(caption){studioCtx.font="bold "+Math.round(Number($("studioTextSize")?.value||48)*0.9)+"px Arial";studioCtx.lineWidth=9;studioCtx.strokeStyle="#000";studioCtx.fillStyle=$("studioTextColor")?.value||"#fff";const words=caption.split(/\s+/);let lines=[],line="";for(const word of words){const test=line?line+" "+word:word;if(studioCtx.measureText(test).width>w-90&&line){lines.push(line);line=word}else line=test}if(line)lines.push(line);lines.slice(0,3).forEach((t,i)=>{const y=h-235+(i*54);studioCtx.strokeText(t,w/2,y,w-80);studioCtx.fillText(t,w/2,y,w-80)})}
  if(credit){studioCtx.font="24px Arial";studioCtx.lineWidth=5;studioCtx.strokeStyle="#000";studioCtx.fillStyle="#fff";studioCtx.strokeText("Credit: "+credit,w/2,h-75,w-60);studioCtx.fillText("Credit: "+credit,w/2,h-75,w-60)}
  studioCtx.textAlign="right";studioCtx.font="bold 22px Arial";studioCtx.lineWidth=4;studioCtx.strokeStyle="#000";studioCtx.fillStyle="#ff8a32";studioCtx.strokeText("REELBOT AI",w-28,42);studioCtx.fillText("REELBOT AI",w-28,42);
 }
@@ -449,8 +464,10 @@ function renderStudioScenes(){
  const end=document.createElement("input");end.type="number";end.min="0";end.step="0.1";end.value=scene.end||"";end.placeholder="End";end.title="End seconds";end.style.width="78px";
  start.addEventListener("change",()=>{scene.start=Math.max(0,Number(start.value)||0)});
  end.addEventListener("change",()=>{scene.end=Math.max(0,Number(end.value)||0)});
+ const up=document.createElement("button");up.textContent="↑";up.title="Move clip earlier";up.disabled=i===0;up.addEventListener("click",()=>{[studioScenes[i-1],studioScenes[i]]=[studioScenes[i],studioScenes[i-1]];renderStudioScenes()});
+ const down=document.createElement("button");down.textContent="↓";down.title="Move clip later";down.disabled=i===studioScenes.length-1;down.addEventListener("click",()=>{[studioScenes[i+1],studioScenes[i]]=[studioScenes[i],studioScenes[i+1]];renderStudioScenes()});
  const remove=document.createElement("button");remove.textContent="Remove";remove.addEventListener("click",()=>{if(scene.ownedUrl)URL.revokeObjectURL(scene.url);studioScenes.splice(i,1);renderStudioScenes();drawStudioFrame()});
- row.append(label,start,end,remove);root.append(row)
+ row.append(label,start,end,up,down,remove);root.append(row)
 });
 }
 $("studioFiles").addEventListener("change",e=>{
@@ -464,7 +481,12 @@ $("studioFiles").addEventListener("change",e=>{
  if(studioScenes.length){studioVideo.src=studioScenes[0].url;studioVideo.load();studioVideo.onloadeddata=drawStudioFrame;studioStatus("Videos added. Check reuse rights, then export.")}
  e.target.value="";
 });
-["studioTop","studioCaption","studioCredit"].forEach(id=>$(id).addEventListener("input",drawStudioFrame));
+["studioTop","studioCaption","studioCredit","studioBrightness","studioContrast","studioSaturation","studioTextSize","studioTextColor","studioFit"].forEach(id=>$(id).addEventListener("input",drawStudioFrame));
+["studioTextColor","studioFit"].forEach(id=>$(id).addEventListener("change",drawStudioFrame));
+$("studioRatio").addEventListener("change",()=>{const ratio=$("studioRatio").value;if(ratio==="9:16"){studioCanvas.width=720;studioCanvas.height=1280}else if(ratio==="1:1"){studioCanvas.width=1080;studioCanvas.height=1080}else{studioCanvas.width=1280;studioCanvas.height=720}drawStudioFrame()});
+$("studioPreviewPlay").addEventListener("click",async()=>{if(!studioScenes.length){studioStatus("Add a clip first.");return}try{await waitForVideo(studioScenes[0].url);studioVideo.currentTime=Math.max(0,Number(studioScenes[0].start)||0);studioVideo.playbackRate=Number($("studioSpeed").value)||1;await studioVideo.play();studioStatus("Preview playing. Export uses the full ordered timeline.")}catch(e){studioStatus("Preview error: "+e.message)}});
+$("studioPreviewStop").addEventListener("click",()=>{studioVideo.pause();studioVideo.currentTime=0;drawStudioFrame()});
+$("studioPreviewNext").addEventListener("click",async()=>{if(!studioScenes.length)return;const index=Math.max(0,studioScenes.findIndex(s=>s.url===studioVideo.currentSrc||s.url===studioVideo.src));const next=(index+1)%studioScenes.length;try{await waitForVideo(studioScenes[next].url);studioVideo.currentTime=Math.max(0,Number(studioScenes[next].start)||0);drawStudioFrame()}catch(e){studioStatus(e.message)}});
 $("studioMusicFile").addEventListener("change",e=>{
  const files=Array.from(e.target.files||[]).filter(file=>file.type.startsWith("audio/"));
  if(studioMusicTracks.length+files.length>4){studioStatus("Use up to 4 audio tracks per Short.");e.target.value="";return}
@@ -504,6 +526,7 @@ $("studioExport").addEventListener("click",async()=>{
    await waitForVideo(scene.url);
    studioClipStart=Math.min(Math.max(0,Number(scene.start)||0),Math.max(0,studioVideo.duration-0.1));
    studioClipEnd=Number(scene.end)>studioClipStart?Math.min(Number(scene.end),studioVideo.duration):studioVideo.duration;
+   studioVideo.playbackRate=Number($("studioSpeed").value)||1;
    if(!Number.isFinite(studioClipEnd)||studioClipEnd<=studioClipStart)throw new Error("Clip "+(i+1)+" has an invalid end time.");
    studioTimelineOffset=projectOffset;
    if(Math.abs(studioVideo.currentTime-studioClipStart)>0.05){
