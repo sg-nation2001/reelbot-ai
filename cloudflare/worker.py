@@ -35,18 +35,20 @@ def _value(metadata, key):
     return item.get("value") if isinstance(item, dict) else None
 
 def _license(name):
-    normalized = (name or "").lower().replace(" ", "").replace("-", "").replace("_", "")
-    if not name:
+    """Conservative label triage; never treat a label as legal clearance."""
+    normalized = "".join(ch for ch in (name or "").lower() if ch.isalnum())
+    if not normalized:
         return "rejected", "No explicit licence found."
-    if any(term in normalized for term in ("bync", "bynd", "noncommercial", "noderivatives")):
-        return "rejected", "NonCommercial or NoDerivatives terms are incompatible with this workflow."
-    if "cc0" in normalized or "publicdomain" in normalized:
-        return "eligible_for_human_review", "CC0/Public Domain indication found; verify source record and all third-party rights."
-    if "bysa" in normalized:
-        return "eligible_for_human_review", "Attribution and ShareAlike obligations apply; verify exact version and compliance."
-    if "ccby" in normalized or "creativecommonsattribution" in normalized or "attribution" in normalized:
-        return "eligible_for_human_review", "Attribution required; verify exact licence version and source evidence."
-    return "rejected", "Licence is unknown or not on the allowlist."
+    # Reject restrictive Creative Commons terms before considering any allowlist.
+    if any(term in normalized for term in ("bync", "bynd", "noncommercial", "noderivatives", "ccbynd", "ccbync")):
+        return "rejected", "NonCommercial or NoDerivatives terms are not accepted."
+    if normalized in ("cc0", "cc01", "cczero", "publicdomain", "publicdomainmark", "publicdomaindedication"):
+        return "eligible_for_human_review", "CC0/Public Domain label found. Verify the original source record and all third-party rights."
+    if normalized in ("ccbysa", "ccbysa10", "ccbysa20", "ccbysa25", "ccbysa30", "ccbysa40"):
+        return "eligible_for_human_review", "CC BY-SA label found. Attribution and ShareAlike obligations apply; verify the exact licence and compliance."
+    if normalized in ("ccby", "ccby10", "ccby20", "ccby25", "ccby30", "ccby40"):
+        return "eligible_for_human_review", "CC BY label found. Attribution is required; verify the exact licence and source evidence."
+    return "rejected", "Licence label is unknown or not on the strict allowlist."
 
 async def _search_commons(terms, limit):
     params = {
@@ -187,6 +189,16 @@ $("queueItems").addEventListener("click",async e=>{const b=e.target.closest("but
 
 const studioScenes=[];
 const studioVideo=$("studioVideo"),studioCanvas=$("studioCanvas"),studioCtx=studioCanvas.getContext("2d");
+let studioAudioContext=null,studioAudioSource=null,studioAudioDestination=null,studioDownloadUrl=null;
+function getStudioAudioTrack(){
+ if(!studioAudioContext){
+  studioAudioContext=new AudioContext();
+  studioAudioSource=studioAudioContext.createMediaElementSource(studioVideo);
+  studioAudioDestination=studioAudioContext.createMediaStreamDestination();
+  studioAudioSource.connect(studioAudioContext.destination);
+ }
+ return studioAudioDestination.stream.getAudioTracks()[0]||null;
+}
 function studioStatus(message){$("studioStatus").textContent=message}
 function drawStudioFrame(){
  const w=studioCanvas.width,h=studioCanvas.height;
@@ -225,7 +237,7 @@ $("studioExport").addEventListener("click",async()=>{
  let recorder,raf=0,audioContext;
  try{
   const stream=studioCanvas.captureStream(30);
-  try{audioContext=new AudioContext();await audioContext.resume();const audioSource=audioContext.createMediaElementSource(studioVideo);const audioOut=audioContext.createMediaStreamDestination();audioSource.connect(audioContext.destination);audioSource.connect(audioOut);audioOut.stream.getAudioTracks().forEach(t=>stream.addTrack(t))}catch(e){}
+  try{if(!studioAudioContext)studioAudioContext=new AudioContext();await studioAudioContext.resume();const audioTrack=getStudioAudioTrack();if(audioTrack)stream.addTrack(audioTrack)}catch(e){studioStatus("Audio capture unavailable; exporting video without audio.")}
   const chunks=[];recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:5000000});
   const stopped=new Promise((resolve,reject)=>{recorder.onstop=resolve;recorder.onerror=()=>reject(new Error("The browser stopped recording unexpectedly."))});
   recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
@@ -243,7 +255,7 @@ $("studioExport").addEventListener("click",async()=>{
    });
   }
   recorder.stop();await stopped;
-  const blob=new Blob(chunks,{type:mime});const url=URL.createObjectURL(blob);const link=$("studioDownload");link.href=url;link.download="reelbot-short.webm";link.textContent="Download finished Short ("+(blob.size/1048576).toFixed(1)+" MB)";link.classList.remove("hidden");studioStatus("Export complete. Download your finished vertical Short.");
+  const blob=new Blob(chunks,{type:mime});if(!blob.size)throw new Error("The browser produced an empty video file.");if(studioDownloadUrl)URL.revokeObjectURL(studioDownloadUrl);studioDownloadUrl=URL.createObjectURL(blob);const link=$("studioDownload");link.href=studioDownloadUrl;link.download="reelbot-short.webm";link.textContent="Download finished Short ("+(blob.size/1048576).toFixed(1)+" MB)";link.classList.remove("hidden");studioStatus("Export complete. Download your finished vertical Short.");
  }catch(err){if(recorder&&recorder.state!=="inactive")recorder.stop();studioStatus("Export failed: "+err.message)}
  finally{cancelAnimationFrame(raf);studioVideo.pause();if(audioContext)await audioContext.close().catch(()=>{});button.disabled=false;drawStudioFrame()}
 });
@@ -331,11 +343,22 @@ class Default(WorkerEntrypoint):
                     if parsed_source.scheme != "https" or parsed_source.hostname != "commons.wikimedia.org":
                         return _json({"error": "Only Wikimedia Commons source pages can be saved"}, 400)
                     category = str(item.get("category", "uncategorized"))[:80]
+                    media_url = str(item.get("media_url", ""))[:2000]
+                    parsed_media = urlparse(media_url)
+                    if parsed_media.scheme != "https" or parsed_media.hostname not in ("upload.wikimedia.org", "commons.wikimedia.org"):
+                        return _json({"error": "Only HTTPS Wikimedia media URLs can be saved"}, 400)
+                    license_name = str(item.get("license_name", ""))[:200]
+                    license_status, license_reason = _license(license_name)
+                    license_url = str(item.get("license_url", ""))[:2000]
+                    if license_url:
+                        parsed_license = urlparse(license_url)
+                        if parsed_license.scheme != "https" or parsed_license.hostname not in ("creativecommons.org", "www.creativecommons.org", "commons.wikimedia.org", "en.wikipedia.org"):
+                            return _json({"error": "Licence URL must point to an approved licence/source domain"}, 400)
                     fields = [
-                        title, category, source_url, str(item.get("media_url", ""))[:2000],
+                        title, category, source_url, media_url,
                         str(item.get("mime_type", ""))[:100], str(item.get("creator", ""))[:1000],
-                        str(item.get("license_name", ""))[:200], str(item.get("license_url", ""))[:2000],
-                        str(item.get("rights_status", "rejected"))[:80], str(item.get("rights_notes", ""))[:2000],
+                        license_name, license_url, license_status,
+                        license_reason + " Human verification of audio, third-party, privacy and publicity rights is still required.",
                     ]
                     await db.prepare(
                         """INSERT OR IGNORE INTO review_items
@@ -359,9 +382,11 @@ class Default(WorkerEntrypoint):
                     notes = str(body.get("notes", ""))[:2000]
                     if status not in ("approved", "rejected"):
                         return _json({"error": "Decision must be approved or rejected"}, 400)
-                    existing = await db.prepare("SELECT id FROM review_items WHERE id = ?").bind(item_id).first()
+                    existing = await db.prepare("SELECT id, rights_status FROM review_items WHERE id = ?").bind(item_id).first()
                     if not existing:
                         return _json({"error": "Review item not found"}, 404)
+                    if status == "approved" and existing["rights_status"] != "eligible_for_human_review":
+                        return _json({"error": "This item has no accepted licence label and cannot be approved. Reject it or verify the source and add it through the corrected discovery flow."}, 403)
                     now = int(time.time())
                     await db.batch([
                         db.prepare("UPDATE review_items SET review_status = ?, reviewer = 'owner', reviewer_notes = ?, reviewed_at = ? WHERE id = ?").bind(status, notes, now, item_id),
