@@ -57,7 +57,7 @@ def _license(name):
 
 async def _search_archive(query, limit):
     params = {"q": query, "fl[]": ["identifier", "title", "creator", "licenseurl", "rights"], "rows": max(1, min(limit, 5)), "page": 1, "output": "json"}
-    response = await fetch("https://archive.org/advancedsearch.php?" + urlencode(params, doseq=True), {"headers": {"User-Agent": USER_AGENT, "Accept": "application/json"}})
+    response = await fetch("https://archive.org/advancedsearch.php?" + urlencode(params, doseq=True), headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     if not response.ok:
         raise RuntimeError("Internet Archive returned HTTP " + str(response.status))
     payload = await response.json()
@@ -67,7 +67,7 @@ async def _search_archive(query, limit):
         identifier = str(doc.get("identifier") or "")
         if not identifier:
             continue
-        detail = await fetch("https://archive.org/metadata/" + quote(identifier, safe=""), {"headers": {"User-Agent": USER_AGENT, "Accept": "application/json"}})
+        detail = await fetch("https://archive.org/metadata/" + quote(identifier, safe=""), headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
         if not detail.ok:
             continue
         metadata = await detail.json()
@@ -98,7 +98,7 @@ async def _search_pixabay(query, limit, api_key):
     if not api_key:
         return []
     params = {"key": api_key, "q": query, "per_page": max(3, min(limit, 10)), "safesearch": "true"}
-    response = await fetch("https://pixabay.com/api/videos/?" + urlencode(params), {"headers": {"Accept": "application/json"}})
+    response = await fetch("https://pixabay.com/api/videos/?" + urlencode(params), headers={"Accept": "application/json"})
     if not response.ok:
         raise RuntimeError("Pixabay returned HTTP " + str(response.status))
     payload = await response.json()
@@ -126,7 +126,7 @@ async def _search_youtube(query, limit, api_key):
     if not api_key:
         return []
     params = {"key": api_key, "part": "snippet", "type": "video", "videoLicense": "creativeCommon", "maxResults": max(1, min(limit, 10)), "q": query}
-    response = await fetch("https://www.googleapis.com/youtube/v3/search?" + urlencode(params), {"headers": {"Accept": "application/json"}})
+    response = await fetch("https://www.googleapis.com/youtube/v3/search?" + urlencode(params), headers={"Accept": "application/json"})
     if not response.ok:
         raise RuntimeError("YouTube Data API returned HTTP " + str(response.status))
     payload = await response.json()
