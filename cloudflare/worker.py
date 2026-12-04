@@ -9,7 +9,7 @@ import hmac
 import json
 import secrets
 import time
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse, quote
 
 from js import fetch
 from workers import WorkerEntrypoint, Response
@@ -36,19 +36,119 @@ def _value(metadata, key):
 
 def _license(name):
     """Conservative label triage; never treat a label as legal clearance."""
-    normalized = "".join(ch for ch in (name or "").lower() if ch.isalnum())
+    raw = (name or "").strip().lower()
+    normalized = "".join(ch for ch in raw if ch.isalnum())
     if not normalized:
         return "rejected", "No explicit licence found."
-    # Reject restrictive Creative Commons terms before considering any allowlist.
     if any(term in normalized for term in ("bync", "bynd", "noncommercial", "noderivatives", "ccbynd", "ccbync")):
         return "rejected", "NonCommercial or NoDerivatives terms are not accepted."
-    if normalized in ("cc0", "cc01", "cczero", "publicdomain", "publicdomainmark", "publicdomaindedication"):
+    if "pixabaycontentlicense" in normalized:
+        return "eligible_for_human_review", "Pixabay Content License indicated. Check the exact item and current platform terms; standalone redistribution and third-party rights require separate review."
+    if "creativecommons.org/publicdomain/zero" in raw or normalized in ("cc0", "cc01", "cczero", "publicdomain", "publicdomainmark", "publicdomaindedication"):
         return "eligible_for_human_review", "CC0/Public Domain label found. Verify the original source record and all third-party rights."
-    if normalized in ("ccbysa", "ccbysa10", "ccbysa20", "ccbysa25", "ccbysa30", "ccbysa40"):
+    if "creativecommons.org/licenses/by-sa/" in raw or normalized in ("ccbysa", "ccbysa10", "ccbysa20", "ccbysa25", "ccbysa30", "ccbysa40"):
         return "eligible_for_human_review", "CC BY-SA label found. Attribution and ShareAlike obligations apply; verify the exact licence and compliance."
-    if normalized in ("ccby", "ccby10", "ccby20", "ccby25", "ccby30", "ccby40"):
+    if "creativecommons.org/licenses/by/" in raw or normalized in ("ccby", "ccby10", "ccby20", "ccby25", "ccby30", "ccby40"):
         return "eligible_for_human_review", "CC BY label found. Attribution is required; verify the exact licence and source evidence."
+    if "publicdomain/mark" in raw:
+        return "eligible_for_human_review", "Public Domain Mark indicated. Verify jurisdiction and source evidence."
     return "rejected", "Licence label is unknown or not on the strict allowlist."
+
+
+async def _search_archive(query, limit):
+    params = {"q": query, "fl[]": ["identifier", "title", "creator", "licenseurl", "rights"], "rows": max(1, min(limit, 5)), "page": 1, "output": "json"}
+    response = await fetch("https://archive.org/advancedsearch.php?" + urlencode(params, doseq=True), {"headers": {"User-Agent": USER_AGENT, "Accept": "application/json"}})
+    if not response.ok:
+        raise RuntimeError("Internet Archive returned HTTP " + str(response.status))
+    payload = await response.json()
+    docs = ((payload.get("response") or {}).get("docs") or [])
+    items = []
+    for doc in docs:
+        identifier = str(doc.get("identifier") or "")
+        if not identifier:
+            continue
+        detail = await fetch("https://archive.org/metadata/" + quote(identifier, safe=""), {"headers": {"User-Agent": USER_AGENT, "Accept": "application/json"}})
+        if not detail.ok:
+            continue
+        metadata = await detail.json()
+        meta = metadata.get("metadata") or {}
+        rights = str(meta.get("rights") or doc.get("rights") or "")
+        license_url = str(meta.get("licenseurl") or doc.get("licenseurl") or "")
+        status, reason = _license(rights + " " + license_url)
+        files = metadata.get("files") or []
+        video = next((x for x in files if str(x.get("name", "")).lower().endswith((".mp4", ".webm", ".ogv", ".mov", ".m4v"))), None)
+        if not video:
+            continue
+        filename = str(video.get("name") or "")
+        media_url = "https://archive.org/download/" + quote(identifier, safe="") + "/" + quote(filename, safe="/")
+        items.append({
+            "title": str(meta.get("title") or doc.get("title") or identifier)[:500],
+            "source_url": "https://archive.org/details/" + quote(identifier, safe=""),
+            "media_url": media_url, "mime_type": "video/" + filename.rsplit(".", 1)[-1].lower(),
+            "creator": str(meta.get("creator") or doc.get("creator") or ""),
+            "license_name": (rights or license_url)[:200], "license_url": license_url,
+            "rights_status": status,
+            "rights_notes": reason + " Internet Archive records are uploader supplied; verify item-level rights before reuse.",
+            "review_required": True, "download_enabled": False, "publish_enabled": False,
+            "provider": "Internet Archive",
+        })
+    return items
+
+async def _search_pixabay(query, limit, api_key):
+    if not api_key:
+        return []
+    params = {"key": api_key, "q": query, "per_page": max(3, min(limit, 10)), "safesearch": "true"}
+    response = await fetch("https://pixabay.com/api/videos/?" + urlencode(params), {"headers": {"Accept": "application/json"}})
+    if not response.ok:
+        raise RuntimeError("Pixabay returned HTTP " + str(response.status))
+    payload = await response.json()
+    items = []
+    for hit in payload.get("hits") or []:
+        videos = hit.get("videos") or {}
+        variant = videos.get("medium") or videos.get("small") or videos.get("tiny") or {}
+        media_url = variant.get("url") or ""
+        if not media_url:
+            continue
+        items.append({
+            "title": str(hit.get("tags") or "Pixabay video")[:500],
+            "source_url": str(hit.get("pageURL") or ""), "media_url": media_url,
+            "mime_type": "video/mp4", "creator": str(hit.get("user") or ""),
+            "license_name": "Pixabay Content License",
+            "license_url": "https://pixabay.com/service/license-summary/",
+            "rights_status": "eligible_for_human_review",
+            "rights_notes": "Pixabay Content License indicated. Check the item page, standalone-use restrictions, and third-party rights.",
+            "review_required": True, "download_enabled": False, "publish_enabled": False,
+            "provider": "Pixabay",
+        })
+    return items
+
+async def _search_youtube(query, limit, api_key):
+    if not api_key:
+        return []
+    params = {"key": api_key, "part": "snippet", "type": "video", "videoLicense": "creativeCommon", "maxResults": max(1, min(limit, 10)), "q": query}
+    response = await fetch("https://www.googleapis.com/youtube/v3/search?" + urlencode(params), {"headers": {"Accept": "application/json"}})
+    if not response.ok:
+        raise RuntimeError("YouTube Data API returned HTTP " + str(response.status))
+    payload = await response.json()
+    items = []
+    for hit in payload.get("items") or []:
+        video_id = (hit.get("id") or {}).get("videoId")
+        snippet = hit.get("snippet") or {}
+        if not video_id:
+            continue
+        items.append({
+            "title": str(snippet.get("title") or "YouTube video")[:500],
+            "source_url": "https://www.youtube.com/watch?v=" + video_id,
+            "media_url": "", "mime_type": "video/youtube",
+            "creator": str(snippet.get("channelTitle") or ""),
+            "license_name": "YouTube Creative Commons indication",
+            "license_url": "https://www.youtube.com/t/creative_commons",
+            "rights_status": "trend_reference_only",
+            "rights_notes": "Metadata only. This API does not provide a video download. Verify the original licence and permissions independently.",
+            "review_required": True, "download_enabled": False, "publish_enabled": False,
+            "provider": "YouTube",
+        })
+    return items
 
 async def _search_commons(terms, limit):
     params = {
@@ -427,6 +527,7 @@ class Default(WorkerEntrypoint):
         if method == "GET" and path == "/api/discover":
             query = parse_qs(url.query)
             category = (query.get("category") or [""])[0]
+            provider = (query.get("provider") or ["all"])[0]
             try:
                 limit = max(1, min(int((query.get("limit") or ["5"])[0]), 10))
             except ValueError:
@@ -434,25 +535,78 @@ class Default(WorkerEntrypoint):
             selected = [category] if category else list(FUNNY_CATEGORIES)
             if any(key not in FUNNY_CATEGORIES for key in selected):
                 return _json({"error": "Unknown category"}, 400)
-            results, seen, failures = [], set(), []
-            for key in selected:
-                label, terms = FUNNY_CATEGORIES[key]
+            if provider not in ("all", "commons", "archive", "pixabay", "youtube"):
+                return _json({"error": "Unknown discovery provider"}, 400)
+            results, seen, failures, active = [], set(), [], []
+            if provider in ("all", "commons"):
+                for key in selected:
+                    label, terms = FUNNY_CATEGORIES[key]
+                    try:
+                        found = await _search_commons(terms, limit)
+                        active.append("Wikimedia Commons")
+                        for item in found:
+                            source = item.get("source_url") or item.get("media_url")
+                            if source and source not in seen:
+                                seen.add(source)
+                                item["category"] = key
+                                item["category_label"] = label
+                                results.append(item)
+                    except Exception as exc:
+                        failures.append({"provider": "Wikimedia Commons", "category": key, "error": type(exc).__name__})
+            search_label = FUNNY_CATEGORIES[category][0] if category else "funny comedy animals fails"
+            ia_terms = search_label.replace(" ", " OR ") if category else "funny OR comedy OR fails OR animals"
+            if provider in ("all", "archive"):
                 try:
-                    found = await _search_commons(terms, limit)
+                    found = await _search_archive('mediatype:movies AND (title:(' + ia_terms + ') OR subject:(' + ia_terms + '))', min(limit, 5))
+                    active.append("Internet Archive")
                     for item in found:
-                        source = item.get("source_url") or item.get("media_url")
+                        source = item.get("source_url")
                         if source and source not in seen:
                             seen.add(source)
-                            item["category"] = key
-                            item["category_label"] = label
+                            item["category"] = category or "comedy_and_skits"
+                            item["category_label"] = search_label
                             results.append(item)
                 except Exception as exc:
-                    failures.append({"category": key, "error": type(exc).__name__})
+                    failures.append({"provider": "Internet Archive", "error": type(exc).__name__})
+            pixabay_key = getattr(self.env, "PIXABAY_API_KEY", "") or ""
+            if provider in ("all", "pixabay"):
+                if pixabay_key:
+                    try:
+                        found = await _search_pixabay(search_label if category else "funny animals comedy", limit, pixabay_key)
+                        active.append("Pixabay")
+                        for item in found:
+                            source = item.get("source_url")
+                            if source and source not in seen:
+                                seen.add(source)
+                                item["category"] = category or "comedy_and_skits"
+                                item["category_label"] = search_label
+                                results.append(item)
+                    except Exception as exc:
+                        failures.append({"provider": "Pixabay", "error": type(exc).__name__})
+                else:
+                    failures.append({"provider": "Pixabay", "status": "not_configured", "message": "PIXABAY_API_KEY is not configured."})
+            youtube_key = getattr(self.env, "YOUTUBE_API_KEY", "") or ""
+            if provider in ("all", "youtube"):
+                if youtube_key:
+                    try:
+                        found = await _search_youtube(search_label if category else "funny animals comedy fails", limit, youtube_key)
+                        active.append("YouTube metadata only")
+                        for item in found:
+                            source = item.get("source_url")
+                            if source and source not in seen:
+                                seen.add(source)
+                                item["category"] = category or "comedy_and_skits"
+                                item["category_label"] = search_label
+                                results.append(item)
+                    except Exception as exc:
+                        failures.append({"provider": "YouTube", "error": type(exc).__name__})
+                else:
+                    failures.append({"provider": "YouTube", "status": "not_configured", "message": "YOUTUBE_API_KEY is not configured."})
             return _json({
-                "provider": "Wikimedia Commons", "items": results,
+                "provider": "multi_source", "providers_checked": active, "items": results,
                 "results_count": len(results), "categories_requested": selected,
                 "provider_errors": failures,
-                "rights_notice": "Candidates only. Verify licence, audio, attribution and third-party rights manually.",
+                "rights_notice": "Candidates only. Verify exact licence, audio, attribution and third-party rights. YouTube references are metadata-only.",
             })
 
 
@@ -505,19 +659,19 @@ class Default(WorkerEntrypoint):
                     title = str(item.get("title", "Untitled"))[:500]
                     source_url = str(item.get("source_url", ""))
                     parsed_source = urlparse(source_url)
-                    if parsed_source.scheme != "https" or parsed_source.hostname != "commons.wikimedia.org":
-                        return _json({"error": "Only Wikimedia Commons source pages can be saved"}, 400)
+                    if parsed_source.scheme != "https" or parsed_source.hostname not in ("commons.wikimedia.org", "archive.org", "www.archive.org", "pixabay.com", "www.pixabay.com"):
+                        return _json({"error": "Only supported licensed media source pages can be saved"}, 400)
                     category = str(item.get("category", "uncategorized"))[:80]
                     media_url = str(item.get("media_url", ""))[:2000]
                     parsed_media = urlparse(media_url)
-                    if parsed_media.scheme != "https" or parsed_media.hostname not in ("upload.wikimedia.org", "commons.wikimedia.org"):
-                        return _json({"error": "Only HTTPS Wikimedia media URLs can be saved"}, 400)
+                    if parsed_media.scheme != "https" or not (parsed_media.hostname in ("upload.wikimedia.org", "commons.wikimedia.org") or parsed_media.hostname in ("archive.org", "pixabay.com") or parsed_media.hostname.endswith(".archive.org") or parsed_media.hostname.endswith(".pixabay.com")):
+                        return _json({"error": "Media URL host is not an approved discovery provider"}, 400)
                     license_name = str(item.get("license_name", ""))[:200]
                     license_status, license_reason = _license(license_name)
                     license_url = str(item.get("license_url", ""))[:2000]
                     if license_url:
                         parsed_license = urlparse(license_url)
-                        if parsed_license.scheme != "https" or parsed_license.hostname not in ("creativecommons.org", "www.creativecommons.org", "commons.wikimedia.org", "en.wikipedia.org"):
+                        if parsed_license.scheme != "https" or parsed_license.hostname not in ("creativecommons.org", "www.creativecommons.org", "commons.wikimedia.org", "en.wikipedia.org", "archive.org", "www.archive.org", "pixabay.com", "www.pixabay.com"):
                             return _json({"error": "Licence URL must point to an approved licence/source domain"}, 400)
                     fields = [
                         title, category, source_url, media_url,
