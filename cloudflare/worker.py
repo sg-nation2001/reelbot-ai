@@ -115,13 +115,25 @@ def _same_origin(request):
     return urlparse(origin).netloc == urlparse(request.url).netloc
 
 async def _session(self, request):
+    """Validate a short-lived signed cookie without a D1 write on every login."""
     token = _cookie_value(request)
-    if not token:
+    configured = getattr(self.env, "REELBOT_OWNER_PASSWORD", "")
+    if not token or not configured:
         return None
-    now = int(time.time())
-    return await self.env.DB.prepare(
-        "SELECT token_hash FROM owner_sessions WHERE token_hash = ? AND expires_at > ?"
-    ).bind(_digest(token), now).first()
+    try:
+        expires_text, nonce, supplied_sig = token.split(".", 2)
+        expires_at = int(expires_text)
+        if expires_at <= int(time.time()):
+            return None
+        message = expires_text + "." + nonce
+        expected_sig = hmac.new(
+            configured.encode("utf-8"), message.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+        if not hmac.compare_digest(supplied_sig, expected_sig):
+            return None
+        return {"authenticated": True, "expires_at": expires_at}
+    except (ValueError, TypeError):
+        return None
 
 HOME = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -219,11 +231,15 @@ class Default(WorkerEntrypoint):
                 supplied = ""
             if not hmac.compare_digest(supplied, configured):
                 return _json({"error": "Incorrect password"}, 401)
-            token = secrets.token_urlsafe(32)
-            now = int(time.time())
-            await db.prepare(
-                "INSERT INTO owner_sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)"
-            ).bind(_digest(token), now, now + SESSION_SECONDS).run()
+            # Signed, expiring session cookie avoids a D1 insert during sign-in.
+            # The owner password is the signing key and never leaves the Worker.
+            expires_at = int(time.time()) + SESSION_SECONDS
+            nonce = secrets.token_urlsafe(32)
+            message = str(expires_at) + "." + nonce
+            signature = hmac.new(
+                configured.encode("utf-8"), message.encode("utf-8"), hashlib.sha256
+            ).hexdigest()
+            token = message + "." + signature
             cookie = f"{COOKIE}={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"
             return _json({"authenticated": True}, 200, {"Set-Cookie": cookie, "Cache-Control": "no-store"})
 
@@ -234,9 +250,6 @@ class Default(WorkerEntrypoint):
         if method == "POST" and path == "/api/logout":
             if not _same_origin(request):
                 return _json({"error": "Invalid request origin"}, 403)
-            token = _cookie_value(request)
-            if token:
-                await db.prepare("DELETE FROM owner_sessions WHERE token_hash = ?").bind(_digest(token)).run()
             return _json({"authenticated": False}, 200, {"Set-Cookie": f"{COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0"})
 
         if method == "GET" and path == "/api/discover":
