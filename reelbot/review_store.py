@@ -1,20 +1,28 @@
 """Persistent local SQLite queue for discovered video candidates."""
 from __future__ import annotations
-import json
 import os
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 
 DEFAULT_DB = os.getenv("REELBOT_DB_PATH", "data/reelbot.db")
 
+@contextmanager
 def _connect(db_path: str = DEFAULT_DB):
     path = Path(db_path)
     if str(path) != ":memory:":
         path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 def init_db(db_path: str = DEFAULT_DB):
     with _connect(db_path) as conn:
@@ -41,7 +49,6 @@ def init_db(db_path: str = DEFAULT_DB):
         )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_review_status ON review_items(review_status)")
-        conn.commit()
 
 def add_candidate(item: dict, db_path: str = DEFAULT_DB) -> dict:
     rights = item.get("rights") or {}
@@ -56,15 +63,9 @@ def add_candidate(item: dict, db_path: str = DEFAULT_DB) -> dict:
          rights_status, rights_notes, audio_rights_verified, third_party_rights_verified)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
         """, (
-            (item.get("title") or "Untitled")[:500],
-            item.get("category"),
-            source_url,
-            item.get("media_url"),
-            rights.get("creator"),
-            rights.get("license_name"),
-            rights.get("license_url"),
-            rights.get("status") or "needs_review",
-            rights.get("notes"),
+            (item.get("title") or "Untitled")[:500], item.get("category"), source_url,
+            item.get("media_url"), rights.get("creator"), rights.get("license_name"),
+            rights.get("license_url"), rights.get("status") or "needs_review", rights.get("notes"),
         ))
         row = conn.execute("SELECT * FROM review_items WHERE source_url=?", (source_url,)).fetchone()
         return dict(row)
@@ -74,7 +75,7 @@ def add_candidates(items: list[dict], db_path: str = DEFAULT_DB) -> dict:
     for item in items:
         before = get_by_source(item.get("source_url", ""), db_path)
         try:
-            row = add_candidate(item, db_path)
+            add_candidate(item, db_path)
             if before:
                 existing += 1
             else:
@@ -97,8 +98,7 @@ def get_item(item_id: int, db_path: str = DEFAULT_DB) -> Optional[dict]:
 
 def list_queue(status: str = "pending", limit: int = 50, db_path: str = DEFAULT_DB) -> list[dict]:
     init_db(db_path)
-    allowed = {"pending", "approved", "rejected", "all"}
-    if status not in allowed:
+    if status not in {"pending", "approved", "rejected", "all"}:
         raise ValueError("status must be pending, approved, rejected, or all")
     limit = max(1, min(int(limit), 200))
     with _connect(db_path) as conn:
@@ -109,14 +109,9 @@ def list_queue(status: str = "pending", limit: int = 50, db_path: str = DEFAULT_
         return [dict(row) for row in rows]
 
 def decide_item(
-    item_id: int,
-    decision: str,
-    reviewer: str,
-    notes: str = "",
-    verify_audio: bool = False,
-    verify_third_party: bool = False,
-    attribution_text: str = "",
-    db_path: str = DEFAULT_DB,
+    item_id: int, decision: str, reviewer: str, notes: str = "",
+    verify_audio: bool = False, verify_third_party: bool = False,
+    attribution_text: str = "", db_path: str = DEFAULT_DB,
 ) -> dict:
     if decision not in {"approved", "rejected"}:
         raise ValueError("decision must be approved or rejected")
@@ -136,12 +131,9 @@ def decide_item(
             raise ValueError("Cannot approve: a source licence URL is required.")
     with _connect(db_path) as conn:
         conn.execute("""
-        UPDATE review_items
-        SET review_status=?, reviewer=?, reviewer_notes=?, audio_rights_verified=?,
-            third_party_rights_verified=?, attribution_text=?,
-            reviewed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-        WHERE id=?
-        """, (decision, reviewer.strip(), notes, int(verify_audio), int(verify_third_party),
-              attribution_text, item_id))
+        UPDATE review_items SET review_status=?, reviewer=?, reviewer_notes=?,
+            audio_rights_verified=?, third_party_rights_verified=?, attribution_text=?,
+            reviewed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?
+        """, (decision, reviewer.strip(), notes, int(verify_audio), int(verify_third_party), attribution_text, item_id))
         row = conn.execute("SELECT * FROM review_items WHERE id=?", (item_id,)).fetchone()
         return dict(row)
