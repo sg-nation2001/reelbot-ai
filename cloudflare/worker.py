@@ -231,37 +231,97 @@ def _session_cookie(token, max_age):
 
 HOME = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#111318"><title>REELBOT AI — Funny Shorts Studio</title>
+<meta name="theme-color" content="#111315"><title>REELBOT AI — Funny Shorts Studio</title>
 <style>
-:root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#101114;color:#f5f5f5}
-*{box-sizing:border-box}body{margin:0}header{padding:22px max(18px,calc((100vw - 1120px)/2));background:#191a1f;border-bottom:1px solid #30313a}
-h1{margin:0;font-size:25px}header p{color:#a5a7b0;margin:7px 0 0;font-size:13px}
-main{max-width:1120px;margin:24px auto;padding:0 18px}.top{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}
-.badge{border:1px solid #70532c;color:#ffcf91;border-radius:30px;padding:6px 10px;font-size:11px}
-.notice{background:#27231d;border:1px solid #70532c;color:#ffdb9d;border-radius:12px;padding:13px;font-size:13px;line-height:1.5;margin:18px 0}
-.controls{display:flex;gap:9px;flex-wrap:wrap;margin:16px 0}button,select,input,textarea{background:#262830;color:#fff;border:1px solid #41434d;border-radius:9px;padding:11px 14px}
-button{cursor:pointer}button.primary{background:#f07824;border-color:#f07824;color:#171717;font-weight:700}button:disabled{opacity:.45;cursor:not-allowed}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:14px}.card{background:#1b1c22;border:1px solid #343640;border-radius:14px;overflow:hidden}
-.preview{width:100%;aspect-ratio:16/9;background:#090a0c;display:block;object-fit:contain}.body{padding:14px}
-.title{font-weight:700;margin-bottom:7px}.meta{font-size:12px;color:#b4b6c0;line-height:1.65;overflow-wrap:anywhere}
-.pill{display:inline-block;border-radius:30px;background:#343640;padding:4px 8px;font-size:11px;margin:4px 4px 4px 0}
-.good{color:#9fe2ad}.warn{color:#ffcc80}a{color:#ffad69}
-#status{color:#b8bbc5;font-size:13px;margin:12px 0}.empty{padding:30px;color:#aeb0b9;text-align:center;background:#1b1c22;border-radius:12px}
-.panel{background:#1b1c22;border:1px solid #343640;border-radius:14px;padding:16px;margin:16px 0}.hidden{display:none!important}
-.studio{display:grid;grid-template-columns:minmax(280px,1fr) minmax(260px,360px);gap:16px;margin-top:18px}
-.studio-box{background:#1b1c22;border:1px solid #343640;border-radius:14px;padding:16px;min-width:0}
-.studio-box h2{font-size:18px;margin:0 0 8px}.studio-help{font-size:12px;color:#aeb0b9;line-height:1.6}
-.studio-fields{display:grid;gap:10px;margin:14px 0}.studio-fields label{font-size:12px;color:#c4c6ce}
-.studio-fields input,.studio-fields textarea{width:100%;margin-top:5px}.studio-fields textarea{min-height:70px;resize:vertical}
-#studioCanvas{width:min(100%,270px);aspect-ratio:9/16;background:#08090c;border-radius:12px;display:block;margin:10px auto;object-fit:contain}
-.scene{display:flex;align-items:center;gap:9px;padding:9px 0;border-bottom:1px solid #343640;font-size:12px}.scene span{flex:1;overflow-wrap:anywhere}
-.scene button{padding:6px 9px}.studio-actions{display:flex;gap:8px;flex-wrap:wrap}.studio-actions button{flex:1}
-.studio-status{font-size:12px;color:#ffcf91;min-height:20px;margin-top:9px}
-@media(max-width:760px){.studio{grid-template-columns:1fr}}
-
-.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}.row input{min-width:220px}.item{padding:12px 0;border-bottom:1px solid #343640}.item:last-child{border:0}
-small{color:#aeb0b9}footer{max-width:1120px;margin:28px auto;padding:0 18px 30px;color:#858894;font-size:12px}
-@media(max-width:600px){main{margin:16px auto}.controls>*{flex:1}}
+:root{
+ color-scheme:dark;
+ font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+ background:#111315;color:#e7e3dc;
+ --bg:#111315;--surface:#191c1f;--surface-2:#202428;--surface-3:#262b30;
+ --line:#30363b;--line-soft:#292f34;--text:#e7e3dc;--muted:#a5a7a4;
+ --orange:#e88a45;--orange-soft:#38291f;--green:#9bc7a5;--amber:#d9b77d;
+}
+*{box-sizing:border-box}
+html{min-height:100%;background:var(--bg);scroll-behavior:smooth}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% -18%,#29231e 0%,var(--bg) 48%);color:var(--text);line-height:1.55}
+header{
+ position:relative;overflow:hidden;padding:30px max(20px,calc((100vw - 1160px)/2));
+ background:linear-gradient(115deg,#202326 0%,#191c1f 58%,#292118 100%);
+ border-bottom:1px solid var(--line);box-shadow:0 8px 30px #0003
+}
+header:after{content:"";position:absolute;width:280px;height:280px;right:8%;top:-205px;border:1px solid #e88a4528;border-radius:50%;box-shadow:0 0 0 28px #e88a4508,0 0 0 58px #e88a4505;pointer-events:none}
+h1{position:relative;z-index:1;margin:0;font-size:clamp(23px,3vw,30px);font-weight:780;letter-spacing:-.8px}
+header p{position:relative;z-index:1;color:#b1b1aa;margin:7px 0 0;font-size:13px}
+main{max-width:1160px;margin:30px auto;padding:0 20px}
+.top{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.top>strong{font-size:16px;letter-spacing:.1px}
+.badge{display:inline-flex;align-items:center;gap:6px;border:1px solid #765438;color:#e7b985;background:#2a231d;border-radius:999px;padding:7px 12px;font-size:11px;font-weight:650;letter-spacing:.15px}
+.notice{background:#25221e;border:1px solid #594631;color:#d6c09f;border-radius:13px;padding:14px 16px;font-size:12px;line-height:1.7;margin:16px 0}
+.controls{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}
+button,select,input,textarea{font:inherit;background:var(--surface-2);color:var(--text);border:1px solid #3a4248;border-radius:10px;padding:11px 14px;outline:none;transition:border-color .16s ease,background .16s ease,box-shadow .16s ease,transform .16s ease}
+button{cursor:pointer;font-size:13px;font-weight:650}
+button:hover:not(:disabled){background:#30363a;border-color:#687078}
+button:active:not(:disabled){transform:translateY(1px)}
+button.primary{background:var(--orange);border-color:var(--orange);color:#21170f;font-weight:800}
+button.primary:hover:not(:disabled){background:#f09a59;border-color:#f09a59}
+button:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:2px solid #e8a16c;outline-offset:2px}
+input::placeholder,textarea::placeholder{color:#858b8d}
+select option{background:#202428;color:var(--text)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px}
+.card{background:linear-gradient(160deg,#1c2023,#181b1e);border:1px solid var(--line);border-radius:15px;overflow:hidden;box-shadow:0 8px 22px #0002;transition:transform .18s ease,border-color .18s ease}
+.card:hover{transform:translateY(-2px);border-color:#62503e}
+.preview{width:100%;aspect-ratio:16/9;background:#141719;display:block;object-fit:contain}
+.body{padding:16px}
+.title{font-weight:750;font-size:14px;line-height:1.4;margin-bottom:9px;color:#ece8e1}
+.meta{font-size:12px;color:#aeb2b1;line-height:1.75;overflow-wrap:anywhere}
+.pill{display:inline-block;border-radius:999px;background:#2a3034;border:1px solid #394147;color:#c6c9c6;padding:4px 9px;font-size:10px;margin:3px 4px 7px 0}
+.good{color:var(--green)}.warn{color:var(--amber)}
+a{color:#e9a36e;text-decoration:none}
+a:hover{color:#ffc18d;text-decoration:underline}
+#status{color:#b9bcb9;font-size:12px;margin:14px 0}
+.empty{padding:34px 20px;color:#a6aaa8;text-align:center;background:#191d20;border:1px dashed #394147;border-radius:13px}
+.panel{background:linear-gradient(150deg,#1c2023,#181b1e);border:1px solid var(--line);border-radius:16px;padding:19px;margin:18px 0;box-shadow:0 10px 28px #0002}
+.hidden{display:none!important}
+.studio{display:grid;grid-template-columns:minmax(280px,1fr) minmax(260px,360px);gap:16px;margin-top:20px}
+.studio-box{background:linear-gradient(155deg,#1d2124,#181b1e);border:1px solid var(--line);border-radius:16px;padding:19px;min-width:0;box-shadow:0 10px 26px #0002}
+.studio-box h2{font-size:17px;letter-spacing:-.2px;margin:0 0 8px;color:#eee9e1}
+.studio-help{font-size:12px;color:#a6aaa8;line-height:1.75}
+.studio-fields{display:grid;gap:13px;margin:16px 0}
+.studio-fields label{font-size:12px;color:#c4c5c0}
+.studio-fields input,.studio-fields textarea{width:100%;margin-top:6px}
+.studio-fields input[type=checkbox]{width:auto;accent-color:var(--orange)}
+.studio-fields input[type=range]{accent-color:var(--orange)}
+.studio-fields textarea{min-height:78px;resize:vertical}
+#studioCanvas{width:min(100%,270px);aspect-ratio:9/16;background:#111416;border:1px solid #343b40;border-radius:13px;display:block;margin:14px auto;object-fit:contain;box-shadow:0 10px 26px #0004}
+.scene{display:flex;align-items:center;gap:9px;padding:11px 0;border-bottom:1px solid var(--line-soft);font-size:12px}
+.scene span{flex:1;overflow-wrap:anywhere;color:#d1d1cb}
+.scene button{padding:7px 10px;font-size:11px}
+.scene input{padding:8px 9px;font-size:11px}
+.studio-actions{display:flex;gap:9px;flex-wrap:wrap}
+.studio-actions button{flex:1;min-width:130px}
+.studio-status{font-size:12px;color:#e3b17e;min-height:22px;margin-top:10px}
+.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+.row input{min-width:220px}
+.item{padding:13px 0;border-bottom:1px solid var(--line-soft)}
+.item:last-child{border:0}
+small{color:var(--muted)}
+footer{max-width:1160px;margin:32px auto;padding:0 20px 34px;color:#858b8b;font-size:11px}
+#loginPanel{max-width:620px;margin:22px 0}
+#loginForm{margin-top:14px}
+#loginForm input{flex:1;min-width:220px}
+#queuePanel{scroll-margin-top:20px}
+#studioDownload{display:inline-block;margin-top:12px;font-size:12px;font-weight:700}
+@media(max-width:760px){.studio{grid-template-columns:1fr}header{padding-top:24px;padding-bottom:24px}}
+@media(max-width:600px){
+ main{margin:18px auto;padding:0 14px}
+ .controls>*{flex:1;min-width:0}
+ .panel,.studio-box{padding:15px}
+ .row input{min-width:0;flex:1}
+ .scene{flex-wrap:wrap}
+ .scene span{flex-basis:100%}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 </style></head><body>
 <header><h1>REELBOT AI <span style="color:#f07824">/ Funny Shorts Studio</span></h1><p>Discover funny clips, inspect licence evidence, and manage your review queue.</p></header>
 <main>
