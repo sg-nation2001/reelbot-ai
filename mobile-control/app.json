@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "REELBOT Control",
+    "slug": "reelbot-control",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "android": {
+      "package": "com.sgnation.reelbotcontrol"
+    }
+  }
+}
