@@ -1,5 +1,4 @@
--- REELBOT AI cloud review storage.
--- Apply this migration to the dedicated reelbot-ai D1 database only.
+-- REELBOT AI D1 review queue. Apply only to reelbot-ai-db.
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS review_items (
@@ -21,13 +20,9 @@ CREATE TABLE IF NOT EXISTS review_items (
     CHECK (review_status IN ('pending','approved','rejected')),
   reviewer TEXT,
   reviewer_notes TEXT NOT NULL DEFAULT '',
-  storage_key TEXT,
-  imported_bytes INTEGER,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-  reviewed_at TEXT,
-  imported_at TEXT
+  reviewed_at INTEGER
 );
-
 CREATE INDEX IF NOT EXISTS idx_review_items_status_created
   ON review_items(review_status, created_at DESC);
 
@@ -40,6 +35,11 @@ CREATE TABLE IF NOT EXISTS audit_log (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   FOREIGN KEY (item_id) REFERENCES review_items(id)
 );
+CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log(created_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_audit_log_created
-  ON audit_log(created_at DESC);
+CREATE TABLE IF NOT EXISTS owner_sessions (
+  token_hash TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_owner_sessions_expiry ON owner_sessions(expires_at);
