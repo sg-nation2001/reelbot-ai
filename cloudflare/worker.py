@@ -187,17 +187,21 @@ small{color:#aeb0b9}footer{max-width:1120px;margin:28px auto;padding:0 18px 30px
       <label>Top headline<input id="studioTop" maxlength="90" placeholder="WAIT FOR IT…"></label>
       <label>Caption / punchline<textarea id="studioCaption" maxlength="220" placeholder="Add your short caption here"></textarea></label>
       <label>Creator credit<input id="studioCredit" maxlength="100" placeholder="Creator name (required when licence requires attribution)"></label>
+      <label>Background music / audio track<input id="studioMusicFile" type="file" accept="audio/*"></label>
+      <label>Music volume <input id="studioMusicVolume" type="range" min="0" max="100" value="25"></label>
+      <label>Timed subtitles (.srt)<input id="studioSubtitleFile" type="file" accept=".srt,text/plain"></label>
+      <label>Clip transition <select id="studioTransition"><option value="fade">Fade to black</option><option value="cut">Hard cut</option></select></label>
     </div>
     <div class="row"><strong>Timeline</strong><span id="sceneCount" class="badge">0 clips</span></div>
     <div id="studioScenes" class="meta"><div class="empty">Add a video to begin.</div></div>
-    <div class="studio-actions" style="margin-top:14px"><button id="studioClear">Clear timeline</button><button id="studioExport" class="primary">Export Short (WebM)</button></div>
+    <div class="studio-actions" style="margin-top:14px"><button id="studioClear">Clear timeline</button><button id="studioExport" class="primary">Export Short (WebM)</button><button id="studioMp4">Convert last export to MP4</button></div>
     <div id="studioStatus" class="studio-status">Ready. Add at least one video.</div>
   </div>
   <div class="studio-box">
     <h2>9:16 preview</h2>
     <canvas id="studioCanvas" width="720" height="1280"></canvas>
     <div class="studio-help">The export renders a vertical video with your headline, caption and creator credit. Audio is included when the browser and source allow it. Export is WebM; MP4 conversion is not built into this free browser editor.</div>
-    <video id="studioVideo" class="hidden" playsinline crossorigin="anonymous"></video>
+    <video id="studioVideo" class="hidden" playsinline></video><audio id="studioMusic" class="hidden"></audio>
     <div class="studio-fields"><label><input id="studioRights" type="checkbox"> I own these clips or have verified permission and licence terms for reuse.</label></div>
     <a id="studioDownload" class="hidden" download="reelbot-short.webm">Download finished Short</a>
   </div>
@@ -224,8 +228,8 @@ async function loadQueue(){const root=$("queueItems");root.textContent="Loading�
 $("queueItems").addEventListener("click",async e=>{const b=e.target.closest("button[data-id]");if(!b)return;b.disabled=true;try{await api("/api/review/"+b.dataset.id+"/decision",{method:"POST",body:JSON.stringify({status:b.dataset.status,notes:$("note-"+b.dataset.id).value})});await loadQueue()}catch(err){b.disabled=false;alert(err.message)}});
 
 const studioScenes=[];
-const studioVideo=$("studioVideo"),studioCanvas=$("studioCanvas"),studioCtx=studioCanvas.getContext("2d");
-let studioAudioContext=null,studioAudioSource=null,studioAudioDestination=null,studioDownloadUrl=null;
+const studioVideo=$("studioVideo"),studioCanvas=$("studioCanvas"),studioCtx=studioCanvas.getContext("2d"),studioMusic=$("studioMusic");
+let studioAudioContext=null,studioAudioSource=null,studioAudioDestination=null,studioMusicSource=null,studioMusicGain=null,studioDownloadUrl=null,studioMusicUrl=null,studioSubtitleCues=[],studioTimelineOffset=0,studioClipStart=0,studioClipEnd=0,studioFadeAlpha=0,studioLastBlob=null,studioFfmpeg=null;
 function getStudioAudioTrack(){
  if(!studioAudioContext)studioAudioContext=new AudioContext();
  if(!studioAudioSource){
@@ -234,6 +238,15 @@ function getStudioAudioTrack(){
   studioAudioSource.connect(studioAudioContext.destination);
   studioAudioSource.connect(studioAudioDestination);
  }
+ if(studioMusic.src&&!studioMusicSource){
+  studioMusicSource=studioAudioContext.createMediaElementSource(studioMusic);
+  studioMusicGain=studioAudioContext.createGain();
+  studioMusicGain.gain.value=Number($("studioMusicVolume").value)/100;
+  studioMusicSource.connect(studioMusicGain);
+  studioMusicGain.connect(studioAudioDestination);
+  studioMusicGain.connect(studioAudioContext.destination);
+ }
+ if(studioMusicGain)studioMusicGain.gain.value=Number($("studioMusicVolume").value)/100;
  return studioAudioDestination.stream.getAudioTracks()[0]||null;
 }
 function studioStatus(message){$("studioStatus").textContent=message}
@@ -245,7 +258,10 @@ function drawStudioFrame(){
   const scale=Math.max(w/vw,h/vh),dw=vw*scale,dh=vh*scale;
   studioCtx.drawImage(studioVideo,(w-dw)/2,(h-dh)/2,dw,dh);
  }
- const top=$("studioTop").value.trim(),caption=$("studioCaption").value.trim(),credit=$("studioCredit").value.trim();
+ if(studioFadeAlpha>0){studioCtx.fillStyle="rgba(0,0,0,"+Math.min(1,studioFadeAlpha)+")";studioCtx.fillRect(0,0,w,h)}
+ const projectTime=studioTimelineOffset+Math.max(0,studioVideo.currentTime-studioClipStart);
+ const activeCue=studioSubtitleCues.find(c=>projectTime>=c.start&&projectTime<=c.end);
+ const top=$("studioTop").value.trim(),caption=activeCue?activeCue.text:$("studioCaption").value.trim(),credit=$("studioCredit").value.trim();
  studioCtx.textAlign="center";studioCtx.lineJoin="round";
  if(top){studioCtx.font="bold 48px Arial";studioCtx.lineWidth=8;studioCtx.strokeStyle="#000";studioCtx.fillStyle="#fff";studioCtx.strokeText(top,w/2,105,w-70);studioCtx.fillText(top,w/2,105,w-70)}
  if(caption){studioCtx.font="bold 43px Arial";studioCtx.lineWidth=9;studioCtx.strokeStyle="#000";studioCtx.fillStyle="#fff";const words=caption.split(/\s+/);let lines=[],line="";for(const word of words){const test=line?line+" "+word:word;if(studioCtx.measureText(test).width>w-90&&line){lines.push(line);line=word}else line=test}if(line)lines.push(line);lines.slice(0,3).forEach((t,i)=>{const y=h-235+(i*54);studioCtx.strokeText(t,w/2,y,w-80);studioCtx.fillText(t,w/2,y,w-80)})}
@@ -256,7 +272,16 @@ function renderStudioScenes(){
  const root=$("studioScenes");root.innerHTML="";
  $("sceneCount").textContent=studioScenes.length+" clips";
  if(!studioScenes.length){root.innerHTML='<div class="empty">Add a video to begin.</div>';return}
- studioScenes.forEach((scene,i)=>{const row=document.createElement("div");row.className="scene";const label=document.createElement("span");label.textContent=(i+1)+". "+scene.name;const remove=document.createElement("button");remove.textContent="Remove";remove.addEventListener("click",()=>{if(scene.ownedUrl)URL.revokeObjectURL(scene.url);studioScenes.splice(i,1);renderStudioScenes();drawStudioFrame()});row.append(label,remove);root.append(row)});
+ studioScenes.forEach((scene,i)=>{
+ const row=document.createElement("div");row.className="scene";
+ const label=document.createElement("span");label.textContent=(i+1)+". "+scene.name;
+ const start=document.createElement("input");start.type="number";start.min="0";start.step="0.1";start.value=scene.start||0;start.title="Start seconds";start.style.width="78px";
+ const end=document.createElement("input");end.type="number";end.min="0";end.step="0.1";end.value=scene.end||"";end.placeholder="End";end.title="End seconds";end.style.width="78px";
+ start.addEventListener("change",()=>{scene.start=Math.max(0,Number(start.value)||0)});
+ end.addEventListener("change",()=>{scene.end=Math.max(0,Number(end.value)||0)});
+ const remove=document.createElement("button");remove.textContent="Remove";remove.addEventListener("click",()=>{if(scene.ownedUrl)URL.revokeObjectURL(scene.url);studioScenes.splice(i,1);renderStudioScenes();drawStudioFrame()});
+ row.append(label,start,end,remove);root.append(row)
+});
 }
 $("studioFiles").addEventListener("change",e=>{
  const files=Array.from(e.target.files||[]).filter(file=>file.type.startsWith("video/"));
@@ -264,13 +289,16 @@ $("studioFiles").addEventListener("change",e=>{
  const incomingBytes=files.reduce((sum,file)=>sum+file.size,0);
  if(studioScenes.length+files.length>5){studioStatus("For stable browser export, use up to 5 clips per Short.");e.target.value="";return}
  if(currentBytes+incomingBytes>300*1024*1024){studioStatus("The browser editor limit is 300 MB total per project. Use smaller clips to avoid memory errors.");e.target.value="";return}
- for(const file of files)studioScenes.push({name:file.name,url:URL.createObjectURL(file),ownedUrl:true,size:file.size});
+ for(const file of files)studioScenes.push({name:file.name,url:URL.createObjectURL(file),ownedUrl:true,size:file.size,start:0,end:0});
  renderStudioScenes();
  if(studioScenes.length){studioVideo.src=studioScenes[0].url;studioVideo.load();studioVideo.onloadeddata=drawStudioFrame;studioStatus("Videos added. Check reuse rights, then export.")}
  e.target.value="";
 });
 ["studioTop","studioCaption","studioCredit"].forEach(id=>$(id).addEventListener("input",drawStudioFrame));
-$("studioClear").addEventListener("click",()=>{studioScenes.forEach(x=>{if(x.ownedUrl)URL.revokeObjectURL(x.url)});studioScenes.length=0;renderStudioScenes();studioVideo.pause();studioVideo.removeAttribute("src");studioVideo.load();drawStudioFrame();$("studioDownload").classList.add("hidden");studioStatus("Timeline cleared.")});
+$("studioMusicFile").addEventListener("change",e=>{const file=e.target.files&&e.target.files[0];if(!file)return;if(studioMusicUrl)URL.revokeObjectURL(studioMusicUrl);studioMusicUrl=URL.createObjectURL(file);studioMusic.src=studioMusicUrl;studioMusic.load();studioMusicSource=null;studioStatus("Background audio track added.")});
+$("studioMusicVolume").addEventListener("input",()=>{if(studioMusicGain)studioMusicGain.gain.value=Number($("studioMusicVolume").value)/100});
+$("studioSubtitleFile").addEventListener("change",async e=>{const file=e.target.files&&e.target.files[0];if(!file)return;const raw=await file.text();studioSubtitleCues=raw.replace(/\\r/g,"").split(/\\n\\s*\\n/).map(block=>{const lines=block.split("\\n");const timing=lines.find(x=>x.includes("-->"));if(!timing)return null;const m=timing.match(/(\\d{2}):(\\d{2}):(\\d{2})[,.](\\d{3})\\s*-->\\s*(\\d{2}):(\\d{2}):(\\d{2})[,.](\\d{3})/);if(!m)return null;const sec=(h,mi,se,ms)=>Number(h)*3600+Number(mi)*60+Number(se)+Number(ms)/1000;return{start:sec(...m.slice(1,5)),end:sec(...m.slice(5,9)),text:lines.slice(lines.indexOf(timing)+1).join(" ").replace(/<[^>]*>/g,"").trim()}}).filter(Boolean);studioStatus("Loaded "+studioSubtitleCues.length+" subtitle cues.")});
+$("studioClear").addEventListener("click",()=>{studioScenes.forEach(x=>{if(x.ownedUrl)URL.revokeObjectURL(x.url)});studioScenes.length=0;renderStudioScenes();studioVideo.pause();studioVideo.removeAttribute("src");studioVideo.load();studioMusic.pause();if(studioMusicUrl)URL.revokeObjectURL(studioMusicUrl);studioMusicUrl=null;studioMusic.removeAttribute("src");studioMusic.load();studioMusicSource=null;studioSubtitleCues=[];drawStudioFrame();$("studioDownload").classList.add("hidden");studioStatus("Timeline cleared.")});
 async function waitForVideo(url){
  await new Promise((resolve,reject)=>{const done=()=>{cleanup();resolve()},fail=()=>{cleanup();reject(new Error("This video cannot be opened by the browser. Try a local licensed video file."))},cleanup=()=>{studioVideo.removeEventListener("loadeddata",done);studioVideo.removeEventListener("error",fail)};studioVideo.addEventListener("loadeddata",done,{once:true});studioVideo.addEventListener("error",fail,{once:true});studioVideo.src=url;studioVideo.load();if(studioVideo.readyState>=2)done()});
 }
@@ -289,22 +317,67 @@ $("studioExport").addEventListener("click",async()=>{
   const stopped=new Promise((resolve,reject)=>{recorder.onstop=resolve;recorder.onerror=()=>reject(new Error("The browser stopped recording unexpectedly."))});
   recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
   recorder.start(1000);
+  let projectOffset=0;
+  if(studioMusic.src){studioMusic.currentTime=0;await studioMusic.play().catch(()=>studioStatus("Music could not autoplay; exporting original clip audio only."))}
   for(let i=0;i<studioScenes.length;i++){
+   const scene=studioScenes[i];
    studioStatus("Rendering clip "+(i+1)+" of "+studioScenes.length+"…");
-   await waitForVideo(studioScenes[i].url);
-   studioVideo.currentTime=0;drawStudioFrame();
+   await waitForVideo(scene.url);
+   studioClipStart=Math.min(Math.max(0,Number(scene.start)||0),Math.max(0,studioVideo.duration-0.1));
+   studioClipEnd=Number(scene.end)>studioClipStart?Math.min(Number(scene.end),studioVideo.duration):studioVideo.duration;
+   if(!Number.isFinite(studioClipEnd)||studioClipEnd<=studioClipStart)throw new Error("Clip "+(i+1)+" has an invalid end time.");
+   studioTimelineOffset=projectOffset;
+   studioVideo.currentTime=studioClipStart;
+   await new Promise(resolve=>studioVideo.addEventListener("seeked",resolve,{once:true}));
+   drawStudioFrame();
    await studioVideo.play();
    await new Promise((resolve,reject)=>{
-    let ended=false;const finish=()=>{if(ended)return;ended=true;cancelAnimationFrame(raf);studioVideo.removeEventListener("ended",finish);resolve()};
+    let ended=false;const duration=studioClipEnd-studioClipStart;
+    const finish=()=>{if(ended)return;ended=true;cancelAnimationFrame(raf);studioVideo.pause();studioVideo.removeEventListener("timeupdate",checkEnd);resolve()};
+    const checkEnd=()=>{if(studioVideo.currentTime>=studioClipEnd)finish()};
+    const tick=()=>{const elapsed=Math.max(0,studioVideo.currentTime-studioClipStart);const edge=Math.min(0.45,duration/2);studioFadeAlpha=$("studioTransition").value==="fade"&&edge>0?Math.max(0,(edge-elapsed)/edge, (elapsed-(duration-edge))/edge):0;drawStudioFrame();if(!ended)raf=requestAnimationFrame(tick)};
+    studioVideo.addEventListener("timeupdate",checkEnd);tick();
     studioVideo.addEventListener("ended",finish,{once:true});
-    const tick=()=>{drawStudioFrame();if(!ended)raf=requestAnimationFrame(tick)};tick();
     studioVideo.addEventListener("error",()=>{if(!ended){ended=true;reject(new Error("A clip failed during rendering."))}},{once:true});
    });
+   projectOffset+=studioClipEnd-studioClipStart;
+   studioFadeAlpha=0;
   }
+  studioMusic.pause();
   recorder.stop();await stopped;
-  const blob=new Blob(chunks,{type:mime});if(!blob.size)throw new Error("The browser produced an empty video file.");if(studioDownloadUrl)URL.revokeObjectURL(studioDownloadUrl);studioDownloadUrl=URL.createObjectURL(blob);const link=$("studioDownload");link.href=studioDownloadUrl;link.download="reelbot-short.webm";link.textContent="Download finished Short ("+(blob.size/1048576).toFixed(1)+" MB)";link.classList.remove("hidden");studioStatus("Export complete. Download your finished vertical Short.");
+  const blob=new Blob(chunks,{type:mime});if(!blob.size)throw new Error("The browser produced an empty video file.");studioLastBlob=blob;if(studioDownloadUrl)URL.revokeObjectURL(studioDownloadUrl);studioDownloadUrl=URL.createObjectURL(blob);const link=$("studioDownload");link.href=studioDownloadUrl;link.download="reelbot-short.webm";link.textContent="Download finished Short ("+(blob.size/1048576).toFixed(1)+" MB)";link.classList.remove("hidden");$("studioMp4").disabled=false;studioStatus("Export complete. Download your finished vertical Short or convert it to MP4.");
  }catch(err){if(recorder&&recorder.state!=="inactive")recorder.stop();studioStatus("Export failed: "+err.message)}
- finally{cancelAnimationFrame(raf);studioVideo.pause();if(audioContext)await audioContext.close().catch(()=>{});button.disabled=false;drawStudioFrame()}
+ finally{cancelAnimationFrame(raf);studioVideo.pause();studioMusic.pause();studioFadeAlpha=0;button.disabled=false;drawStudioFrame()}
+});
+$("studioMp4").disabled=true;
+async function loadFfmpeg(){
+ if(studioFfmpeg)return studioFfmpeg;
+ if(!window.FFmpeg){await new Promise((resolve,reject)=>{const script=document.createElement("script");script.src="https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js";script.onload=resolve;script.onerror=()=>reject(new Error("Could not load the free FFmpeg browser library."));document.head.append(script)})}
+ if(!window.FFmpeg||!window.FFmpeg.createFFmpeg)throw new Error("FFmpeg browser library did not initialize.");
+ const ffmpeg=window.FFmpeg.createFFmpeg({log:false,corePath:"https://unpkg.com/@ffmpeg/core-st@0.11.1/dist/ffmpeg-core.js"});
+ await ffmpeg.load();studioFfmpeg=ffmpeg;return ffmpeg;
+}
+$("studioMp4").addEventListener("click",async()=>{
+ if(!studioLastBlob){studioStatus("Export a WebM first.");return}
+ if(studioLastBlob.size>120*1024*1024){studioStatus("MP4 conversion is limited to 120 MB on this browser editor to protect memory.");return}
+ const button=$("studioMp4");button.disabled=true;
+ try{
+  studioStatus("Loading the free MP4 converter. The first load may take a while…");
+  const ffmpeg=await loadFfmpeg();
+  const input=new Uint8Array(await studioLastBlob.arrayBuffer());
+  ffmpeg.FS("writeFile","reelbot-input.webm",input);
+  studioStatus("Converting to MP4 on your computer…");
+  await ffmpeg.run("-i","reelbot-input.webm","-c:v","libx264","-preset","ultrafast","-crf","24","-c:a","aac","-b:a","128k","-movflags","+faststart","reelbot-output.mp4");
+  const output=ffmpeg.FS("readFile","reelbot-output.mp4");
+  const mp4=new Blob([output.buffer],{type:"video/mp4"});
+  if(!mp4.size)throw new Error("FFmpeg returned an empty MP4.");
+  if(studioDownloadUrl)URL.revokeObjectURL(studioDownloadUrl);
+  studioDownloadUrl=URL.createObjectURL(mp4);
+  const link=$("studioDownload");link.href=studioDownloadUrl;link.download="reelbot-short.mp4";link.textContent="Download finished MP4 ("+(mp4.size/1048576).toFixed(1)+" MB)";link.classList.remove("hidden");
+  ffmpeg.FS("unlink","reelbot-input.webm");ffmpeg.FS("unlink","reelbot-output.mp4");
+  studioStatus("MP4 conversion complete. Download your H.264/AAC file.");
+ }catch(err){studioStatus("MP4 conversion failed: "+err.message+". WebM export remains available.");}
+ finally{button.disabled=false}
 });
 $("studioCanvas").addEventListener("click",drawStudioFrame);drawStudioFrame();
 $("search").addEventListener("click",search);$("queue").addEventListener("click",()=>{$("queuePanel").classList.remove("hidden");loadQueue()});$("refreshQueue").addEventListener("click",loadQueue);checkSession();
