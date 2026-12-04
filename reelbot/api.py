@@ -122,7 +122,7 @@ async function refreshQueue(){
     const status=card.querySelector(".decisionStatus");
     if(!confirm("Import this approved video file to your local REELBOT data/imports folder? This will not publish it."))return;
     status.textContent="Importing video…";
-    try{const res=await fetch("/review/items/"+item.id+"/import",{method:"POST"});const data=await res.json();if(!res.ok)throw Error(data.detail||"Import failed");status.textContent="Saved locally: "+data.saved_path+" ("+data.bytes+" bytes). No upload was made."}
+    try{const res=await fetch("/review/items/"+item.id+"/import",{method:"POST"});const data=await res.json();if(!res.ok)throw Error(data.detail||"Import failed");status.innerHTML="Saved locally ("+data.bytes+" bytes). <a target=\"_blank\" rel=\"noopener\" href=\""+safe(data.preview_url)+"\">Preview imported video</a>. No upload was made."}
     catch(e){status.textContent="Import failed: "+e.message}
    };
   }
