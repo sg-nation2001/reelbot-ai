@@ -21,5 +21,7 @@ jobs:
       # Use python -m so the repository root is always on sys.path.
       - run: python -m pytest -q
       - run: python -m compileall -q reelbot
+      - name: Compile Cloudflare Worker Python entrypoint
+        run: python -m py_compile cloudflare/worker.py
       - name: Live Wikimedia Commons smoke check
         run: python scripts/live_discovery_check.py
