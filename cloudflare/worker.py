@@ -108,15 +108,27 @@ def _cookie_value(request):
 def _digest(value):
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
-def _owner_password(env):
-    """Read a Cloudflare secret and normalize its JS/Python bridge value."""
+def _password_hash(password, salt):
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 310000).hex()
+
+def _verify_password(password, salt_hex, hash_hex):
     try:
-        value = getattr(env, "REELBOT_OWNER_PASSWORD", None)
-    except Exception:
-        value = None
-    if value is None:
-        return ""
-    return str(value)
+        salt = bytes.fromhex(salt_hex)
+        expected = _password_hash(password, salt)
+        return hmac.compare_digest(expected, hash_hex)
+    except (ValueError, TypeError):
+        return False
+
+async def _owner_record(db):
+    return await db.prepare("SELECT password_salt, password_hash FROM owner_credentials WHERE id = 1").first()
+
+async def _issue_session(db):
+    raw = secrets.token_urlsafe(32)
+    now = int(time.time())
+    expires = now + SESSION_SECONDS
+    await db.prepare("INSERT INTO owner_sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)").bind(_digest(raw), now, expires).run()
+    cookie = f"{COOKIE}={raw}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"
+    return cookie
 
 def _same_origin(request):
     origin = request.headers.get("Origin")
@@ -125,25 +137,16 @@ def _same_origin(request):
     return urlparse(origin).netloc == urlparse(request.url).netloc
 
 async def _session(self, request):
-    """Validate a short-lived signed cookie without a D1 write on every login."""
     token = _cookie_value(request)
-    configured = _owner_password(self.env)
-    if not token or not configured:
+    if not token:
         return None
-    try:
-        expires_text, nonce, supplied_sig = token.split(".", 2)
-        expires_at = int(expires_text)
-        if expires_at <= int(time.time()):
-            return None
-        message = expires_text + "." + nonce
-        expected_sig = hmac.new(
-            configured.encode("utf-8"), message.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
-        if not hmac.compare_digest(supplied_sig, expected_sig):
-            return None
-        return {"authenticated": True, "expires_at": expires_at}
-    except (ValueError, TypeError):
+    now = int(time.time())
+    row = await self.env.DB.prepare(
+        "SELECT expires_at FROM owner_sessions WHERE token_hash = ? AND expires_at > ?"
+    ).bind(_digest(token), now).first()
+    if not row:
         return None
+    return {"authenticated": True, "expires_at": row["expires_at"]}
 
 HOME = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -172,11 +175,11 @@ small{color:#aeb0b9}footer{max-width:1120px;margin:28px auto;padding:0 18px 30px
 <main>
 <div class="top"><strong>Discovery workspace</strong><div class="row"><span class="badge">D1 metadata only · ₹0 storage setup</span><button id="logout" class="hidden">Sign out</button></div></div>
 <div class="notice">A search result is not copyright clearance. Verify the exact licence, attribution, audio/music, third-party and privacy rights. Only explicitly reusable material may proceed to review. REELBOT stores metadata and source links only: it does not copy video files or publish automatically.</div>
-<section id="login" class="panel"><h3>Owner sign in</h3><p><small>Use the password configured in the Cloudflare Worker secret.</small></p><form id="loginForm" class="row"><input id="password" type="password" autocomplete="current-password" placeholder="Owner password" required><button class="primary">Sign in</button></form><div id="loginMsg" class="meta"></div></section>
+<section id="login" class="panel"><h3 id="authTitle">Owner sign in</h3><p><small id="authHelp">Sign in with your private owner password.</small></p><form id="loginForm" class="row"><input id="password" type="password" autocomplete="current-password" placeholder="Owner password" required><input id="confirmPassword" class="hidden" type="password" autocomplete="new-password" placeholder="Confirm password"><button class="primary" id="authSubmit">Sign in</button></form><div id="loginMsg" class="meta"></div></section>
 <section id="app" class="hidden">
 <div class="controls"><select id="category"><option value="">All funny categories</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button><button id="queue">Review queue</button></div>
 <div id="status">Loading categories…</div><div id="results" class="grid"><div class="empty">Choose a category and search to discover candidate videos.</div></div>
-<div id="queuePanel" class="panel hidden"><div class="top"><strong>Saved review queue</strong><button id="refreshQueue">Refresh</button></div><div id="queueItems" class="meta">Loading…</div></div>
+<div class="panel"><div class="top"><strong>Owner security</strong><button id="showPasswordChange">Change password</button></div><form id="changePasswordForm" class="row hidden"><input id="currentPassword" type="password" placeholder="Current password" required><input id="newPassword" type="password" placeholder="New password (12+ characters)" required><input id="confirmNewPassword" type="password" placeholder="Confirm new password" required><button class="primary">Update password</button></form><div id="passwordMsg" class="meta"></div></div><div id="queuePanel" class="panel hidden"><div class="top"><strong>Saved review queue</strong><button id="refreshQueue">Refresh</button></div><div id="queueItems" class="meta">Loading…</div></div>
 </section>
 </main><footer>REELBOT AI · Human approval required · No automatic downloading or publishing · Creator attribution and watermarks must be preserved.</footer>
 <script>
@@ -184,8 +187,10 @@ const $=id=>document.getElementById(id);let items=[];
 const safe=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function api(path,options={}){const r=await fetch(path,{credentials:"same-origin",...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request failed ("+r.status+")");return d}
 function signedIn(on){$("login").classList.toggle("hidden",on);$("app").classList.toggle("hidden",!on);$("logout").classList.toggle("hidden",!on)}
-async function checkSession(){try{const d=await api("/api/session");signedIn(!!d.authenticated);if(d.authenticated)init()}catch(e){signedIn(false)}}
-$("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginMsg").textContent="Signing in…";try{await api("/api/login",{method:"POST",body:JSON.stringify({password:$("password").value})});$("password").value="";$("loginMsg").textContent="Signed in.";signedIn(true);init()}catch(err){$("loginMsg").textContent=err.message}});
+async function checkSession(){try{const d=await api("/api/session");if(d.authenticated){signedIn(true);init();return}const st=await api("/api/setup-status");if(!st.configured){$("authTitle").textContent="Create owner password";$("authHelp").textContent="First-time setup: choose a password with at least 12 characters."; $("confirmPassword").classList.remove("hidden");$("authSubmit").textContent="Create owner account";$("loginForm").dataset.setup="1"}signedIn(false)}catch(e){signedIn(false)}}
+$("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginMsg").textContent="Please wait…";try{const setup=$("loginForm").dataset.setup==="1";const payload=setup?{password:$("password").value,confirm_password:$("confirmPassword").value}:{password:$("password").value};await api(setup?"/api/setup-owner":"/api/login",{method:"POST",body:JSON.stringify(payload)});$("password").value="";$("confirmPassword").value="";$("loginMsg").textContent="Signed in.";signedIn(true);init()}catch(err){$("loginMsg").textContent=err.message}});
+$("showPasswordChange").addEventListener("click",()=>$("changePasswordForm").classList.toggle("hidden"));
+$("changePasswordForm").addEventListener("submit",async e=>{e.preventDefault();$("passwordMsg").textContent="Updating…";try{await api("/api/change-password",{method:"POST",body:JSON.stringify({current_password:$("currentPassword").value,new_password:$("newPassword").value,confirm_password:$("confirmNewPassword").value})});$("passwordMsg").textContent="Password changed. Please sign in again.";$("changePasswordForm").reset();$("changePasswordForm").classList.add("hidden");signedIn(false)}catch(err){$("passwordMsg").textContent=err.message}});
 $("logout").addEventListener("click",async()=>{try{await api("/api/logout",{method:"POST",body:"{}"})}catch(e){}signedIn(false)});
 async function init(){try{const cats=await api("/api/categories");if(!$("category").options.length||$("category").options.length===1)Object.entries(cats).forEach(([k,v])=>{const o=document.createElement("option");o.value=k;o.textContent=v;$("category").append(o)});$("status").textContent="Ready. "+Object.keys(cats).length+" funny categories available."}catch(e){$("status").textContent=e.message}}
 async function search(){const btn=$("search");btn.disabled=true;$("status").textContent="Searching Wikimedia Commons…";$("results").innerHTML="";
@@ -220,38 +225,78 @@ class Default(WorkerEntrypoint):
                 "review_queue_enabled": db_ready,
                 "persistent_database": db_ready,
                 "media_storage": False,
-                "authentication": bool(_owner_password(self.env)),
+                "authentication": bool(await _owner_record(db)),
                 "publishing_enabled": False,
                 "storage_mode": "metadata_and_source_links_only",
             }, 200 if db_ready else 503)
 
+        if method == "GET" and path == "/api/setup-status":
+            owner = await _owner_record(db)
+            return _json({"configured": bool(owner)}, 200, {"Cache-Control": "no-store"})
+
         if method == "GET" and path == "/api/categories":
             return _json({key: value[0] for key, value in FUNNY_CATEGORIES.items()})
+
+        if method == "POST" and path == "/api/setup-owner":
+            if not _same_origin(request):
+                return _json({"error": "Invalid request origin"}, 403)
+            try:
+                body = await request.json()
+                supplied = str(body.get("password", ""))
+                confirm = str(body.get("confirm_password", ""))
+            except Exception:
+                supplied, confirm = "", ""
+            if len(supplied) < 12:
+                return _json({"error": "Use at least 12 characters for your password."}, 400)
+            if supplied != confirm:
+                return _json({"error": "Passwords do not match."}, 400)
+            salt = secrets.token_bytes(16)
+            try:
+                await db.prepare("INSERT INTO owner_credentials (id, password_salt, password_hash, updated_at) VALUES (1, ?, ?, ?)").bind(salt.hex(), _password_hash(supplied, salt), int(time.time())).run()
+            except Exception:
+                return _json({"error": "Owner account is already set up. Please sign in."}, 409)
+            cookie = await _issue_session(db)
+            return _json({"authenticated": True}, 200, {"Set-Cookie": cookie, "Cache-Control": "no-store"})
 
         if method == "POST" and path == "/api/login":
             if not _same_origin(request):
                 return _json({"error": "Invalid request origin"}, 403)
-            configured = _owner_password(self.env)
-            if not configured:
-                return _json({"error": "Owner login is not configured yet. Add the REELBOT_OWNER_PASSWORD Worker secret."}, 503)
             try:
                 body = await request.json()
                 supplied = str(body.get("password", ""))
             except Exception:
                 supplied = ""
-            if not hmac.compare_digest(supplied, configured):
+            owner = await _owner_record(db)
+            if not owner or not _verify_password(supplied, owner["password_salt"], owner["password_hash"]):
                 return _json({"error": "Incorrect password"}, 401)
-            # Signed, expiring session cookie avoids a D1 insert during sign-in.
-            # The owner password is the signing key and never leaves the Worker.
-            expires_at = int(time.time()) + SESSION_SECONDS
-            nonce = secrets.token_urlsafe(32)
-            message = str(expires_at) + "." + nonce
-            signature = hmac.new(
-                configured.encode("utf-8"), message.encode("utf-8"), hashlib.sha256
-            ).hexdigest()
-            token = message + "." + signature
-            cookie = f"{COOKIE}={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"
+            cookie = await _issue_session(db)
             return _json({"authenticated": True}, 200, {"Set-Cookie": cookie, "Cache-Control": "no-store"})
+
+        if method == "POST" and path == "/api/change-password":
+            if not _same_origin(request):
+                return _json({"error": "Invalid request origin"}, 403)
+            if not await _session(self, request):
+                return _json({"error": "Owner sign-in required"}, 401)
+            try:
+                body = await request.json()
+                current = str(body.get("current_password", ""))
+                new_password = str(body.get("new_password", ""))
+                confirm = str(body.get("confirm_password", ""))
+            except Exception:
+                current, new_password, confirm = "", "", ""
+            owner = await _owner_record(db)
+            if not owner or not _verify_password(current, owner["password_salt"], owner["password_hash"]):
+                return _json({"error": "Current password is incorrect."}, 401)
+            if len(new_password) < 12 or new_password != confirm:
+                return _json({"error": "New passwords must match and contain at least 12 characters."}, 400)
+            if hmac.compare_digest(current, new_password):
+                return _json({"error": "Choose a different password."}, 400)
+            salt = secrets.token_bytes(16)
+            await db.batch([
+                db.prepare("UPDATE owner_credentials SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = 1").bind(salt.hex(), _password_hash(new_password, salt), int(time.time())),
+                db.prepare("DELETE FROM owner_sessions"),
+            ])
+            return _json({"password_changed": True, "reauthenticate": True}, 200, {"Set-Cookie": f"{COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0", "Cache-Control": "no-store"})
 
         if method == "GET" and path == "/api/session":
             session = await _session(self, request)
@@ -260,6 +305,9 @@ class Default(WorkerEntrypoint):
         if method == "POST" and path == "/api/logout":
             if not _same_origin(request):
                 return _json({"error": "Invalid request origin"}, 403)
+            token = _cookie_value(request)
+            if token:
+                await db.prepare("DELETE FROM owner_sessions WHERE token_hash = ?").bind(_digest(token)).run()
             return _json({"authenticated": False}, 200, {"Set-Cookie": f"{COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0"})
 
         if method == "GET" and path == "/api/discover":
