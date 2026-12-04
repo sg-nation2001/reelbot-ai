@@ -287,7 +287,7 @@ small{color:#aeb0b9}footer{max-width:1120px;margin:28px auto;padding:0 18px 30px
       <label>Top headline<input id="studioTop" maxlength="90" placeholder="WAIT FOR IT…"></label>
       <label>Caption / punchline<textarea id="studioCaption" maxlength="220" placeholder="Add your short caption here"></textarea></label>
       <label>Creator credit<input id="studioCredit" maxlength="100" placeholder="Creator name (required when licence requires attribution)"></label>
-      <label>Background music / audio track<input id="studioMusicFile" type="file" accept="audio/*"></label>
+      <label>Background music / audio tracks (select multiple)<input id="studioMusicFile" type="file" accept="audio/*" multiple></label>
       <label>Music volume <input id="studioMusicVolume" type="range" min="0" max="100" value="25"></label>
       <label>Timed subtitles (.srt)<input id="studioSubtitleFile" type="file" accept=".srt,text/plain"></label>
       <label>Clip transition <select id="studioTransition"><option value="fade">Fade to black</option><option value="cut">Hard cut</option></select></label>
@@ -339,7 +339,7 @@ $("queueItems").addEventListener("click",async e=>{const b=e.target.closest("but
 
 const studioScenes=[];
 const studioVideo=$("studioVideo"),studioCanvas=$("studioCanvas"),studioCtx=studioCanvas.getContext("2d"),studioMusic=$("studioMusic");
-let studioAudioContext=null,studioAudioSource=null,studioAudioDestination=null,studioMusicSource=null,studioMusicGain=null,studioDownloadUrl=null,studioMusicUrl=null,studioSubtitleCues=[],studioTimelineOffset=0,studioClipStart=0,studioClipEnd=0,studioFadeAlpha=0,studioLastBlob=null,studioFfmpeg=null;
+let studioAudioContext=null,studioAudioSource=null,studioAudioDestination=null,studioMusicTracks=[],studioDownloadUrl=null,studioSubtitleCues=[],studioTimelineOffset=0,studioClipStart=0,studioClipEnd=0,studioFadeAlpha=0,studioLastBlob=null,studioFfmpeg=null;
 function getStudioAudioTrack(){
  if(!studioAudioContext)studioAudioContext=new AudioContext();
  if(!studioAudioSource){
@@ -348,15 +348,15 @@ function getStudioAudioTrack(){
   studioAudioSource.connect(studioAudioContext.destination);
   studioAudioSource.connect(studioAudioDestination);
  }
- if(studioMusic.src&&!studioMusicSource){
-  studioMusicSource=studioAudioContext.createMediaElementSource(studioMusic);
-  studioMusicGain=studioAudioContext.createGain();
-  studioMusicGain.gain.value=Number($("studioMusicVolume").value)/100;
-  studioMusicSource.connect(studioMusicGain);
-  studioMusicGain.connect(studioAudioDestination);
-  studioMusicGain.connect(studioAudioContext.destination);
+ for(const track of studioMusicTracks){
+  if(!track.source){
+   track.source=studioAudioContext.createMediaElementSource(track.element);
+   track.gain=studioAudioContext.createGain();
+   track.source.connect(track.gain);
+   track.gain.connect(studioAudioDestination);
+  }
+  track.gain.gain.value=Number($("studioMusicVolume").value)/100;
  }
- if(studioMusicGain)studioMusicGain.gain.value=Number($("studioMusicVolume").value)/100;
  return studioAudioDestination.stream.getAudioTracks()[0]||null;
 }
 function studioStatus(message){$("studioStatus").textContent=message}
@@ -405,10 +405,19 @@ $("studioFiles").addEventListener("change",e=>{
  e.target.value="";
 });
 ["studioTop","studioCaption","studioCredit"].forEach(id=>$(id).addEventListener("input",drawStudioFrame));
-$("studioMusicFile").addEventListener("change",e=>{const file=e.target.files&&e.target.files[0];if(!file)return;if(studioMusicUrl)URL.revokeObjectURL(studioMusicUrl);studioMusicUrl=URL.createObjectURL(file);studioMusic.src=studioMusicUrl;studioMusic.load();studioStatus("Background audio track added.")});
-$("studioMusicVolume").addEventListener("input",()=>{if(studioMusicGain)studioMusicGain.gain.value=Number($("studioMusicVolume").value)/100});
+$("studioMusicFile").addEventListener("change",e=>{
+ const files=Array.from(e.target.files||[]).filter(file=>file.type.startsWith("audio/"));
+ if(studioMusicTracks.length+files.length>4){studioStatus("Use up to 4 audio tracks per Short.");e.target.value="";return}
+ for(const file of files){
+  const element=new Audio();element.preload="auto";element.src=URL.createObjectURL(file);
+  studioMusicTracks.push({name:file.name,element,url:element.src,source:null,gain:null});
+ }
+ studioStatus(studioMusicTracks.length+" audio track(s) added. They will be mixed during export.");
+ e.target.value="";
+});
+$("studioMusicVolume").addEventListener("input",()=>{for(const track of studioMusicTracks)if(track.gain)track.gain.gain.value=Number($("studioMusicVolume").value)/100});
 $("studioSubtitleFile").addEventListener("change",async e=>{const file=e.target.files&&e.target.files[0];if(!file)return;const raw=await file.text();studioSubtitleCues=raw.replace(/\\r/g,"").split(/\\n\\s*\\n/).map(block=>{const lines=block.split("\\n");const timing=lines.find(x=>x.includes("-->"));if(!timing)return null;const m=timing.match(/(\\d{2}):(\\d{2}):(\\d{2})[,.](\\d{3})\\s*-->\\s*(\\d{2}):(\\d{2}):(\\d{2})[,.](\\d{3})/);if(!m)return null;const sec=(h,mi,se,ms)=>Number(h)*3600+Number(mi)*60+Number(se)+Number(ms)/1000;return{start:sec(...m.slice(1,5)),end:sec(...m.slice(5,9)),text:lines.slice(lines.indexOf(timing)+1).join(" ").replace(/<[^>]*>/g,"").trim()}}).filter(Boolean);studioStatus("Loaded "+studioSubtitleCues.length+" subtitle cues.")});
-$("studioClear").addEventListener("click",()=>{studioScenes.forEach(x=>{if(x.ownedUrl)URL.revokeObjectURL(x.url)});studioScenes.length=0;renderStudioScenes();studioVideo.pause();studioVideo.removeAttribute("src");studioVideo.load();studioMusic.pause();if(studioMusicUrl)URL.revokeObjectURL(studioMusicUrl);studioMusicUrl=null;studioMusic.removeAttribute("src");studioMusic.load();studioSubtitleCues=[];drawStudioFrame();$("studioDownload").classList.add("hidden");studioStatus("Timeline cleared.")});
+$("studioClear").addEventListener("click",()=>{studioScenes.forEach(x=>{if(x.ownedUrl)URL.revokeObjectURL(x.url)});studioScenes.length=0;renderStudioScenes();studioVideo.pause();studioVideo.removeAttribute("src");studioVideo.load();for(const track of studioMusicTracks){track.element.pause();URL.revokeObjectURL(track.url)}studioMusicTracks=[];studioSubtitleCues=[];drawStudioFrame();$("studioDownload").classList.add("hidden");studioStatus("Timeline cleared.")});
 async function waitForVideo(url){
  await new Promise((resolve,reject)=>{const done=()=>{cleanup();resolve()},fail=()=>{cleanup();reject(new Error("This video cannot be opened by the browser. Try a local licensed video file."))},cleanup=()=>{studioVideo.removeEventListener("loadeddata",done);studioVideo.removeEventListener("error",fail)};studioVideo.addEventListener("loadeddata",done,{once:true});studioVideo.addEventListener("error",fail,{once:true});studioVideo.src=url;studioVideo.load();if(studioVideo.readyState>=2)done()});
 }
@@ -428,7 +437,7 @@ $("studioExport").addEventListener("click",async()=>{
   recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
   recorder.start(1000);
   let projectOffset=0;
-  if(studioMusic.src){studioMusic.currentTime=0;await studioMusic.play().catch(()=>studioStatus("Music could not autoplay; exporting original clip audio only."))}
+  for(const track of studioMusicTracks){track.element.currentTime=0;await track.element.play().catch(()=>studioStatus("One audio track could not start; continuing with the other tracks."))}
   for(let i=0;i<studioScenes.length;i++){
    const scene=studioScenes[i];
    studioStatus("Rendering clip "+(i+1)+" of "+studioScenes.length+"…");
@@ -457,11 +466,11 @@ $("studioExport").addEventListener("click",async()=>{
    projectOffset+=studioClipEnd-studioClipStart;
    studioFadeAlpha=0;
   }
-  studioMusic.pause();
+  for(const track of studioMusicTracks)track.element.pause();
   recorder.stop();await stopped;
   const blob=new Blob(chunks,{type:mime});if(!blob.size)throw new Error("The browser produced an empty video file.");studioLastBlob=blob;if(studioDownloadUrl)URL.revokeObjectURL(studioDownloadUrl);studioDownloadUrl=URL.createObjectURL(blob);const link=$("studioDownload");link.href=studioDownloadUrl;link.download="reelbot-short.webm";link.textContent="Download finished Short ("+(blob.size/1048576).toFixed(1)+" MB)";link.classList.remove("hidden");$("studioMp4").disabled=false;studioStatus("Export complete. Download your finished vertical Short or convert it to MP4.");
  }catch(err){if(recorder&&recorder.state!=="inactive")recorder.stop();studioStatus("Export failed: "+err.message)}
- finally{cancelAnimationFrame(raf);studioVideo.pause();studioMusic.pause();studioFadeAlpha=0;button.disabled=false;drawStudioFrame()}
+ finally{cancelAnimationFrame(raf);studioVideo.pause();for(const track of studioMusicTracks)track.element.pause();studioFadeAlpha=0;button.disabled=false;drawStudioFrame()}
 });
 $("studioMp4").disabled=true;
 async function loadFfmpeg(){
@@ -488,7 +497,8 @@ $("studioMp4").addEventListener("click",async()=>{
   if(studioDownloadUrl)URL.revokeObjectURL(studioDownloadUrl);
   studioDownloadUrl=URL.createObjectURL(mp4);
   const link=$("studioDownload");link.href=studioDownloadUrl;link.download="reelbot-short.mp4";link.textContent="Download finished MP4 ("+(mp4.size/1048576).toFixed(1)+" MB)";link.classList.remove("hidden");
-  ffmpeg.FS("unlink","reelbot-input.webm");ffmpeg.FS("unlink","reelbot-output.mp4");
+  try{ffmpeg.FS("unlink","reelbot-input.webm")}catch(e){}
+  try{ffmpeg.FS("unlink","reelbot-output.mp4")}catch(e){}
   studioStatus("MP4 conversion complete. Download your H.264/AAC file.");
  }catch(err){studioStatus("MP4 conversion failed: "+err.message+". WebM export remains available.");}
  finally{button.disabled=false}
@@ -535,18 +545,6 @@ class Default(WorkerEntrypoint):
                     "publishing_enabled": False,
                 }
                 return Response(json.dumps(payload), status=503, headers={"content-type": "application/json; charset=utf-8"})
-
-        if method == "GET" and path == "/api/discover":
-            try:
-                parsed_query = parse_qs(url.query)
-                category = (parsed_query.get("category") or [""])[0]
-                limit = max(1, min(int((parsed_query.get("limit") or ["5"])[0]), 10))
-                selected = [category] if category else list(FUNNY_CATEGORIES)
-                key = selected[0]
-                found = await _search_commons(FUNNY_CATEGORIES[key][1], limit)
-                return _json({"debug": "commons search completed", "count": len(found), "first_title": (found[0].get("title") if found else None)}, 200)
-            except BaseException as exc:
-                return _json({"debug": "commons search failed", "error_type": type(exc).__name__, "error": str(exc)[:300]}, 200)
 
         db = self.env.DB
 
