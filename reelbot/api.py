@@ -1,5 +1,7 @@
 from fastapi import FastAPI, Query, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, FileResponse
+from pathlib import Path
+from .media_import import DEFAULT_IMPORT_DIR
 from pydantic import BaseModel, Field
 from .discovery import search_commons, discover_funny_videos, FUNNY_CATEGORIES
 from .review_store import add_candidates, list_queue, get_item, decide_item
@@ -183,11 +185,23 @@ def import_reviewed_video(item_id: int):
     if not item:
         raise HTTPException(status_code=404, detail="Review item not found")
     try:
-        return import_approved_video(item)
+        result = import_approved_video(item)
+        result["preview_url"] = "/local-media/" + Path(result["saved_path"]).name
+        return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Media import failed: {type(exc).__name__}")
+
+@app.get("/local-media/{filename}")
+def local_media_preview(filename: str):
+    # Serve only a simple filename from the dedicated local import directory.
+    if filename != Path(filename).name or not filename.lower().endswith((".webm", ".ogv", ".ogg", ".mp4", ".m4v", ".mov")):
+        raise HTTPException(status_code=400, detail="Invalid media filename")
+    path = Path(DEFAULT_IMPORT_DIR) / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Imported media not found")
+    return FileResponse(path, media_type="video/" + path.suffix.lstrip("."), filename=filename)
 
 @app.post("/review/items/{item_id}/decision")
 def review_decision(item_id: int,payload: ReviewDecision):
