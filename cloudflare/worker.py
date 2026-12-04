@@ -539,55 +539,41 @@ class Default(WorkerEntrypoint):
         db = self.env.DB
 
         if method == "GET" and path == "/api/discover":
-            query = parse_qs(url.query)
-            category = (query.get("category") or [""])[0]
-            provider = (query.get("provider") or ["all"])[0]
             try:
-                limit = max(1, min(int((query.get("limit") or ["5"])[0]), 10))
-            except ValueError:
-                return _json({"error": "limit must be a number"}, 400)
-            selected = [category] if category else list(FUNNY_CATEGORIES)
-            if any(key not in FUNNY_CATEGORIES for key in selected):
-                return _json({"error": "Unknown category"}, 400)
-            if provider not in ("all", "commons", "archive", "pixabay", "youtube"):
-                return _json({"error": "Unknown discovery provider"}, 400)
-            results, seen, failures, active = [], set(), [], []
-            if provider in ("all", "commons"):
-                for key in selected:
-                    label, terms = FUNNY_CATEGORIES[key]
-                    try:
-                        found = await _search_commons(terms, limit)
-                        active.append("Wikimedia Commons")
-                        for item in found:
-                            source = item.get("source_url") or item.get("media_url")
-                            if source and source not in seen:
-                                seen.add(source)
-                                item["category"] = key
-                                item["category_label"] = label
-                                results.append(item)
-                    except Exception as exc:
-                        failures.append({"provider": "Wikimedia Commons", "category": key, "error": type(exc).__name__})
-            search_label = FUNNY_CATEGORIES[category][0] if category else "funny comedy animals fails"
-            ia_terms = search_label.replace(" ", " OR ") if category else "funny OR comedy OR fails OR animals"
-            if provider in ("all", "archive"):
+                query = parse_qs(url.query)
+                category = (query.get("category") or [""])[0]
+                provider = (query.get("provider") or ["all"])[0]
                 try:
-                    found = await _search_archive('mediatype:movies AND (title:(' + ia_terms + ') OR subject:(' + ia_terms + '))', min(limit, 5))
-                    active.append("Internet Archive")
-                    for item in found:
-                        source = item.get("source_url")
-                        if source and source not in seen:
-                            seen.add(source)
-                            item["category"] = category or "comedy_and_skits"
-                            item["category_label"] = search_label
-                            results.append(item)
-                except Exception as exc:
-                    failures.append({"provider": "Internet Archive", "error": type(exc).__name__})
-            pixabay_key = getattr(self.env, "PIXABAY_API_KEY", "") or ""
-            if provider in ("all", "pixabay"):
-                if pixabay_key:
+                    limit = max(1, min(int((query.get("limit") or ["5"])[0]), 10))
+                except ValueError:
+                    return _json({"error": "limit must be a number"}, 400)
+                selected = [category] if category else list(FUNNY_CATEGORIES)
+                if any(key not in FUNNY_CATEGORIES for key in selected):
+                    return _json({"error": "Unknown category"}, 400)
+                if provider not in ("all", "commons", "archive", "pixabay", "youtube"):
+                    return _json({"error": "Unknown discovery provider"}, 400)
+                results, seen, failures, active = [], set(), [], []
+                if provider in ("all", "commons"):
+                    for key in selected:
+                        label, terms = FUNNY_CATEGORIES[key]
+                        try:
+                            found = await _search_commons(terms, limit)
+                            active.append("Wikimedia Commons")
+                            for item in found:
+                                source = item.get("source_url") or item.get("media_url")
+                                if source and source not in seen:
+                                    seen.add(source)
+                                    item["category"] = key
+                                    item["category_label"] = label
+                                    results.append(item)
+                        except Exception as exc:
+                            failures.append({"provider": "Wikimedia Commons", "category": key, "error": type(exc).__name__})
+                search_label = FUNNY_CATEGORIES[category][0] if category else "funny comedy animals fails"
+                ia_terms = search_label.replace(" ", " OR ") if category else "funny OR comedy OR fails OR animals"
+                if provider in ("all", "archive"):
                     try:
-                        found = await _search_pixabay(search_label if category else "funny animals comedy", limit, pixabay_key)
-                        active.append("Pixabay")
+                        found = await _search_archive('mediatype:movies AND (title:(' + ia_terms + ') OR subject:(' + ia_terms + '))', min(limit, 5))
+                        active.append("Internet Archive")
                         for item in found:
                             source = item.get("source_url")
                             if source and source not in seen:
@@ -596,33 +582,49 @@ class Default(WorkerEntrypoint):
                                 item["category_label"] = search_label
                                 results.append(item)
                     except Exception as exc:
-                        failures.append({"provider": "Pixabay", "error": type(exc).__name__})
-                else:
-                    failures.append({"provider": "Pixabay", "status": "not_configured", "message": "PIXABAY_API_KEY is not configured."})
-            youtube_key = getattr(self.env, "YOUTUBE_API_KEY", "") or ""
-            if provider in ("all", "youtube"):
-                if youtube_key:
-                    try:
-                        found = await _search_youtube(search_label if category else "funny animals comedy fails", limit, youtube_key)
-                        active.append("YouTube metadata only")
-                        for item in found:
-                            source = item.get("source_url")
-                            if source and source not in seen:
-                                seen.add(source)
-                                item["category"] = category or "comedy_and_skits"
-                                item["category_label"] = search_label
-                                results.append(item)
-                    except Exception as exc:
-                        failures.append({"provider": "YouTube", "error": type(exc).__name__})
-                else:
-                    failures.append({"provider": "YouTube", "status": "not_configured", "message": "YOUTUBE_API_KEY is not configured."})
-            return _json({
-                "provider": "multi_source", "providers_checked": active, "items": results,
-                "results_count": len(results), "categories_requested": selected,
-                "provider_errors": failures,
-                "rights_notice": "Candidates only. Verify exact licence, audio, attribution and third-party rights. YouTube references are metadata-only.",
-            })
-
+                        failures.append({"provider": "Internet Archive", "error": type(exc).__name__})
+                pixabay_key = getattr(self.env, "PIXABAY_API_KEY", "") or ""
+                if provider in ("all", "pixabay"):
+                    if pixabay_key:
+                        try:
+                            found = await _search_pixabay(search_label if category else "funny animals comedy", limit, pixabay_key)
+                            active.append("Pixabay")
+                            for item in found:
+                                source = item.get("source_url")
+                                if source and source not in seen:
+                                    seen.add(source)
+                                    item["category"] = category or "comedy_and_skits"
+                                    item["category_label"] = search_label
+                                    results.append(item)
+                        except Exception as exc:
+                            failures.append({"provider": "Pixabay", "error": type(exc).__name__})
+                    else:
+                        failures.append({"provider": "Pixabay", "status": "not_configured", "message": "PIXABAY_API_KEY is not configured."})
+                youtube_key = getattr(self.env, "YOUTUBE_API_KEY", "") or ""
+                if provider in ("all", "youtube"):
+                    if youtube_key:
+                        try:
+                            found = await _search_youtube(search_label if category else "funny animals comedy fails", limit, youtube_key)
+                            active.append("YouTube metadata only")
+                            for item in found:
+                                source = item.get("source_url")
+                                if source and source not in seen:
+                                    seen.add(source)
+                                    item["category"] = category or "comedy_and_skits"
+                                    item["category_label"] = search_label
+                                    results.append(item)
+                        except Exception as exc:
+                            failures.append({"provider": "YouTube", "error": type(exc).__name__})
+                    else:
+                        failures.append({"provider": "YouTube", "status": "not_configured", "message": "YOUTUBE_API_KEY is not configured."})
+                return _json({
+                    "provider": "multi_source", "providers_checked": active, "items": results,
+                    "results_count": len(results), "categories_requested": selected,
+                    "provider_errors": failures,
+                    "rights_notice": "Candidates only. Verify exact licence, audio, attribution and third-party rights. YouTube references are metadata-only.",
+                })
+            except Exception as exc:
+                return _json({"error": "Discovery request failed", "error_type": type(exc).__name__}, 500)
 
         if path.startswith("/api/") and path not in ("/api/categories", "/api/discover"):
             db = self.env.DB
