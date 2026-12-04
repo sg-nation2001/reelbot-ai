@@ -1,54 +1,64 @@
 # REELBOT AI
 
-A rights-aware discovery, review and browser-based Shorts production workspace.
+A zero-cost-first, rights-aware funny Shorts discovery and local production workspace.
 
-## Current workflow
+## Workflow
 
-1. Discover candidate funny videos from Wikimedia Commons metadata.
-2. Open the original Commons file page and inspect the exact licence and attribution.
-3. Save candidate metadata to the Cloudflare D1 review queue.
-4. Manually approve or reject a candidate.
-5. For production, use a video file you own or are licensed to reuse. The browser editor processes local files on your device and exports a vertical WebM.
-6. Review the finished video, creator credit, audio, privacy and platform rules yourself.
-7. Export and upload manually. No platform publishing integration is enabled.
+1. Search Wikimedia Commons and Internet Archive metadata. Optional Pixabay video search and YouTube Creative Commons metadata search are available when their API keys are configured.
+2. Open each original source and inspect the exact item licence and creator attribution.
+3. Save only supported media candidates to the private D1 review queue.
+4. Owner sign-in protects review records and approval decisions.
+5. Confirm audio/music rights, third-party/privacy rights, and required attribution before approving.
+6. Produce a Short locally in the browser: up to five clips, 300 MB source limit, per-clip trim points, vertical 9:16 framing, headline, caption, creator credit, SRT subtitles, one background audio track, and fade-to-black or hard-cut transitions.
+7. Export WebM. Optionally convert WebM to H.264/AAC MP4 in the browser with the single-thread FFmpeg.wasm core. Conversion is memory-intensive and limited to 120 MB input.
+8. Download and publish manually through the official platform upload pages.
 
 ## ₹0 architecture
 
-- Cloudflare Worker: website/API only.
-- Cloudflare D1: candidate and review metadata only.
-- Browser: local video preview/compositing/export. Source video files are not sent to the Worker.
+- Cloudflare Worker: website and metadata API.
+- Cloudflare D1: candidate metadata, owner sessions, review decisions and audit history.
+- Browser: local video/audio processing. Media files are not uploaded to REELBOT or stored in cloud storage.
 - GitHub Actions: tests and deployment.
-- No R2, paid AI API, hosted video transcoding, or automatic social upload.
+- No R2, paid AI API, hosted video transcoding or paid server.
 
-Free plans have quotas and can pause/reject requests when limits are reached. ₹0 means using available free allowances, not unlimited usage.
+Free services have usage limits. Cloudflare Workers Free currently has request/CPU limits and D1 Free has daily read/write and storage limits. Reaching a limit pauses requests until reset; it does not create a free unlimited service.
 
-## Rights and safety
+## Discovery sources and restrictions
 
-- Publicly viewable does not mean reusable.
-- The licence label scanner is a conservative first filter, not legal clearance.
-- Only CC0/Public Domain, CC BY and CC BY-SA labels are eligible for human review. NC, ND, missing and unknown labels are rejected.
-- Check the original source page and full licence. Confirm the uploader/creator, attribution text, ShareAlike requirements, audio/music rights, embedded third-party works, privacy/publicity rights and trademarks.
-- Permission and copyright are separate from YouTube monetization eligibility. Add original commentary, reaction, narrative or meaningful creative value; do not mass-produce near-identical clip reposts.
-- Never remove creator watermarks or misrepresent authorship.
+- Wikimedia Commons: metadata and original source links.
+- Internet Archive: item metadata and candidate media links; uploader-supplied rights metadata must be checked.
+- Pixabay: optional API key; content is governed by the Pixabay Content License and item restrictions.
+- YouTube: optional Data API key; Creative Commons search results are metadata-only trend references. REELBOT does not download YouTube media.
+- Pexels API key issuance is currently paused, so no Pexels integration is enabled.
+- Instagram and TikTok do not provide an unrestricted official global search API for arbitrary public videos. REELBOT does not scrape or download their sites.
+- A provider result is never copyright clearance. Public visibility is not reuse permission.
 
-## Important access warning
+## Rights safeguards
 
-The current review dashboard intentionally has no login because the owner requested authentication be removed. Anyone with the public URL can view, add, approve and reject review records. Do not treat this as a private admin panel. Do not enter secrets or personal data. Re-enable authentication before sharing the URL widely.
+- CC0/Public Domain, CC BY and CC BY-SA labels can enter human review only after the original source record is checked.
+- NC, ND, missing and unknown licences are rejected.
+- Pixabay Content License items are eligible for human review only; check the exact licence restrictions and third-party rights.
+- Approval requires separate confirmation of audio/music rights and third-party/privacy rights. CC BY/CC BY-SA approvals require attribution text.
+- The scanner is triage, not legal clearance. Confirm creator authority, source licence, attribution, ShareAlike obligations, music, embedded third-party works, publicity/privacy, trademarks and platform policies.
+- Copyright permission and YouTube monetization/reused-content eligibility are separate questions. Add meaningful original creative value; do not mass-repost minimally changed clips.
 
-## Current limitations
+## Owner access
 
-- Discovery is Wikimedia Commons only. Social platforms are not scraped or downloaded.
-- Search results are candidates, not guaranteed funny, safe, current or cleared.
-- The editor is a basic browser editor: vertical canvas, sequential clips, headline/caption/credit and WebM export. It is not a professional multi-track editor.
-- Export performance and codecs depend on the visitor's browser and computer. Large videos may exhaust browser memory.
-- No automatic MP4 conversion, AI subtitles, voice generation, music catalogue, cloud media storage, Android APK, or YouTube/Instagram/TikTok upload is enabled.
-- Manual upload is the only publication path.
+The review API is private and requires an owner session. Configure the Cloudflare Worker secret named `REELBOT_OWNER_PASSWORD` before signing in. Sessions are stored as token hashes in D1 and expire after seven days. Never put the password in source code or commit it to GitHub.
 
-## Run and verify
+## Publishing status
 
-- Live site: https://reelbot-ai.tubeforyou40.workers.dev
-- Health endpoint: https://reelbot-ai.tubeforyou40.workers.dev/health
-- Validate workflow: `.github/workflows/validate.yml`
-- Deploy workflow: `.github/workflows/deploy-cloudflare.yml`
+Automatic publishing is not active. Platform account authorization and app credentials are required:
+- YouTube: Google OAuth consent, an OAuth client and the YouTube Data API upload scope.
+- TikTok: registered developer app, Content Posting API product, approved `video.publish` scope and creator authorization. Unaudited apps are restricted to private posts.
+- Instagram: eligible professional account, Meta app and the required publishing permissions. Reels publishing requires a publicly accessible video URL; REELBOT deliberately has no cloud video storage.
+Until those prerequisites and secure token storage are configured, use the official manual upload pages. No post is sent automatically.
 
-Always check both GitHub Actions workflows and the live `/health` endpoint after changes. A green deploy does not replace a real browser export test.
+## Live service
+
+- Site: https://reelbot-ai.tubeforyou40.workers.dev
+- Health: https://reelbot-ai.tubeforyou40.workers.dev/health
+- Validation: `.github/workflows/validate.yml`
+- Deployment: `.github/workflows/deploy-cloudflare.yml`
+
+A green deployment is not a substitute for testing a real local video export in Chrome. Browser memory, codecs and FFmpeg.wasm performance vary by device.
