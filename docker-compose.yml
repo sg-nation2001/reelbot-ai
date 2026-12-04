@@ -1,0 +1,13 @@
+services:
+  reelbot:
+    build: .
+    ports:
+      - "127.0.0.1:8001:8001"
+    environment:
+      REELBOT_DB_PATH: /app/data/reelbot.db
+      REELBOT_IMPORT_DIR: /app/data/imports
+    volumes:
+      - reelbot-data:/app/data
+    restart: unless-stopped
+volumes:
+  reelbot-data:
