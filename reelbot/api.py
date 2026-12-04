@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from .discovery import search_commons, discover_funny_videos, FUNNY_CATEGORIES
 from .review_store import add_candidates, list_queue, get_item, decide_item
 from .media_import import import_approved_video
+from .publishing import PublishRequest, prepare_publish
 
 app = FastAPI(
     title="REELBOT AI",
@@ -15,6 +16,13 @@ app = FastAPI(
 
 class ImportCandidates(BaseModel):
     items: list[dict] = Field(min_length=1, max_length=100)
+
+class PreparePublish(BaseModel):
+    platform: str
+    title: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=5000)
+    visibility: str = "private"
+    platform_approved: bool = False
 
 class ReviewDecision(BaseModel):
     decision: str
@@ -231,3 +239,26 @@ def review_decision(item_id: int,payload: ReviewDecision):
         return decide_item(item_id=item_id,decision=payload.decision,reviewer=payload.reviewer,notes=payload.notes,verify_audio=payload.verify_audio,verify_third_party=payload.verify_third_party,attribution_text=payload.attribution_text)
     except KeyError: raise HTTPException(status_code=404,detail="Review item not found")
     except ValueError as exc: raise HTTPException(status_code=400,detail=str(exc))
+
+
+@app.post("/review/items/{item_id}/prepare-publish")
+def prepare_item_for_publishing(item_id: int, payload: PreparePublish):
+    """Validate publication prerequisites; this endpoint never uploads."""
+    item = get_item(item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Review item not found")
+    request = PublishRequest(
+        platform=payload.platform,
+        title=payload.title,
+        description=payload.description,
+        visibility=payload.visibility,
+    )
+    result = prepare_publish(item, request, payload.platform_approved)
+    if not result["ready"]:
+        return result
+    # Platform OAuth adapters are intentionally not activated until the account
+    # owner authorizes the relevant official API integration.
+    result["status"] = "waiting_for_platform_oauth"
+    result["ready"] = False
+    result["errors"] = ["Official platform OAuth authorization and upload adapter are not configured."]
+    return result
