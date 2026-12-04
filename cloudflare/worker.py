@@ -536,6 +536,9 @@ class Default(WorkerEntrypoint):
                 }
                 return Response(json.dumps(payload), status=503, headers={"content-type": "application/json; charset=utf-8"})
 
+        if method == "GET" and path == "/api/discover":
+            return _json({"debug": "discovery route reached", "query": url.query}, 200)
+
         db = self.env.DB
 
         if method == "GET" and path == "/api/discover":
