@@ -1,6 +1,8 @@
 """Conservative licence triage. This is not legal advice or a rights guarantee."""
 from dataclasses import dataclass, asdict
 from typing import Optional
+import re
+
 
 @dataclass
 class RightsEvidence:
@@ -20,20 +22,31 @@ class RightsEvidence:
 
 
 def assess_license(name: Optional[str], url: Optional[str] = None) -> tuple[str, str]:
-    """Allowlist only licences that can support commercial reuse and adaptation.
+    """Allowlist licences that can support commercial reuse and adaptation.
 
-    This is a preliminary label check only. The original file page and all
-    third-party rights still require human verification.
+    Handles common Commons labels such as "CC BY 4.0" and "CC BY-SA 4.0".
+    This is preliminary label triage only; the original file page, exact
+    licence version, attribution and all third-party rights still need review.
     """
     if not name:
         return "rejected", "No explicit licence found."
-    normalized = name.strip().lower().replace("_", "-")
-    if any(term in normalized for term in ("by-nc", "noncommercial", "non-commercial", "by-nd", "no derivatives", "no-derivatives")):
+
+    normalized = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
+    compact = normalized.replace("-", "")
+
+    if any(term in compact for term in (
+        "by-nc", "bynd", "noncommercial", "noncommercial",
+        "noderivatives", "nocderivatives",
+    )) or "by-nc" in normalized or "by-nd" in normalized:
         return "rejected", "NonCommercial or NoDerivatives terms are incompatible with this workflow."
-    if "cc0" in normalized or "public domain" in normalized or "public-domain" in normalized:
+
+    if "cc0" in compact or "publicdomain" in compact:
         return "eligible_for_human_review", "CC0/Public Domain indication found; verify source record and all third-party rights."
-    if "by-sa" in normalized or "attribution-sharealike" in normalized:
+
+    if "by-sa" in normalized or "attributionsharealike" in compact:
         return "eligible_for_human_review", "Attribution and ShareAlike obligations apply; verify exact version and compliance."
-    if "cc-by" in normalized or "attribution" in normalized:
+
+    if "cc-by" in normalized or "creativecommonsattribution" in compact or "attribution" in compact:
         return "eligible_for_human_review", "Attribution required; verify exact licence version and source evidence."
+
     return "rejected", "Licence is unknown or not on the allowlist."
