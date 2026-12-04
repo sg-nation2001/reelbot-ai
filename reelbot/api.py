@@ -88,11 +88,34 @@ async function importSelected(){
  try{const res=await fetch("/review/import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({items})});const data=await res.json();if(!res.ok)throw Error(data.detail||"Import failed");$("status").textContent="Imported "+data.added+"; already in queue "+data.already_present+".";selected.clear();updateCount()}
  catch(e){$("status").textContent="Import error: "+e.message;updateCount()}
 }
+async function sendDecision(id,decision,audio,third,reviewer,notes,attribution,card){
+ const status=card.querySelector(".decisionStatus");
+ if(!reviewer.trim()){status.textContent="Enter reviewer name first.";return}
+ if(decision==="approved"&&(!audio||!third)){status.textContent="Approval blocked: verify audio and third-party rights first.";return}
+ if(decision==="approved"&&!confirm("Confirm you personally checked the source licence, audio, third-party rights and any creator permission?"))return;
+ status.textContent="Saving decision…";
+ try{
+  const res=await fetch("/review/items/"+id+"/decision",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({decision,reviewer,notes,verify_audio:audio,verify_third_party:third,attribution_text:attribution})});
+  const data=await res.json();if(!res.ok)throw Error(data.detail||"Decision failed");
+  status.textContent="Decision saved: "+decision+". No video was uploaded.";
+  await refreshQueue();
+ }catch(e){status.textContent="Could not save: "+e.message}
+}
 async function refreshQueue(){
  $("queueResults").innerHTML='<div class="empty">Loading queue…</div>';
  try{const res=await fetch("/review/queue?status="+encodeURIComponent($("queueStatus").value));const data=await res.json();if(!res.ok)throw Error(data.detail||"Queue failed");
  const root=$("queueResults");root.innerHTML="";
- (data.items||[]).forEach(item=>{const card=document.createElement("article");card.className="card";card.innerHTML='<div class="body"><div class="title">'+safe(item.title)+'</div><span class="pill">'+safe(item.review_status)+'</span><span class="pill">'+safe(item.license_name||"Licence missing")+'</span><div class="meta">Creator: '+safe(item.creator||"Not listed")+'<br>Category: '+safe(item.category||"")+'<br><a target="_blank" rel="noopener" href="'+safe(item.source_url)+'">Open original source</a><br>Audio rights verified: '+(item.audio_rights_verified?"Yes":"No")+'</div></div>';root.append(card)});
+ (data.items||[]).forEach(item=>{
+  const card=document.createElement("article");card.className="card";
+  card.innerHTML='<div class="body"><div class="title">'+safe(item.title)+'</div><span class="pill">'+safe(item.review_status)+'</span><span class="pill">'+safe(item.license_name||"Licence missing")+'</span><div class="meta">Creator: '+safe(item.creator||"Not listed")+'<br>Category: '+safe(item.category||"")+'<br><a target="_blank" rel="noopener" href="'+safe(item.source_url)+'">Open original source</a><br><a target="_blank" rel="noopener" href="'+safe(item.license_url||item.source_url)+'">Inspect licence/source</a><br>Audio rights verified: '+(item.audio_rights_verified?"Yes":"No")+'<br>Third-party rights verified: '+(item.third_party_rights_verified?"Yes":"No")+'</div>'+
+  (item.review_status==="pending"?'<div class="meta" style="margin-top:12px">Human review checklist</div><label class="check"><input type="checkbox" class="audio"> Audio/music rights checked</label><label class="check"><input type="checkbox" class="third"> Third-party/privacy rights checked</label><input class="reviewer" placeholder="Your reviewer name" value="Channel owner" style="width:100%;margin-top:8px;padding:9px;background:#111;color:white;border:1px solid #444;border-radius:8px"><textarea class="attribution" placeholder="Required attribution (if applicable)" style="width:100%;margin-top:8px;padding:9px;background:#111;color:white;border:1px solid #444;border-radius:8px"></textarea><textarea class="notes" placeholder="Review notes / creator permission evidence reference" style="width:100%;margin-top:8px;padding:9px;background:#111;color:white;border:1px solid #444;border-radius:8px"></textarea><div class="actions"><button class="approve primary">Approve review</button><button class="reject">Reject</button></div><div class="meta decisionStatus"></div>':'')+'</div>';
+  root.append(card);
+  if(item.review_status==="pending"){
+   const $c=card.querySelector.bind(card);
+   $c(".approve").onclick=()=>sendDecision(item.id,"approved",$c(".audio").checked,$c(".third").checked,$c(".reviewer").value,$c(".notes").value,$c(".attribution").value,card);
+   $c(".reject").onclick=()=>sendDecision(item.id,"rejected",false,false,$c(".reviewer").value,$c(".notes").value,"",card);
+  }
+ });
  if(!(data.items||[]).length)root.innerHTML='<div class="empty">No items in this queue.</div>';
  }catch(e){$("queueResults").innerHTML='<div class="empty">Could not load queue: '+safe(e.message)+'</div>'}
 }
