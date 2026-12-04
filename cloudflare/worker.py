@@ -285,25 +285,36 @@ class Default(WorkerEntrypoint):
             payload = {key: value[0] for key, value in FUNNY_CATEGORIES.items()}
             return Response(json.dumps(payload), headers={"content-type": "application/json; charset=utf-8"})
 
-        db = self.env.DB
         if method == "GET" and path == "/health":
             try:
-                await db.prepare("SELECT 1 AS ok").first()
-                db_ready = True
-            except Exception:
-                db_ready = False
-            return _json({
-                "status": "ok" if db_ready else "degraded",
-                "service": "reelbot-ai",
-                "mode": "d1_metadata_review",
-                "discovery_enabled": True,
-                "review_queue_enabled": db_ready,
-                "persistent_database": db_ready,
-                "media_storage": False,
-                "authentication": False,
-                "publishing_enabled": False,
-                "storage_mode": "metadata_and_source_links_only",
-            }, 200 if db_ready else 503)
+                db = self.env.DB
+                await db.prepare("SELECT 1 AS ok").run()
+                payload = {
+                    "status": "ok",
+                    "service": "reelbot-ai",
+                    "mode": "d1_metadata_review",
+                    "discovery_enabled": True,
+                    "review_queue_enabled": True,
+                    "persistent_database": True,
+                    "media_storage": False,
+                    "authentication": False,
+                    "publishing_enabled": False,
+                    "storage_mode": "metadata_and_source_links_only",
+                }
+                return Response(json.dumps(payload), headers={"content-type": "application/json; charset=utf-8"})
+            except Exception as exc:
+                payload = {
+                    "status": "degraded",
+                    "service": "reelbot-ai",
+                    "review_queue_enabled": False,
+                    "persistent_database": False,
+                    "error_type": type(exc).__name__,
+                    "authentication": False,
+                    "publishing_enabled": False,
+                }
+                return Response(json.dumps(payload), status=503, headers={"content-type": "application/json; charset=utf-8"})
+
+        db = self.env.DB
 
         if method == "GET" and path == "/api/discover":
             query = parse_qs(url.query)
