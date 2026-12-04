@@ -1,13 +1,8 @@
-"""Cloudflare Python Worker entrypoint for the REELBOT AI cloud migration.
-
-This intentionally exposes only public readiness/status routes. The existing
-local review API is not mounted here because it still depends on local SQLite
-and local filesystem media storage and has no authentication. Those features
-must be migrated to D1/R2 and protected before public exposure.
-"""
+"""Cloudflare Python Worker entrypoint for the REELBOT AI cloud preview."""
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
-from workers import asgi
+from workers import WorkerEntrypoint
+import asgi
 
 app = FastAPI(
     title="REELBOT AI",
@@ -42,17 +37,6 @@ li{margin:10px 0}.pill{display:inline-block;background:#343640;border-radius:30p
 <p class="muted">This preview does not accept uploads, store personal data, or publish videos.</p>
 </main></body></html>"""
 
-@app.get("/health")
-async def health():
-    return {
-        "status": "ok",
-        "service": "reelbot-ai-cloud-preview",
-        "cloud_worker": True,
-        "review_api_enabled": False,
-        "persistent_database_configured": False,
-        "media_storage_configured": False,
-        "authentication_configured": False,
-        "publishing_enabled": False,
-    }
-
-Default = asgi.entrypoint(app)
+class Default(WorkerEntrypoint):
+    async def fetch(self, request):
+        return await asgi.fetch(app, request.js_object, self.env)
