@@ -545,7 +545,7 @@ class Default(WorkerEntrypoint):
                 key = selected[0]
                 found = await _search_commons(FUNNY_CATEGORIES[key][1], limit)
                 return _json({"debug": "commons search completed", "count": len(found), "first_title": (found[0].get("title") if found else None)}, 200)
-            except Exception as exc:
+            except BaseException as exc:
                 return _json({"debug": "commons search failed", "error_type": type(exc).__name__, "error": str(exc)[:300]}, 200)
 
         db = self.env.DB
