@@ -97,71 +97,11 @@ def _json(data, status=200, headers=None):
         options["headers"] = headers
     return Response.json(data, options)
 
-def _cookie_value(request):
-    raw = request.headers.get("Cookie", "") or ""
-    for part in raw.split(";"):
-        name, sep, value = part.strip().partition("=")
-        if sep and name == COOKIE:
-            return value
-    return ""
-
-def _digest(value):
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
-
-def _password_hash(password, salt):
-    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 310000).hex()
-
-def _verify_password(password, salt_hex, hash_hex):
-    try:
-        salt = bytes.fromhex(salt_hex)
-        expected = _password_hash(password, salt)
-        return hmac.compare_digest(expected, hash_hex)
-    except (ValueError, TypeError):
-        return False
-
-async def _owner_record(db):
-    return await db.prepare("SELECT password_salt, password_hash FROM owner_credentials WHERE id = 1").first()
-
-async def _issue_session(db):
-    owner = await _owner_record(db)
-    if not owner:
-        raise RuntimeError("Owner account is not configured")
-    expires = int(time.time()) + SESSION_SECONDS
-    nonce = secrets.token_urlsafe(32)
-    message = str(expires) + "." + nonce
-    signature = hmac.new(
-        owner["password_hash"].encode("utf-8"), message.encode("utf-8"), hashlib.sha256
-    ).hexdigest()
-    token = message + "." + signature
-    return f"{COOKIE}={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"
-
 def _same_origin(request):
     origin = request.headers.get("Origin")
     if not origin:
         return True
     return urlparse(origin).netloc == urlparse(request.url).netloc
-
-async def _session(self, request):
-    token = _cookie_value(request)
-    if not token:
-        return None
-    owner = await _owner_record(self.env.DB)
-    if not owner:
-        return None
-    try:
-        expires_text, nonce, supplied_sig = token.split(".", 2)
-        expires_at = int(expires_text)
-        if expires_at <= int(time.time()):
-            return None
-        message = expires_text + "." + nonce
-        expected_sig = hmac.new(
-            owner["password_hash"].encode("utf-8"), message.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
-        if not hmac.compare_digest(supplied_sig, expected_sig):
-            return None
-        return {"authenticated": True, "expires_at": expires_at}
-    except (ValueError, TypeError):
-        return None
 
 HOME = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -186,9 +126,9 @@ button{cursor:pointer}button.primary{background:#f07824;border-color:#f07824;col
 small{color:#aeb0b9}footer{max-width:1120px;margin:28px auto;padding:0 18px 30px;color:#858894;font-size:12px}
 @media(max-width:600px){main{margin:16px auto}.controls>*{flex:1}}
 </style></head><body>
-<header><h1>REELBOT AI <span style="color:#f07824">/ Funny Shorts Studio</span></h1><p>Discover funny clips, inspect licence evidence, and manage your private review queue.</p></header>
+<header><h1>REELBOT AI <span style="color:#f07824">/ Funny Shorts Studio</span></h1><p>Discover funny clips, inspect licence evidence, and manage your review queue.</p></header>
 <main>
-<div class="top"><strong>Discovery workspace</strong><div class="row"><span class="badge">D1 metadata only · ₹0 storage setup</span><button id="logout" class="hidden">Sign out</button></div></div>
+<div class="top"><strong>Discovery workspace</strong><div class="row"><span class="badge">D1 metadata only · ₹0 storage setup</span></div></div>
 <div class="notice">A search result is not copyright clearance. Verify the exact licence, attribution, audio/music, third-party and privacy rights. Only explicitly reusable material may proceed to review. REELBOT stores metadata and source links only: it does not copy video files or publish automatically.</div>
 <div class="notice">Public access is enabled: anyone with this website link can view, add, approve, or reject review items. Do not store private or sensitive information here.</div>
 <section id="app">
@@ -206,7 +146,7 @@ async function search(){const btn=$("search");btn.disabled=true;$("status").text
 try{const p=new URLSearchParams({limit:$("limit").value});if($("category").value)p.set("category",$("category").value);const d=await api("/api/discover?"+p);items=d.items||[];$("status").textContent="Found "+items.length+" candidates. Save only after checking the source and licence.";render()}catch(e){$("status").textContent="Search error: "+e.message;$("results").innerHTML='<div class="empty">Discovery is temporarily unavailable. Please try again.</div>'}finally{btn.disabled=false}}
 function render(){const root=$("results");root.innerHTML="";if(!items.length){root.innerHTML='<div class="empty">No video candidates found. Try another category.</div>';return}
 items.forEach((item,index)=>{const c=document.createElement("article");c.className="card";const playable=item.media_url&&/^https:\/\//i.test(item.media_url);c.innerHTML=(playable?'<video class="preview" controls preload="metadata" playsinline src="'+safe(item.media_url)+'"></video>':'<div class="preview" style="display:grid;place-items:center;color:#aaa">Preview unavailable</div>')+'<div class="body"><div class="title">'+safe(item.title)+'</div><span class="pill">'+safe(item.license_name||"Licence missing")+'</span><span class="pill '+(item.rights_status==="eligible_for_human_review"?"good":"warn")+'">'+safe(item.rights_status)+'</span><div class="meta">Creator: '+safe(item.creator||"Not listed")+'<br>Rights note: '+safe(item.rights_notes)+'<br><a href="'+safe(item.source_url)+'" target="_blank" rel="noopener noreferrer">Open original file page ↗</a><br>'+(item.license_url?'<a href="'+safe(item.license_url)+'" target="_blank" rel="noopener noreferrer">Inspect licence ↗</a>':'Licence link unavailable')+'</div><div class="meta warn">Candidate only — audio and third-party rights are not verified.</div><button class="primary save" data-index="'+index+'">Save to review queue</button></div>';root.append(c)})}
-$("results").addEventListener("click",async e=>{const b=e.target.closest(".save");if(!b)return;const item=items[Number(b.dataset.index)];b.disabled=true;try{await api("/api/review",{method:"POST",body:JSON.stringify(item)});b.textContent="Saved";$("status").textContent="Candidate saved to your private D1 review queue."}catch(err){b.disabled=false;$("status").textContent=err.message}});
+$("results").addEventListener("click",async e=>{const b=e.target.closest(".save");if(!b)return;const item=items[Number(b.dataset.index)];b.disabled=true;try{await api("/api/review",{method:"POST",body:JSON.stringify(item)});b.textContent="Saved";$("status").textContent="Candidate saved to your review queue."}catch(err){b.disabled=false;$("status").textContent=err.message}});
 async function loadQueue(){const root=$("queueItems");root.textContent="Loading…";try{const d=await api("/api/review");root.innerHTML="";if(!d.items.length){root.innerHTML='<div class="empty">Your review queue is empty.</div>';return}d.items.forEach(it=>{const el=document.createElement("div");el.className="item";el.innerHTML='<strong>'+safe(it.title)+'</strong><div>'+safe(it.category)+' · '+safe(it.license_name||"Licence unknown")+' · <b>'+safe(it.review_status)+'</b></div><div><a href="'+safe(it.source_url)+'" target="_blank" rel="noopener noreferrer">Open source ↗</a></div><div class="row" style="margin-top:8px"><input placeholder="Review note" id="note-'+it.id+'"><button data-id="'+it.id+'" data-status="approved">Approve for next manual stage</button><button data-id="'+it.id+'" data-status="rejected">Reject</button></div>';root.append(el)})}catch(e){root.textContent=e.message}}
 $("queueItems").addEventListener("click",async e=>{const b=e.target.closest("button[data-id]");if(!b)return;b.disabled=true;try{await api("/api/review/"+b.dataset.id+"/decision",{method:"POST",body:JSON.stringify({status:b.dataset.status,notes:$("note-"+b.dataset.id).value})});await loadQueue()}catch(err){b.disabled=false;alert(err.message)}});
 $("search").addEventListener("click",search);$("queue").addEventListener("click",()=>{$("queuePanel").classList.remove("hidden");loadQueue()});$("refreshQueue").addEventListener("click",loadQueue);init();
@@ -241,80 +181,6 @@ class Default(WorkerEntrypoint):
                 "publishing_enabled": False,
                 "storage_mode": "metadata_and_source_links_only",
             }, 200 if db_ready else 503)
-
-        if method == "GET" and path == "/api/setup-status":
-            owner = await _owner_record(db)
-            return _json({"configured": bool(owner)}, 200, {"Cache-Control": "no-store"})
-
-        if method == "POST" and path == "/api/setup-owner":
-            if not _same_origin(request):
-                return _json({"error": "Invalid request origin"}, 403)
-            try:
-                body = await request.json()
-                supplied = str(body.get("password", ""))
-                confirm = str(body.get("confirm_password", ""))
-            except Exception:
-                supplied, confirm = "", ""
-            if len(supplied) < 12:
-                return _json({"error": "Use at least 12 characters for your password."}, 400)
-            if supplied != confirm:
-                return _json({"error": "Passwords do not match."}, 400)
-            salt = secrets.token_bytes(16)
-            try:
-                await db.prepare("INSERT INTO owner_credentials (id, password_salt, password_hash, updated_at) VALUES (1, ?, ?, ?)").bind(salt.hex(), _password_hash(supplied, salt), int(time.time())).run()
-            except Exception:
-                return _json({"error": "Owner account is already set up. Please sign in."}, 409)
-            cookie = await _issue_session(db)
-            return _json({"authenticated": True}, 200, {"Set-Cookie": cookie, "Cache-Control": "no-store"})
-
-        if method == "POST" and path == "/api/login":
-            if not _same_origin(request):
-                return _json({"error": "Invalid request origin"}, 403)
-            try:
-                body = await request.json()
-                supplied = str(body.get("password", ""))
-            except Exception:
-                supplied = ""
-            owner = await _owner_record(db)
-            if not owner or not _verify_password(supplied, owner["password_salt"], owner["password_hash"]):
-                return _json({"error": "Incorrect password"}, 401)
-            cookie = await _issue_session(db)
-            return _json({"authenticated": True}, 200, {"Set-Cookie": cookie, "Cache-Control": "no-store"})
-
-        if method == "POST" and path == "/api/change-password":
-            if not _same_origin(request):
-                return _json({"error": "Invalid request origin"}, 403)
-            if not await _session(self, request):
-                return _json({"error": "Owner sign-in required"}, 401)
-            try:
-                body = await request.json()
-                current = str(body.get("current_password", ""))
-                new_password = str(body.get("new_password", ""))
-                confirm = str(body.get("confirm_password", ""))
-            except Exception:
-                current, new_password, confirm = "", "", ""
-            owner = await _owner_record(db)
-            if not owner or not _verify_password(current, owner["password_salt"], owner["password_hash"]):
-                return _json({"error": "Current password is incorrect."}, 401)
-            if len(new_password) < 12 or new_password != confirm:
-                return _json({"error": "New passwords must match and contain at least 12 characters."}, 400)
-            if hmac.compare_digest(current, new_password):
-                return _json({"error": "Choose a different password."}, 400)
-            salt = secrets.token_bytes(16)
-            await db.prepare("UPDATE owner_credentials SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = 1").bind(salt.hex(), _password_hash(new_password, salt), int(time.time())).run()
-            return _json({"password_changed": True, "reauthenticate": True}, 200, {"Set-Cookie": f"{COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0", "Cache-Control": "no-store"})
-
-        if method == "GET" and path == "/api/session":
-            session = await _session(self, request)
-            return _json({"authenticated": bool(session)}, 200, {"Cache-Control": "no-store"})
-
-        if method == "POST" and path == "/api/logout":
-            if not _same_origin(request):
-                return _json({"error": "Invalid request origin"}, 403)
-            token = _cookie_value(request)
-            if token:
-                await db.prepare("DELETE FROM owner_sessions WHERE token_hash = ?").bind(_digest(token)).run()
-            return _json({"authenticated": False}, 200, {"Set-Cookie": f"{COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0"})
 
         if method == "GET" and path == "/api/discover":
             query = parse_qs(url.query)
