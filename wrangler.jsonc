@@ -3,12 +3,15 @@
   "name": "reelbot-ai",
   "main": "cloudflare/worker.py",
   "compatibility_date": "2026-12-04",
-  "compatibility_flags": [
-    "python_workers"
-  ],
+  "compatibility_flags": ["python_workers"],
   "workers_dev": true,
-  "observability": {
-    "enabled": true
-  },
-  "account_id": "90933de645dd4cd801611c7d5c58f52e"
+  "observability": {"enabled": true},
+  "account_id": "90933de645dd4cd801611c7d5c58f52e",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "reelbot-ai-db",
+      "database_id": "5ef32a03-3436-4948-bb54-6a1319a23d19"
+    }
+  ]
 }
