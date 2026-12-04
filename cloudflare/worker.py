@@ -106,6 +106,29 @@ def _same_origin(request):
         return True
     return urlparse(origin).netloc == urlparse(request.url).netloc
 
+def _cookie_value(request, name):
+    raw = request.headers.get("Cookie", "") or ""
+    for part in raw.split(";"):
+        key, _, value = part.strip().partition("=")
+        if key == name:
+            return value
+    return ""
+
+async def _owner_session(request, db):
+    token = _cookie_value(request, COOKIE)
+    if not token or len(token) > 200:
+        return False
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    now = int(time.time())
+    row = await db.prepare(
+        "SELECT token_hash FROM owner_sessions WHERE token_hash = ? AND expires_at > ?"
+    ).bind(digest, now).first()
+    return bool(row)
+
+def _session_cookie(token, max_age):
+    return COOKIE + "=" + token + "; Path=/; Max-Age=" + str(max_age) + "; HttpOnly; Secure; SameSite=Strict"
+
+
 HOME = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#111318"><title>REELBOT AI — Funny Shorts Studio</title>
@@ -142,10 +165,16 @@ small{color:#aeb0b9}footer{max-width:1120px;margin:28px auto;padding:0 18px 30px
 </style></head><body>
 <header><h1>REELBOT AI <span style="color:#f07824">/ Funny Shorts Studio</span></h1><p>Discover funny clips, inspect licence evidence, and manage your review queue.</p></header>
 <main>
-<div class="top"><strong>Discovery workspace</strong><div class="row"><span class="badge">D1 metadata only · ₹0 storage setup</span></div></div>
+<div class="top"><strong>Discovery workspace</strong><div class="row"><span class="badge">D1 metadata only · ₹0 storage setup</span><button id="logout">Sign out</button></div></div>
 <div class="notice">A search result is not copyright clearance. Verify the exact licence, attribution, audio/music, third-party and privacy rights. Only explicitly reusable material may proceed to review. REELBOT stores metadata and source links only: it does not copy video files or publish automatically.</div>
 <div class="notice">Public access is enabled: anyone with this website link can view, add, approve, or reject review items. Do not store private or sensitive information here.</div>
-<section id="app">
+<section id="loginPanel" class="panel">
+<div class="top"><strong>Owner sign-in</strong><span class="badge">Private review workspace</span></div>
+<p class="meta">Sign in to access discovery, saved candidates and review decisions.</p>
+<form id="loginForm" class="row"><input id="ownerPassword" type="password" autocomplete="current-password" placeholder="Owner password" required><button class="primary" type="submit">Sign in</button></form>
+<div id="loginStatus" class="studio-status" role="status"></div>
+</section>
+<section id="app" class="hidden">
 <div class="controls"><select id="category"><option value="">All funny categories</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button><button id="queue">Review queue</button></div>
 <div id="status">Loading categories…</div><div id="results" class="grid"><div class="empty">Choose a category and search to discover candidate videos.</div></div>
 <div id="queuePanel" class="panel hidden"><div class="top"><strong>Saved review queue</strong><button id="refreshQueue">Refresh</button></div><div id="queueItems" class="meta">Loading…</div></div>
@@ -179,6 +208,12 @@ small{color:#aeb0b9}footer{max-width:1120px;margin:28px auto;padding:0 18px 30px
 const $=id=>document.getElementById(id);let items=[];
 const safe=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function api(path,options={}){const r=await fetch(path,{credentials:"same-origin",...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request failed ("+r.status+")");return d}
+async function checkSession(){
+ try{const d=await api("/api/session");$("app").classList.toggle("hidden",!d.authenticated);$("loginPanel").classList.toggle("hidden",!!d.authenticated);if(d.authenticated)init()}
+ catch(e){$("loginPanel").classList.remove("hidden");$("app").classList.add("hidden");$("loginStatus").textContent=e.message}
+}
+$("loginForm").addEventListener("submit",async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;$("loginStatus").textContent="Signing in…";try{await api("/api/login",{method:"POST",body:JSON.stringify({password:$("ownerPassword").value})});$("ownerPassword").value="";$("loginStatus").textContent="Signed in.";await checkSession()}catch(err){$("loginStatus").textContent=err.message}finally{b.disabled=false}});
+$("logout").addEventListener("click",async()=>{try{await api("/api/logout",{method:"POST",body:"{}"})}catch(e){}$("app").classList.add("hidden");$("loginPanel").classList.remove("hidden");$("loginStatus").textContent="Signed out."});
 async function init(){try{const cats=await api("/api/categories");if(!$("category").options.length||$("category").options.length===1)Object.entries(cats).forEach(([k,v])=>{const o=document.createElement("option");o.value=k;o.textContent=v;$("category").append(o)});$("status").textContent="Ready. "+Object.keys(cats).length+" funny categories available."}catch(e){$("status").textContent=e.message}}
 async function search(){const btn=$("search");btn.disabled=true;$("status").textContent="Searching Wikimedia Commons…";$("results").innerHTML="";
 try{const p=new URLSearchParams({limit:$("limit").value});if($("category").value)p.set("category",$("category").value);const d=await api("/api/discover?"+p);items=d.items||[];$("status").textContent="Found "+items.length+" candidates. Save only after checking the source and licence.";render()}catch(e){$("status").textContent="Search error: "+e.message;$("results").innerHTML='<div class="empty">Discovery is temporarily unavailable. Please try again.</div>'}finally{btn.disabled=false}}
@@ -192,8 +227,8 @@ const studioScenes=[];
 const studioVideo=$("studioVideo"),studioCanvas=$("studioCanvas"),studioCtx=studioCanvas.getContext("2d");
 let studioAudioContext=null,studioAudioSource=null,studioAudioDestination=null,studioDownloadUrl=null;
 function getStudioAudioTrack(){
- if(!studioAudioContext){
-  studioAudioContext=new AudioContext();
+ if(!studioAudioContext)studioAudioContext=new AudioContext();
+ if(!studioAudioSource){
   studioAudioSource=studioAudioContext.createMediaElementSource(studioVideo);
   studioAudioDestination=studioAudioContext.createMediaStreamDestination();
   studioAudioSource.connect(studioAudioContext.destination);
@@ -272,7 +307,7 @@ $("studioExport").addEventListener("click",async()=>{
  finally{cancelAnimationFrame(raf);studioVideo.pause();if(audioContext)await audioContext.close().catch(()=>{});button.disabled=false;drawStudioFrame()}
 });
 $("studioCanvas").addEventListener("click",drawStudioFrame);drawStudioFrame();
-$("search").addEventListener("click",search);$("queue").addEventListener("click",()=>{$("queuePanel").classList.remove("hidden");loadQueue()});$("refreshQueue").addEventListener("click",loadQueue);init();
+$("search").addEventListener("click",search);$("queue").addEventListener("click",()=>{$("queuePanel").classList.remove("hidden");loadQueue()});$("refreshQueue").addEventListener("click",loadQueue);checkSession();
 </script></body></html>"""
 
 class Default(WorkerEntrypoint):
@@ -347,9 +382,43 @@ class Default(WorkerEntrypoint):
                 "rights_notice": "Candidates only. Verify licence, audio, attribution and third-party rights manually.",
             })
 
-        if path.startswith("/api/review"):
-            if not _same_origin(request):
-                return _json({"error": "Invalid request origin"}, 403)
+
+        if path.startswith("/api/") and path not in ("/api/categories", "/api/discover"):
+            db = self.env.DB
+            if method == "POST" and path == "/api/login":
+                if not _same_origin(request):
+                    return _json({"error": "Invalid request origin"}, 403)
+                expected = getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or ""
+                if not expected:
+                    return _json({"error": "Owner password is not configured on the Worker"}, 503)
+                try:
+                    body = await request.json()
+                    supplied = str(body.get("password", ""))
+                except Exception:
+                    supplied = ""
+                if not supplied or not hmac.compare_digest(supplied, expected):
+                    return _json({"error": "Incorrect owner password"}, 401)
+                token = secrets.token_urlsafe(32)
+                now = int(time.time())
+                digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+                await db.prepare("INSERT INTO owner_sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)").bind(digest, now, now + SESSION_SECONDS).run()
+                return _json({"authenticated": True}, 200, {"Set-Cookie": _session_cookie(token, SESSION_SECONDS), "Cache-Control": "no-store"})
+            if method == "GET" and path == "/api/session":
+                authenticated = await _owner_session(request, db)
+                return _json({"authenticated": authenticated}, 200, {"Cache-Control": "no-store"})
+            if method == "POST" and path == "/api/logout":
+                if not _same_origin(request):
+                    return _json({"error": "Invalid request origin"}, 403)
+                token = _cookie_value(request, COOKIE)
+                if token:
+                    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+                    await db.prepare("DELETE FROM owner_sessions WHERE token_hash = ?").bind(digest).run()
+                return _json({"authenticated": False}, 200, {"Set-Cookie": _session_cookie("", 0), "Cache-Control": "no-store"})
+            if path.startswith("/api/review"):
+                if not _same_origin(request):
+                    return _json({"error": "Invalid request origin"}, 403)
+                if not await _owner_session(request, db):
+                    return _json({"error": "Please sign in to access the review workspace"}, 401)
 
             if method == "GET" and path == "/api/review":
                 result = await db.prepare(
