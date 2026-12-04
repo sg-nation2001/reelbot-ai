@@ -196,6 +196,7 @@ function getStudioAudioTrack(){
   studioAudioSource=studioAudioContext.createMediaElementSource(studioVideo);
   studioAudioDestination=studioAudioContext.createMediaStreamDestination();
   studioAudioSource.connect(studioAudioContext.destination);
+  studioAudioSource.connect(studioAudioDestination);
  }
  return studioAudioDestination.stream.getAudioTracks()[0]||null;
 }
@@ -221,7 +222,17 @@ function renderStudioScenes(){
  if(!studioScenes.length){root.innerHTML='<div class="empty">Add a video to begin.</div>';return}
  studioScenes.forEach((scene,i)=>{const row=document.createElement("div");row.className="scene";const label=document.createElement("span");label.textContent=(i+1)+". "+scene.name;const remove=document.createElement("button");remove.textContent="Remove";remove.addEventListener("click",()=>{if(scene.ownedUrl)URL.revokeObjectURL(scene.url);studioScenes.splice(i,1);renderStudioScenes();drawStudioFrame()});row.append(label,remove);root.append(row)});
 }
-$("studioFiles").addEventListener("change",e=>{for(const file of Array.from(e.target.files||[])){if(!file.type.startsWith("video/"))continue;studioScenes.push({name:file.name,url:URL.createObjectURL(file),ownedUrl:true})}renderStudioScenes();if(studioScenes.length){studioVideo.src=studioScenes[0].url;studioVideo.load();studioVideo.onloadeddata=drawStudioFrame;studioStatus("Videos added. Check reuse rights, then export.")}e.target.value=""});
+$("studioFiles").addEventListener("change",e=>{
+ const files=Array.from(e.target.files||[]).filter(file=>file.type.startsWith("video/"));
+ const currentBytes=studioScenes.reduce((sum,scene)=>sum+(scene.size||0),0);
+ const incomingBytes=files.reduce((sum,file)=>sum+file.size,0);
+ if(studioScenes.length+files.length>5){studioStatus("For stable browser export, use up to 5 clips per Short.");e.target.value="";return}
+ if(currentBytes+incomingBytes>300*1024*1024){studioStatus("The browser editor limit is 300 MB total per project. Use smaller clips to avoid memory errors.");e.target.value="";return}
+ for(const file of files)studioScenes.push({name:file.name,url:URL.createObjectURL(file),ownedUrl:true,size:file.size});
+ renderStudioScenes();
+ if(studioScenes.length){studioVideo.src=studioScenes[0].url;studioVideo.load();studioVideo.onloadeddata=drawStudioFrame;studioStatus("Videos added. Check reuse rights, then export.")}
+ e.target.value="";
+});
 ["studioTop","studioCaption","studioCredit"].forEach(id=>$(id).addEventListener("input",drawStudioFrame));
 $("studioClear").addEventListener("click",()=>{studioScenes.forEach(x=>{if(x.ownedUrl)URL.revokeObjectURL(x.url)});studioScenes.length=0;renderStudioScenes();studioVideo.pause();studioVideo.removeAttribute("src");studioVideo.load();drawStudioFrame();$("studioDownload").classList.add("hidden");studioStatus("Timeline cleared.")});
 async function waitForVideo(url){
