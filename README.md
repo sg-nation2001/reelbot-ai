@@ -1,72 +1,77 @@
 # REELBOT AI
 
-A funny-video discovery and Shorts publishing assistant. The product goal is deliberately simple: find suitable short funny videos, verify that reuse is authorised, make only necessary technical adjustments, show a preview, and publish only after the owner's approval.
+A funny-video discovery and Shorts publishing assistant. The target is simple: find funny short videos across the selected categories and languages, check reuse evidence, preserve the original footage with minimal changes, show a preview, and publish only after explicit approval.
 
-## Product rules
+## Content strategy
 
-- Shorts only; no long-form video workflow.
-- Minimal editing: preserve the source video. Only perform technical conversion when required for Shorts compatibility, trimming only when necessary, and user-requested blur for unrelated sensitive details.
-- Never remove creator watermarks, channel names, attribution, or source identifiers to disguise ownership. Blurring a watermark does not grant reuse rights.
-- Never download videos from social platforms by scraping or bypassing their controls.
-- A video is eligible only when there is credible evidence of permission or a licence that allows the intended redistribution and commercial use where monetisation is planned.
-- Check audio/music rights separately from visual rights.
-- Unknown or ambiguous rights = reject / request human review.
-- Every upload requires explicit manual approval.
-- Rights clearance does not guarantee YouTube monetisation. YouTube's reused-content policy can reject minimally changed reposts even when permission exists. The channel owner must accept this risk or focus on creator-supplied/licensed content with meaningful permission and a platform-compliant format.
+All languages; mixed funny content:
+- Animals and pets
+- Funny human moments
+- Unexpected fails
+- Pranks and reactions
+- Comedy and skits
+- Funny babies and children
+- Funny sports moments
+- Memes and voiceover comedy
 
-## Discovery sources
+## Important rights rules
 
-Initial adapters should prioritise:
-1. Wikimedia Commons files with explicit licence metadata.
-2. Public-domain collections, verifying each individual item and any audio rights.
-3. Direct creator submissions and written permissions that expressly cover editing, reposting, platforms, territory, duration, and commercial use.
-4. Openverse as a discovery index only; verify rights on the original source page.
+- Publicly viewable does not mean reusable.
+- A discovery result is never automatically cleared for upload.
+- Prefer CC0, Public Domain, CC BY and CC BY-SA only after verifying exact terms, source page and attribution obligations.
+- Reject NonCommercial, NoDerivatives, unknown and ambiguous licences for this commercial/minimal-edit workflow.
+- Check music/audio rights separately.
+- Written creator permission must expressly cover reposting, editing (if any), monetisation, platforms and duration.
+- Do not remove creator watermarks, channel names or attribution to disguise ownership. Blurring a watermark does not grant rights.
+- Rights evidence is triage, not a guarantee against claims.
+- YouTube monetisation may reject minimally changed reused content even when permission exists.
 
-YouTube, Instagram, and TikTok may be used for trend research and creator outreach, not as automatic download sources for other people's uploads.
+## Current discovery implementation
 
-## Current implementation
+- Wikimedia Commons metadata-only search.
+- Eight selected categories with multilingual search terms.
+- Video MIME/extension filtering.
+- Creator, source URL, licence name and licence URL captured where available.
+- Conservative rights status; audio remains unverified.
+- Results require human review. This version does not download or publish videos.
 
-- Wikimedia Commons metadata discovery
-- Conservative licence triage
-- FastAPI health and discovery endpoints
-- Human approval gate helper
-- GitHub Actions test workflow
-
-Not implemented yet: authorised media fetching, video technical validation, blur editor, persistent queue/database, Android app, TinyFish adapter, or social platform publishing.
-
-## Quick start (Python 3.11+)
+### Run
 
 ```bash
-python -m venv .venv
-# Windows: .venv\\Scripts\\activate
-# macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
+python -m reelbot.cli discover-funny --limit-per-category 5
+```
+
+Or choose categories:
+
+```bash
+python -m reelbot.cli discover-funny --categories animals_and_pets funny_sports_moments --limit-per-category 5
+```
+
+### API
+
+```bash
 uvicorn reelbot.api:app --reload
 ```
 
-Open http://127.0.0.1:8000/docs
-
-## Discover candidates
-
-```bash
-python -m reelbot.cli discover --query "funny cat" --limit 10
-```
-
-Discovery returns source metadata and rights evidence. It does not download or republish media.
-
-## Environment
-
-Copy `.env.example` to `.env`. Never commit API keys, OAuth tokens, or passwords.
+- `GET /health`
+- `GET /categories`
+- `GET /discover/funny?limit_per_category=5`
+- `GET /discover/funny?categories=animals_and_pets&categories=unexpected_fails`
 
 ## Roadmap
 
-1. Improve funny Shorts discovery and source/rights records.
-2. Add authorised download/import and a minimal technical processing pipeline.
-3. Add manual review queue and explicit per-platform approval.
-4. Add official YouTube Shorts publishing; then Instagram/Facebook Reels.
-5. Add Android control app and cloud scheduling.
-6. Add TinyFish as optional discovery assistance with non-paid fallback.
+1. Expand rights-aware funny Shorts discovery.
+2. Add permission evidence review and duplicate/risk checks.
+3. Add authorised download/import and minimal technical processing.
+4. Add manual preview and per-platform approval.
+5. Add official YouTube Shorts publishing, then Instagram/Facebook Reels.
+6. Add Android control app, cloud scheduling and optional TinyFish research assistance.
 
-## Licence
+## Not implemented yet
 
-Project source code: MIT. This does not change the licences of discovered media.
+Automated creator permission acquisition, reliable copyright clearance, social-media downloading, FFmpeg blur interface, Android app, persistent cloud database, TinyFish integration and platform publishing.
+
+## Project code licence
+
+MIT. This does not change the licences of discovered media.
