@@ -122,6 +122,17 @@ button{cursor:pointer}button.primary{background:#f07824;border-color:#f07824;col
 .good{color:#9fe2ad}.warn{color:#ffcc80}a{color:#ffad69}
 #status{color:#b8bbc5;font-size:13px;margin:12px 0}.empty{padding:30px;color:#aeb0b9;text-align:center;background:#1b1c22;border-radius:12px}
 .panel{background:#1b1c22;border:1px solid #343640;border-radius:14px;padding:16px;margin:16px 0}.hidden{display:none!important}
+.studio{display:grid;grid-template-columns:minmax(280px,1fr) minmax(260px,360px);gap:16px;margin-top:18px}
+.studio-box{background:#1b1c22;border:1px solid #343640;border-radius:14px;padding:16px;min-width:0}
+.studio-box h2{font-size:18px;margin:0 0 8px}.studio-help{font-size:12px;color:#aeb0b9;line-height:1.6}
+.studio-fields{display:grid;gap:10px;margin:14px 0}.studio-fields label{font-size:12px;color:#c4c6ce}
+.studio-fields input,.studio-fields textarea{width:100%;margin-top:5px}.studio-fields textarea{min-height:70px;resize:vertical}
+#studioCanvas{width:min(100%,270px);aspect-ratio:9/16;background:#08090c;border-radius:12px;display:block;margin:10px auto;object-fit:contain}
+.scene{display:flex;align-items:center;gap:9px;padding:9px 0;border-bottom:1px solid #343640;font-size:12px}.scene span{flex:1;overflow-wrap:anywhere}
+.scene button{padding:6px 9px}.studio-actions{display:flex;gap:8px;flex-wrap:wrap}.studio-actions button{flex:1}
+.studio-status{font-size:12px;color:#ffcf91;min-height:20px;margin-top:9px}
+@media(max-width:760px){.studio{grid-template-columns:1fr}}
+
 .row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}.row input{min-width:220px}.item{padding:12px 0;border-bottom:1px solid #343640}.item:last-child{border:0}
 small{color:#aeb0b9}footer{max-width:1120px;margin:28px auto;padding:0 18px 30px;color:#858894;font-size:12px}
 @media(max-width:600px){main{margin:16px auto}.controls>*{flex:1}}
@@ -135,6 +146,30 @@ small{color:#aeb0b9}footer{max-width:1120px;margin:28px auto;padding:0 18px 30px
 <div class="controls"><select id="category"><option value="">All funny categories</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button><button id="queue">Review queue</button></div>
 <div id="status">Loading categories…</div><div id="results" class="grid"><div class="empty">Choose a category and search to discover candidate videos.</div></div>
 <div id="queuePanel" class="panel hidden"><div class="top"><strong>Saved review queue</strong><button id="refreshQueue">Refresh</button></div><div id="queueItems" class="meta">Loading…</div></div>
+<section class="studio">
+  <div class="studio-box">
+    <h2>Video production studio</h2>
+    <div class="studio-help">Create vertical 9:16 Shorts from videos you own or are licensed to reuse. Files stay in your browser; nothing is uploaded to REELBOT.</div>
+    <div class="studio-fields">
+      <label>Add videos from your computer<input id="studioFiles" type="file" accept="video/*" multiple></label>
+      <label>Top headline<input id="studioTop" maxlength="90" placeholder="WAIT FOR IT…"></label>
+      <label>Caption / punchline<textarea id="studioCaption" maxlength="220" placeholder="Add your short caption here"></textarea></label>
+      <label>Creator credit<input id="studioCredit" maxlength="100" placeholder="Creator name (required when licence requires attribution)"></label>
+    </div>
+    <div class="row"><strong>Timeline</strong><span id="sceneCount" class="badge">0 clips</span></div>
+    <div id="studioScenes" class="meta"><div class="empty">Add a video to begin.</div></div>
+    <div class="studio-actions" style="margin-top:14px"><button id="studioClear">Clear timeline</button><button id="studioExport" class="primary">Export Short (WebM)</button></div>
+    <div id="studioStatus" class="studio-status">Ready. Add at least one video.</div>
+  </div>
+  <div class="studio-box">
+    <h2>9:16 preview</h2>
+    <canvas id="studioCanvas" width="720" height="1280"></canvas>
+    <div class="studio-help">The export renders a vertical video with your headline, caption and creator credit. Audio is included when the browser and source allow it. Export is WebM; MP4 conversion is not built into this free browser editor.</div>
+    <video id="studioVideo" class="hidden" playsinline crossorigin="anonymous"></video>
+    <div class="studio-fields"><label><input id="studioRights" type="checkbox"> I own these clips or have verified permission and licence terms for reuse.</label></div>
+    <a id="studioDownload" class="hidden" download="reelbot-short.webm">Download finished Short</a>
+  </div>
+</section>
 </section>
 </main><footer>REELBOT AI · Human approval required · No automatic downloading or publishing · Creator attribution and watermarks must be preserved.</footer>
 <script>
@@ -149,6 +184,70 @@ items.forEach((item,index)=>{const c=document.createElement("article");c.classNa
 $("results").addEventListener("click",async e=>{const b=e.target.closest(".save");if(!b)return;const item=items[Number(b.dataset.index)];b.disabled=true;try{await api("/api/review",{method:"POST",body:JSON.stringify(item)});b.textContent="Saved";$("status").textContent="Candidate saved to your review queue."}catch(err){b.disabled=false;$("status").textContent=err.message}});
 async function loadQueue(){const root=$("queueItems");root.textContent="Loading…";try{const d=await api("/api/review");root.innerHTML="";if(!d.items.length){root.innerHTML='<div class="empty">Your review queue is empty.</div>';return}d.items.forEach(it=>{const el=document.createElement("div");el.className="item";el.innerHTML='<strong>'+safe(it.title)+'</strong><div>'+safe(it.category)+' · '+safe(it.license_name||"Licence unknown")+' · <b>'+safe(it.review_status)+'</b></div><div><a href="'+safe(it.source_url)+'" target="_blank" rel="noopener noreferrer">Open source ↗</a></div><div class="row" style="margin-top:8px"><input placeholder="Review note" id="note-'+it.id+'"><button data-id="'+it.id+'" data-status="approved">Approve for next manual stage</button><button data-id="'+it.id+'" data-status="rejected">Reject</button></div>';root.append(el)})}catch(e){root.textContent=e.message}}
 $("queueItems").addEventListener("click",async e=>{const b=e.target.closest("button[data-id]");if(!b)return;b.disabled=true;try{await api("/api/review/"+b.dataset.id+"/decision",{method:"POST",body:JSON.stringify({status:b.dataset.status,notes:$("note-"+b.dataset.id).value})});await loadQueue()}catch(err){b.disabled=false;alert(err.message)}});
+
+const studioScenes=[];
+const studioVideo=$("studioVideo"),studioCanvas=$("studioCanvas"),studioCtx=studioCanvas.getContext("2d");
+function studioStatus(message){$("studioStatus").textContent=message}
+function drawStudioFrame(){
+ const w=studioCanvas.width,h=studioCanvas.height;
+ studioCtx.fillStyle="#08090c";studioCtx.fillRect(0,0,w,h);
+ if(studioVideo.readyState>=2){
+  const vw=studioVideo.videoWidth||16,vh=studioVideo.videoHeight||9;
+  const scale=Math.max(w/vw,h/vh),dw=vw*scale,dh=vh*scale;
+  studioCtx.drawImage(studioVideo,(w-dw)/2,(h-dh)/2,dw,dh);
+ }
+ const top=$("studioTop").value.trim(),caption=$("studioCaption").value.trim(),credit=$("studioCredit").value.trim();
+ studioCtx.textAlign="center";studioCtx.lineJoin="round";
+ if(top){studioCtx.font="bold 48px Arial";studioCtx.lineWidth=8;studioCtx.strokeStyle="#000";studioCtx.fillStyle="#fff";studioCtx.strokeText(top,w/2,105,w-70);studioCtx.fillText(top,w/2,105,w-70)}
+ if(caption){studioCtx.font="bold 43px Arial";studioCtx.lineWidth=9;studioCtx.strokeStyle="#000";studioCtx.fillStyle="#fff";const words=caption.split(/\s+/);let lines=[],line="";for(const word of words){const test=line?line+" "+word:word;if(studioCtx.measureText(test).width>w-90&&line){lines.push(line);line=word}else line=test}if(line)lines.push(line);lines.slice(0,3).forEach((t,i)=>{const y=h-235+(i*54);studioCtx.strokeText(t,w/2,y,w-80);studioCtx.fillText(t,w/2,y,w-80)})}
+ if(credit){studioCtx.font="24px Arial";studioCtx.lineWidth=5;studioCtx.strokeStyle="#000";studioCtx.fillStyle="#fff";studioCtx.strokeText("Credit: "+credit,w/2,h-75,w-60);studioCtx.fillText("Credit: "+credit,w/2,h-75,w-60)}
+ studioCtx.textAlign="right";studioCtx.font="bold 22px Arial";studioCtx.lineWidth=4;studioCtx.strokeStyle="#000";studioCtx.fillStyle="#ff8a32";studioCtx.strokeText("REELBOT AI",w-28,42);studioCtx.fillText("REELBOT AI",w-28,42);
+}
+function renderStudioScenes(){
+ const root=$("studioScenes");root.innerHTML="";
+ $("sceneCount").textContent=studioScenes.length+" clips";
+ if(!studioScenes.length){root.innerHTML='<div class="empty">Add a video to begin.</div>';return}
+ studioScenes.forEach((scene,i)=>{const row=document.createElement("div");row.className="scene";const label=document.createElement("span");label.textContent=(i+1)+". "+scene.name;const remove=document.createElement("button");remove.textContent="Remove";remove.addEventListener("click",()=>{if(scene.ownedUrl)URL.revokeObjectURL(scene.url);studioScenes.splice(i,1);renderStudioScenes();drawStudioFrame()});row.append(label,remove);root.append(row)});
+}
+$("studioFiles").addEventListener("change",e=>{for(const file of Array.from(e.target.files||[])){if(!file.type.startsWith("video/"))continue;studioScenes.push({name:file.name,url:URL.createObjectURL(file),ownedUrl:true})}renderStudioScenes();if(studioScenes.length){studioVideo.src=studioScenes[0].url;studioVideo.load();studioVideo.onloadeddata=drawStudioFrame;studioStatus("Videos added. Check reuse rights, then export.")}e.target.value=""});
+["studioTop","studioCaption","studioCredit"].forEach(id=>$(id).addEventListener("input",drawStudioFrame));
+$("studioClear").addEventListener("click",()=>{studioScenes.forEach(x=>{if(x.ownedUrl)URL.revokeObjectURL(x.url)});studioScenes.length=0;renderStudioScenes();studioVideo.pause();studioVideo.removeAttribute("src");studioVideo.load();drawStudioFrame();$("studioDownload").classList.add("hidden");studioStatus("Timeline cleared.")});
+async function waitForVideo(url){
+ await new Promise((resolve,reject)=>{const done=()=>{cleanup();resolve()},fail=()=>{cleanup();reject(new Error("This video cannot be opened by the browser. Try a local licensed video file."))},cleanup=()=>{studioVideo.removeEventListener("loadeddata",done);studioVideo.removeEventListener("error",fail)};studioVideo.addEventListener("loadeddata",done,{once:true});studioVideo.addEventListener("error",fail,{once:true});studioVideo.src=url;studioVideo.load();if(studioVideo.readyState>=2)done()});
+}
+$("studioExport").addEventListener("click",async()=>{
+ if(!studioScenes.length){studioStatus("Add at least one video first.");return}
+ if(!$("studioRights").checked){studioStatus("Confirm that you own the clips or have permission to reuse them.");return}
+ if(!window.MediaRecorder||!studioCanvas.captureStream){studioStatus("This browser does not support video export. Try the latest Chrome or Edge.");return}
+ const mime=["video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm"].find(t=>MediaRecorder.isTypeSupported(t));
+ if(!mime){studioStatus("WebM export is not supported in this browser.");return}
+ const button=$("studioExport");button.disabled=true;$("studioDownload").classList.add("hidden");
+ let recorder,raf=0,audioContext;
+ try{
+  const stream=studioCanvas.captureStream(30);
+  try{audioContext=new AudioContext();await audioContext.resume();const audioSource=audioContext.createMediaElementSource(studioVideo);const audioOut=audioContext.createMediaStreamDestination();audioSource.connect(audioContext.destination);audioSource.connect(audioOut);audioOut.stream.getAudioTracks().forEach(t=>stream.addTrack(t))}catch(e){}
+  const chunks=[];recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:5000000});
+  const stopped=new Promise((resolve,reject)=>{recorder.onstop=resolve;recorder.onerror=()=>reject(new Error("The browser stopped recording unexpectedly."))});
+  recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+  recorder.start(1000);
+  for(let i=0;i<studioScenes.length;i++){
+   studioStatus("Rendering clip "+(i+1)+" of "+studioScenes.length+"…");
+   await waitForVideo(studioScenes[i].url);
+   studioVideo.currentTime=0;drawStudioFrame();
+   await studioVideo.play();
+   await new Promise((resolve,reject)=>{
+    let ended=false;const finish=()=>{if(ended)return;ended=true;cancelAnimationFrame(raf);studioVideo.removeEventListener("ended",finish);resolve()};
+    studioVideo.addEventListener("ended",finish,{once:true});
+    const tick=()=>{drawStudioFrame();if(!ended)raf=requestAnimationFrame(tick)};tick();
+    studioVideo.addEventListener("error",()=>{if(!ended){ended=true;reject(new Error("A clip failed during rendering."))}},{once:true});
+   });
+  }
+  recorder.stop();await stopped;
+  const blob=new Blob(chunks,{type:mime});const url=URL.createObjectURL(blob);const link=$("studioDownload");link.href=url;link.download="reelbot-short.webm";link.textContent="Download finished Short ("+(blob.size/1048576).toFixed(1)+" MB)";link.classList.remove("hidden");studioStatus("Export complete. Download your finished vertical Short.");
+ }catch(err){if(recorder&&recorder.state!=="inactive")recorder.stop();studioStatus("Export failed: "+err.message)}
+ finally{cancelAnimationFrame(raf);studioVideo.pause();if(audioContext)await audioContext.close().catch(()=>{});button.disabled=false;drawStudioFrame()}
+});
+$("studioCanvas").addEventListener("click",drawStudioFrame);drawStudioFrame();
 $("search").addEventListener("click",search);$("queue").addEventListener("click",()=>{$("queuePanel").classList.remove("hidden");loadQueue()});$("refreshQueue").addEventListener("click",loadQueue);init();
 </script></body></html>"""
 
