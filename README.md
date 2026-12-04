@@ -9,7 +9,7 @@ A zero-cost-first, rights-aware funny Shorts discovery and local production work
 3. Save only supported media candidates to the private D1 review queue.
 4. Owner sign-in protects review records and approval decisions.
 5. Confirm audio/music rights, third-party/privacy rights, and required attribution before approving.
-6. Produce a Short locally in the browser: up to five clips, 300 MB source limit, per-clip trim points, vertical 9:16 framing, headline, caption, creator credit, SRT subtitles, one background audio track, and fade-to-black or hard-cut transitions.
+6. Produce a Short locally in the browser: up to five clips, 300 MB source limit, per-clip trim points, vertical 9:16 framing, headline, caption, creator credit, SRT subtitles, up to four mixed background audio tracks, and fade-to-black or hard-cut transitions.
 7. Export WebM. Optionally convert WebM to H.264/AAC MP4 in the browser with the single-thread FFmpeg.wasm core. Conversion is memory-intensive and limited to 120 MB input.
 8. Download and publish manually through the official platform upload pages.
 
