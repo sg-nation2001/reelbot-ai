@@ -94,10 +94,11 @@ async def _search_commons(terms, limit):
     return items
 
 def _json(data, status=200, headers=None):
-    options = {"status": status}
+    response_headers = {"content-type": "application/json; charset=utf-8"}
     if headers:
-        options["headers"] = headers
-    return Response.json(data, options)
+        response_headers.update(headers)
+    # Use the same Response constructor path as the working categories endpoint.
+    return Response(json.dumps(data), status=status, headers=response_headers)
 
 def _same_origin(request):
     origin = request.headers.get("Origin")
