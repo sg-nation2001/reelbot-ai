@@ -427,8 +427,12 @@ $("studioExport").addEventListener("click",async()=>{
    studioClipEnd=Number(scene.end)>studioClipStart?Math.min(Number(scene.end),studioVideo.duration):studioVideo.duration;
    if(!Number.isFinite(studioClipEnd)||studioClipEnd<=studioClipStart)throw new Error("Clip "+(i+1)+" has an invalid end time.");
    studioTimelineOffset=projectOffset;
-   studioVideo.currentTime=studioClipStart;
-   await new Promise(resolve=>studioVideo.addEventListener("seeked",resolve,{once:true}));
+   if(Math.abs(studioVideo.currentTime-studioClipStart)>0.05){
+    await new Promise((resolve,reject)=>{
+     const done=()=>{cleanup();resolve()},fail=()=>{cleanup();reject(new Error("Could not seek to the selected clip start time."))},cleanup=()=>{studioVideo.removeEventListener("seeked",done);studioVideo.removeEventListener("error",fail)};
+     studioVideo.addEventListener("seeked",done,{once:true});studioVideo.addEventListener("error",fail,{once:true});studioVideo.currentTime=studioClipStart;
+    });
+   }
    drawStudioFrame();
    await studioVideo.play();
    await new Promise((resolve,reject)=>{
