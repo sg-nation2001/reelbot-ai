@@ -1,15 +1,23 @@
-"""REELBOT AI cloud discovery preview.
+"""REELBOT AI zero-cost cloud studio.
 
-This Worker intentionally exposes metadata discovery only until D1, R2 and
-owner authentication are provisioned. It never downloads or publishes media.
+Discovery metadata and owner review records live in D1. Video files are never
+copied to cloud storage; candidates link to their original Wikimedia pages.
+No automated downloads or publishing are implemented.
 """
+import hashlib
+import hmac
+import json
+import secrets
+import time
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from js import fetch
 from workers import WorkerEntrypoint, Response
 
 API = "https://commons.wikimedia.org/w/api.php"
-USER_AGENT = "REELBOT-AI/0.3 (rights-aware discovery; https://github.com/sg-nation2001/reelbot-ai)"
+USER_AGENT = "REELBOT-AI/0.4 (rights-aware discovery; https://github.com/sg-nation2001/reelbot-ai)"
+COOKIE = "rb_session"
+SESSION_SECONDS = 7 * 24 * 60 * 60
 
 FUNNY_CATEGORIES = {
     "animals_and_pets": ("Animals and pets", '"funny animal" OR "funny dog" OR "funny cat" OR "cute animal" OR perro OR gato OR hund OR katze OR chien OR chat OR 動物 OR 猫 OR 犬'),
@@ -83,72 +91,165 @@ async def _search_commons(terms, limit):
         })
     return items
 
+def _json(data, status=200, headers=None):
+    options = {"status": status}
+    if headers:
+        options["headers"] = headers
+    return Response.json(data, options)
+
+def _cookie_value(request):
+    raw = request.headers.get("Cookie", "") or ""
+    for part in raw.split(";"):
+        name, sep, value = part.strip().partition("=")
+        if sep and name == COOKIE:
+            return value
+    return ""
+
+def _digest(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+def _same_origin(request):
+    origin = request.headers.get("Origin")
+    if not origin:
+        return True
+    return urlparse(origin).netloc == urlparse(request.url).netloc
+
+async def _session(self, request):
+    token = _cookie_value(request)
+    if not token:
+        return None
+    now = int(time.time())
+    return await self.env.DB.prepare(
+        "SELECT token_hash FROM owner_sessions WHERE token_hash = ? AND expires_at > ?"
+    ).bind(_digest(token), now).first()
+
 HOME = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#111318"><title>REELBOT AI — Funny Shorts Studio</title>
 <style>
 :root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#101114;color:#f5f5f5}
-*{box-sizing:border-box}body{margin:0}header{padding:24px max(18px,calc((100vw - 1120px)/2));background:#191a1f;border-bottom:1px solid #30313a}
+*{box-sizing:border-box}body{margin:0}header{padding:22px max(18px,calc((100vw - 1120px)/2));background:#191a1f;border-bottom:1px solid #30313a}
 h1{margin:0;font-size:25px}header p{color:#a5a7b0;margin:7px 0 0;font-size:13px}
-main{max-width:1120px;margin:25px auto;padding:0 18px}.top{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+main{max-width:1120px;margin:24px auto;padding:0 18px}.top{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}
 .badge{border:1px solid #70532c;color:#ffcf91;border-radius:30px;padding:6px 10px;font-size:11px}
 .notice{background:#27231d;border:1px solid #70532c;color:#ffdb9d;border-radius:12px;padding:13px;font-size:13px;line-height:1.5;margin:18px 0}
-.controls{display:flex;gap:9px;flex-wrap:wrap;margin:16px 0}button,select{background:#262830;color:#fff;border:1px solid #41434d;border-radius:9px;padding:11px 14px;cursor:pointer}
-button.primary{background:#f07824;border-color:#f07824;color:#171717;font-weight:700}button:disabled{opacity:.45;cursor:not-allowed}
+.controls{display:flex;gap:9px;flex-wrap:wrap;margin:16px 0}button,select,input,textarea{background:#262830;color:#fff;border:1px solid #41434d;border-radius:9px;padding:11px 14px}
+button{cursor:pointer}button.primary{background:#f07824;border-color:#f07824;color:#171717;font-weight:700}button:disabled{opacity:.45;cursor:not-allowed}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:14px}.card{background:#1b1c22;border:1px solid #343640;border-radius:14px;overflow:hidden}
 .preview{width:100%;aspect-ratio:16/9;background:#090a0c;display:block;object-fit:contain}.body{padding:14px}
 .title{font-weight:700;margin-bottom:7px}.meta{font-size:12px;color:#b4b6c0;line-height:1.65;overflow-wrap:anywhere}
 .pill{display:inline-block;border-radius:30px;background:#343640;padding:4px 8px;font-size:11px;margin:4px 4px 4px 0}
-.good{color:#9fe2ad}.warn{color:#ffcc80}a{color:#ffad69}.check{display:flex;gap:8px;align-items:center;font-size:13px;margin-top:10px}
-#status{color:#b8bbc5;font-size:13px;margin:12px 0}.empty{padding:35px;color:#aeb0b9;text-align:center;background:#1b1c22;border-radius:12px}
-footer{max-width:1120px;margin:28px auto;padding:0 18px 30px;color:#858894;font-size:12px}
+.good{color:#9fe2ad}.warn{color:#ffcc80}a{color:#ffad69}
+#status{color:#b8bbc5;font-size:13px;margin:12px 0}.empty{padding:30px;color:#aeb0b9;text-align:center;background:#1b1c22;border-radius:12px}
+.panel{background:#1b1c22;border:1px solid #343640;border-radius:14px;padding:16px;margin:16px 0}.hidden{display:none!important}
+.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}.row input{min-width:220px}.item{padding:12px 0;border-bottom:1px solid #343640}.item:last-child{border:0}
+small{color:#aeb0b9}footer{max-width:1120px;margin:28px auto;padding:0 18px 30px;color:#858894;font-size:12px}
 @media(max-width:600px){main{margin:16px auto}.controls>*{flex:1}}
 </style></head><body>
-<header><h1>REELBOT AI <span style="color:#f07824">/ Funny Shorts Studio</span></h1><p>Discover funny clips, inspect licence evidence, and shortlist candidates for human review.</p></header>
+<header><h1>REELBOT AI <span style="color:#f07824">/ Funny Shorts Studio</span></h1><p>Discover funny clips, inspect licence evidence, and manage your private review queue.</p></header>
 <main>
-<div class="top"><strong>Discovery workspace</strong><span class="badge">Cloud preview · metadata only</span></div>
-<div class="notice">A search result is not copyright clearance. Open the original source and verify the exact licence, attribution, audio/music, third-party and privacy rights. Only explicitly reusable material may proceed to review. Nothing is downloaded or published automatically.</div>
-<div class="controls"><select id="category"><option value="">All funny categories</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button></div>
+<div class="top"><strong>Discovery workspace</strong><div class="row"><span class="badge">D1 metadata only · ₹0 storage setup</span><button id="logout" class="hidden">Sign out</button></div></div>
+<div class="notice">A search result is not copyright clearance. Verify the exact licence, attribution, audio/music, third-party and privacy rights. Only explicitly reusable material may proceed to review. REELBOT stores metadata and source links only: it does not copy video files or publish automatically.</div>
+<section id="login" class="panel"><h3>Owner sign in</h3><p><small>Use the password configured in the Cloudflare Worker secret.</small></p><form id="loginForm" class="row"><input id="password" type="password" autocomplete="current-password" placeholder="Owner password" required><button class="primary">Sign in</button></form><div id="loginMsg" class="meta"></div></section>
+<section id="app" class="hidden">
+<div class="controls"><select id="category"><option value="">All funny categories</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button><button id="queue">Review queue</button></div>
 <div id="status">Loading categories…</div><div id="results" class="grid"><div class="empty">Choose a category and search to discover candidate videos.</div></div>
+<div id="queuePanel" class="panel hidden"><div class="top"><strong>Saved review queue</strong><button id="refreshQueue">Refresh</button></div><div id="queueItems" class="meta">Loading…</div></div>
+</section>
 </main><footer>REELBOT AI · Human approval required · No automatic downloading or publishing · Creator attribution and watermarks must be preserved.</footer>
 <script>
 const $=id=>document.getElementById(id);let items=[];
 const safe=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-async function init(){try{const r=await fetch("/api/categories");if(!r.ok)throw Error("Could not load categories");const cats=await r.json();Object.entries(cats).forEach(([k,v])=>{const o=document.createElement("option");o.value=k;o.textContent=v;$("category").append(o)});$("status").textContent="Ready. "+Object.keys(cats).length+" categories available."}catch(e){$("status").textContent=e.message}}
+async function api(path,options={}){const r=await fetch(path,{credentials:"same-origin",...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request failed ("+r.status+")");return d}
+function signedIn(on){$("login").classList.toggle("hidden",on);$("app").classList.toggle("hidden",!on);$("logout").classList.toggle("hidden",!on)}
+async function checkSession(){try{const d=await api("/api/session");signedIn(!!d.authenticated);if(d.authenticated)init()}catch(e){signedIn(false)}}
+$("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginMsg").textContent="Signing in…";try{await api("/api/login",{method:"POST",body:JSON.stringify({password:$("password").value})});$("password").value="";$("loginMsg").textContent="Signed in.";signedIn(true);init()}catch(err){$("loginMsg").textContent=err.message}});
+$("logout").addEventListener("click",async()=>{try{await api("/api/logout",{method:"POST",body:"{}"})}catch(e){}signedIn(false)});
+async function init(){try{const cats=await api("/api/categories");if(!$("category").options.length||$("category").options.length===1)Object.entries(cats).forEach(([k,v])=>{const o=document.createElement("option");o.value=k;o.textContent=v;$("category").append(o)});$("status").textContent="Ready. "+Object.keys(cats).length+" funny categories available."}catch(e){$("status").textContent=e.message}}
 async function search(){const btn=$("search");btn.disabled=true;$("status").textContent="Searching Wikimedia Commons…";$("results").innerHTML="";
-try{const p=new URLSearchParams({limit:$("limit").value});if($("category").value)p.set("category",$("category").value);const r=await fetch("/api/discover?"+p);const d=await r.json();if(!r.ok)throw Error(d.error||"Search failed");items=d.items||[];$("status").textContent="Found "+items.length+" candidates. Check each source before considering reuse.";render()}catch(e){$("status").textContent="Search error: "+e.message;$("results").innerHTML='<div class="empty">Discovery is temporarily unavailable. Please try again.</div>'}finally{btn.disabled=false}}
-function render(){const root=$("results");root.innerHTML="";if(!items.length){root.innerHTML='<div class="empty">No video candidates found. Try another category or search later.</div>';return}
-items.forEach(item=>{const c=document.createElement("article");c.className="card";const playable=item.media_url&&/^https:\/\//i.test(item.media_url);c.innerHTML=(playable?'<video class="preview" controls preload="metadata" playsinline src="'+safe(item.media_url)+'"></video>':'<div class="preview" style="display:grid;place-items:center;color:#aaa">Preview unavailable</div>')+'<div class="body"><div class="title">'+safe(item.title)+'</div><span class="pill">'+safe(item.license_name||"Licence missing")+'</span><span class="pill '+(item.rights_status==="eligible_for_human_review"?"good":"warn")+'">'+safe(item.rights_status)+'</span><div class="meta">Creator: '+safe(item.creator||"Not listed")+'<br>Rights note: '+safe(item.rights_notes)+'<br><a href="'+safe(item.source_url)+'" target="_blank" rel="noopener noreferrer">Open original file page ↗</a><br>'+(item.license_url?'<a href="'+safe(item.license_url)+'" target="_blank" rel="noopener noreferrer">Inspect licence ↗</a>':'Licence link unavailable')+'</div><div class="meta warn">Candidate only — audio and third-party rights are not verified.</div></div>';root.append(c)})}
-$("search").addEventListener("click",search);init();
+try{const p=new URLSearchParams({limit:$("limit").value});if($("category").value)p.set("category",$("category").value);const d=await api("/api/discover?"+p);items=d.items||[];$("status").textContent="Found "+items.length+" candidates. Save only after checking the source and licence.";render()}catch(e){$("status").textContent="Search error: "+e.message;$("results").innerHTML='<div class="empty">Discovery is temporarily unavailable. Please try again.</div>'}finally{btn.disabled=false}}
+function render(){const root=$("results");root.innerHTML="";if(!items.length){root.innerHTML='<div class="empty">No video candidates found. Try another category.</div>';return}
+items.forEach((item,index)=>{const c=document.createElement("article");c.className="card";const playable=item.media_url&&/^https:\/\//i.test(item.media_url);c.innerHTML=(playable?'<video class="preview" controls preload="metadata" playsinline src="'+safe(item.media_url)+'"></video>':'<div class="preview" style="display:grid;place-items:center;color:#aaa">Preview unavailable</div>')+'<div class="body"><div class="title">'+safe(item.title)+'</div><span class="pill">'+safe(item.license_name||"Licence missing")+'</span><span class="pill '+(item.rights_status==="eligible_for_human_review"?"good":"warn")+'">'+safe(item.rights_status)+'</span><div class="meta">Creator: '+safe(item.creator||"Not listed")+'<br>Rights note: '+safe(item.rights_notes)+'<br><a href="'+safe(item.source_url)+'" target="_blank" rel="noopener noreferrer">Open original file page ↗</a><br>'+(item.license_url?'<a href="'+safe(item.license_url)+'" target="_blank" rel="noopener noreferrer">Inspect licence ↗</a>':'Licence link unavailable')+'</div><div class="meta warn">Candidate only — audio and third-party rights are not verified.</div><button class="primary save" data-index="'+index+'">Save to review queue</button></div>';root.append(c)})}
+$("results").addEventListener("click",async e=>{const b=e.target.closest(".save");if(!b)return;const item=items[Number(b.dataset.index)];b.disabled=true;try{await api("/api/review",{method:"POST",body:JSON.stringify(item)});b.textContent="Saved";$("status").textContent="Candidate saved to your private D1 review queue."}catch(err){b.disabled=false;$("status").textContent=err.message}});
+async function loadQueue(){const root=$("queueItems");root.textContent="Loading…";try{const d=await api("/api/review");root.innerHTML="";if(!d.items.length){root.innerHTML='<div class="empty">Your review queue is empty.</div>';return}d.items.forEach(it=>{const el=document.createElement("div");el.className="item";el.innerHTML='<strong>'+safe(it.title)+'</strong><div>'+safe(it.category)+' · '+safe(it.license_name||"Licence unknown")+' · <b>'+safe(it.review_status)+'</b></div><div><a href="'+safe(it.source_url)+'" target="_blank" rel="noopener noreferrer">Open source ↗</a></div><div class="row" style="margin-top:8px"><input placeholder="Review note" id="note-'+it.id+'"><button data-id="'+it.id+'" data-status="approved">Approve for next manual stage</button><button data-id="'+it.id+'" data-status="rejected">Reject</button></div>';root.append(el)})}catch(e){root.textContent=e.message}}
+$("queueItems").addEventListener("click",async e=>{const b=e.target.closest("button[data-id]");if(!b)return;b.disabled=true;try{await api("/api/review/"+b.dataset.id+"/decision",{method:"POST",body:JSON.stringify({status:b.dataset.status,notes:$("note-"+b.dataset.id).value})});await loadQueue()}catch(err){b.disabled=false;alert(err.message)}});
+$("search").addEventListener("click",search);$("queue").addEventListener("click",()=>{$("queuePanel").classList.remove("hidden");loadQueue()});$("refreshQueue").addEventListener("click",loadQueue);checkSession();
 </script></body></html>"""
 
 class Default(WorkerEntrypoint):
     async def fetch(self, request):
         url = urlparse(request.url)
-        if request.method == "GET" and url.path == "/":
+        method, path = request.method, url.path
+        db = self.env.DB
+
+        if method == "GET" and path == "/":
             return Response(HOME, headers={"content-type": "text/html; charset=utf-8"})
-        if request.method == "GET" and url.path == "/health":
-            return Response.json({
-                "status": "ok", "service": "reelbot-ai",
-                "mode": "cloud_discovery_preview",
-                "discovery_enabled": True, "review_queue_enabled": False,
-                "persistent_database": False, "media_storage": False,
-                "authentication": False, "publishing_enabled": False,
-            })
-        if request.method == "GET" and url.path == "/api/categories":
-            return Response.json({key: value[0] for key, value in FUNNY_CATEGORIES.items()})
-        if request.method == "GET" and url.path == "/api/discover":
+        if method == "GET" and path == "/health":
+            try:
+                await db.prepare("SELECT 1 AS ok").first()
+                db_ready = True
+            except Exception:
+                db_ready = False
+            return _json({
+                "status": "ok" if db_ready else "degraded",
+                "service": "reelbot-ai",
+                "mode": "d1_metadata_review",
+                "discovery_enabled": True,
+                "review_queue_enabled": db_ready,
+                "persistent_database": db_ready,
+                "media_storage": False,
+                "authentication": bool(getattr(self.env, "REELBOT_OWNER_PASSWORD", "")),
+                "publishing_enabled": False,
+                "storage_mode": "metadata_and_source_links_only",
+            }, 200 if db_ready else 503)
+
+        if method == "GET" and path == "/api/categories":
+            return _json({key: value[0] for key, value in FUNNY_CATEGORIES.items()})
+
+        if method == "POST" and path == "/api/login":
+            if not _same_origin(request):
+                return _json({"error": "Invalid request origin"}, 403)
+            configured = getattr(self.env, "REELBOT_OWNER_PASSWORD", "")
+            if not configured:
+                return _json({"error": "Owner login is not configured yet. Add the REELBOT_OWNER_PASSWORD Worker secret."}, 503)
+            try:
+                body = await request.json()
+                supplied = str(body.get("password", ""))
+            except Exception:
+                supplied = ""
+            if not hmac.compare_digest(supplied, configured):
+                return _json({"error": "Incorrect password"}, 401)
+            token = secrets.token_urlsafe(32)
+            now = int(time.time())
+            await db.prepare(
+                "INSERT INTO owner_sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)"
+            ).bind(_digest(token), now, now + SESSION_SECONDS).run()
+            cookie = f"{COOKIE}={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"
+            return _json({"authenticated": True}, 200, {"Set-Cookie": cookie, "Cache-Control": "no-store"})
+
+        if method == "GET" and path == "/api/session":
+            session = await _session(self, request)
+            return _json({"authenticated": bool(session)}, 200, {"Cache-Control": "no-store"})
+
+        if method == "POST" and path == "/api/logout":
+            if not _same_origin(request):
+                return _json({"error": "Invalid request origin"}, 403)
+            token = _cookie_value(request)
+            if token:
+                await db.prepare("DELETE FROM owner_sessions WHERE token_hash = ?").bind(_digest(token)).run()
+            return _json({"authenticated": False}, 200, {"Set-Cookie": f"{COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0"})
+
+        if method == "GET" and path == "/api/discover":
             query = parse_qs(url.query)
             category = (query.get("category") or [""])[0]
             try:
                 limit = max(1, min(int((query.get("limit") or ["5"])[0]), 10))
             except ValueError:
-                return Response.json({"error": "limit must be a number"}, {"status": 400})
+                return _json({"error": "limit must be a number"}, 400)
             selected = [category] if category else list(FUNNY_CATEGORIES)
             if any(key not in FUNNY_CATEGORIES for key in selected):
-                return Response.json({"error": "Unknown category"}, {"status": 400})
-            results, seen = [], set()
-            failures = []
+                return _json({"error": "Unknown category"}, 400)
+            results, seen, failures = [], set(), []
             for key in selected:
                 label, terms = FUNNY_CATEGORIES[key]
                 try:
@@ -162,14 +263,72 @@ class Default(WorkerEntrypoint):
                             results.append(item)
                 except Exception as exc:
                     failures.append({"category": key, "error": type(exc).__name__})
-            return Response.json({
+            return _json({
                 "provider": "Wikimedia Commons", "items": results,
                 "results_count": len(results), "categories_requested": selected,
                 "provider_errors": failures,
                 "rights_notice": "Candidates only. Verify licence, audio, attribution and third-party rights manually.",
             })
-        if url.path.startswith("/api/review") or url.path.startswith("/api/media"):
-            return Response.json({
-                "error": "Cloud review queue and media storage are not enabled yet. They require configured D1, R2 and owner authentication."
-            }, {"status": 503})
-        return Response.json({"error": "Not found"}, {"status": 404})
+
+        if path.startswith("/api/review"):
+            if not await _session(self, request):
+                return _json({"error": "Owner sign-in required"}, 401)
+            if not _same_origin(request):
+                return _json({"error": "Invalid request origin"}, 403)
+
+            if method == "GET" and path == "/api/review":
+                result = await db.prepare(
+                    "SELECT id, title, category, source_url, creator, license_name, license_url, rights_status, rights_notes, review_status, reviewer_notes, created_at, reviewed_at FROM review_items ORDER BY created_at DESC LIMIT 200"
+                ).all()
+                return _json({"items": result.results or []})
+
+            if method == "POST" and path == "/api/review":
+                try:
+                    item = await request.json()
+                    title = str(item.get("title", "Untitled"))[:500]
+                    source_url = str(item.get("source_url", ""))
+                    parsed_source = urlparse(source_url)
+                    if parsed_source.scheme != "https" or parsed_source.hostname != "commons.wikimedia.org":
+                        return _json({"error": "Only Wikimedia Commons source pages can be saved"}, 400)
+                    category = str(item.get("category", "uncategorized"))[:80]
+                    fields = [
+                        title, category, source_url, str(item.get("media_url", ""))[:2000],
+                        str(item.get("mime_type", ""))[:100], str(item.get("creator", ""))[:1000],
+                        str(item.get("license_name", ""))[:200], str(item.get("license_url", ""))[:2000],
+                        str(item.get("rights_status", "rejected"))[:80], str(item.get("rights_notes", ""))[:2000],
+                    ]
+                    await db.prepare(
+                        """INSERT OR IGNORE INTO review_items
+                        (title, category, source_url, media_url, mime_type, creator, license_name, license_url, rights_status, rights_notes)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+                    ).bind(*fields).run()
+                    saved = await db.prepare("SELECT id FROM review_items WHERE source_url = ?").bind(source_url).first()
+                    await db.prepare(
+                        "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('candidate_saved', ?, 'owner', ?)"
+                    ).bind(saved["id"], json.dumps({"source_url": source_url})).run()
+                    return _json({"saved": True, "id": saved["id"]})
+                except Exception:
+                    return _json({"error": "Could not save this candidate"}, 400)
+
+            parts = path.strip("/").split("/")
+            if method == "POST" and len(parts) == 4 and parts[1] == "review" and parts[3] == "decision":
+                try:
+                    item_id = int(parts[2])
+                    body = await request.json()
+                    status = str(body.get("status", ""))
+                    notes = str(body.get("notes", ""))[:2000]
+                    if status not in ("approved", "rejected"):
+                        return _json({"error": "Decision must be approved or rejected"}, 400)
+                    existing = await db.prepare("SELECT id FROM review_items WHERE id = ?").bind(item_id).first()
+                    if not existing:
+                        return _json({"error": "Review item not found"}, 404)
+                    now = int(time.time())
+                    await db.batch([
+                        db.prepare("UPDATE review_items SET review_status = ?, reviewer = 'owner', reviewer_notes = ?, reviewed_at = ? WHERE id = ?").bind(status, notes, now, item_id),
+                        db.prepare("INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES (?, ?, 'owner', ?)").bind("review_" + status, item_id, json.dumps({"notes": notes})),
+                    ])
+                    return _json({"updated": True, "id": item_id, "status": status})
+                except Exception:
+                    return _json({"error": "Could not update this review item"}, 400)
+
+        return _json({"error": "Not found"}, 404)
