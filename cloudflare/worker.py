@@ -537,7 +537,15 @@ class Default(WorkerEntrypoint):
                 return Response(json.dumps(payload), status=503, headers={"content-type": "application/json; charset=utf-8"})
 
         if method == "GET" and path == "/api/discover":
-            return _json({"debug": "discovery route reached", "query": url.query}, 200)
+            try:
+                parsed_query = parse_qs(url.query)
+                category = (parsed_query.get("category") or [""])[0]
+                provider = (parsed_query.get("provider") or ["all"])[0]
+                limit = max(1, min(int((parsed_query.get("limit") or ["5"])[0]), 10))
+                selected = [category] if category else list(FUNNY_CATEGORIES)
+                return _json({"debug": "query parsed", "category": category, "provider": provider, "limit": limit, "selected_count": len(selected)}, 200)
+            except Exception as exc:
+                return _json({"debug": "query parse failed", "error_type": type(exc).__name__}, 500)
 
         db = self.env.DB
 
