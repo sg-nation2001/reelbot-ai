@@ -123,12 +123,17 @@ async def _owner_record(db):
     return await db.prepare("SELECT password_salt, password_hash FROM owner_credentials WHERE id = 1").first()
 
 async def _issue_session(db):
-    raw = secrets.token_urlsafe(32)
-    now = int(time.time())
-    expires = now + SESSION_SECONDS
-    await db.prepare("INSERT INTO owner_sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)").bind(_digest(raw), now, expires).run()
-    cookie = f"{COOKIE}={raw}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"
-    return cookie
+    owner = await _owner_record(db)
+    if not owner:
+        raise RuntimeError("Owner account is not configured")
+    expires = int(time.time()) + SESSION_SECONDS
+    nonce = secrets.token_urlsafe(32)
+    message = str(expires) + "." + nonce
+    signature = hmac.new(
+        owner["password_hash"].encode("utf-8"), message.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    token = message + "." + signature
+    return f"{COOKIE}={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"
 
 def _same_origin(request):
     origin = request.headers.get("Origin")
@@ -140,13 +145,23 @@ async def _session(self, request):
     token = _cookie_value(request)
     if not token:
         return None
-    now = int(time.time())
-    row = await self.env.DB.prepare(
-        "SELECT expires_at FROM owner_sessions WHERE token_hash = ? AND expires_at > ?"
-    ).bind(_digest(token), now).first()
-    if not row:
+    owner = await _owner_record(self.env.DB)
+    if not owner:
         return None
-    return {"authenticated": True, "expires_at": row["expires_at"]}
+    try:
+        expires_text, nonce, supplied_sig = token.split(".", 2)
+        expires_at = int(expires_text)
+        if expires_at <= int(time.time()):
+            return None
+        message = expires_text + "." + nonce
+        expected_sig = hmac.new(
+            owner["password_hash"].encode("utf-8"), message.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+        if not hmac.compare_digest(supplied_sig, expected_sig):
+            return None
+        return {"authenticated": True, "expires_at": expires_at}
+    except (ValueError, TypeError):
+        return None
 
 HOME = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -292,10 +307,7 @@ class Default(WorkerEntrypoint):
             if hmac.compare_digest(current, new_password):
                 return _json({"error": "Choose a different password."}, 400)
             salt = secrets.token_bytes(16)
-            await db.batch([
-                db.prepare("UPDATE owner_credentials SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = 1").bind(salt.hex(), _password_hash(new_password, salt), int(time.time())),
-                db.prepare("DELETE FROM owner_sessions"),
-            ])
+            await db.prepare("UPDATE owner_credentials SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = 1").bind(salt.hex(), _password_hash(new_password, salt), int(time.time())).run()
             return _json({"password_changed": True, "reauthenticate": True}, 200, {"Set-Cookie": f"{COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0", "Cache-Control": "no-store"})
 
         if method == "GET" and path == "/api/session":
