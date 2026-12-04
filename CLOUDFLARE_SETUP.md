@@ -1,42 +1,32 @@
-# REELBOT AI — Cloudflare setup and deployment status
+# REELBOT AI — zero-payment Cloudflare deployment
 
-## Live cloud discovery preview
+## Current architecture
 
-The separate `reelbot-ai` Worker serves a responsive discovery studio and queries Wikimedia Commons metadata from the Worker runtime. The public preview supports:
-- Eight funny-video categories with multilingual search terms.
-- Video-only Commons search and source/creator/licence metadata.
-- Conservative preliminary licence triage.
-- Direct links to the original file page and licence evidence.
+- Cloudflare Worker: `reelbot-ai`
+- D1 database: `reelbot-ai-db` (binding `DB`)
+- Persistent data: candidate metadata, source/licence links, owner review decisions and audit history in D1.
+- Video files are **not copied or stored**. Preview links point to Wikimedia Commons.
+- R2 is intentionally not enabled because its subscription activation asks for billing details.
+- No automated downloads, social scraping, or publishing.
 
-The preview is intentionally read-only. It does not download, import, store, approve or publish videos. A playable file is not proof of reuse permission. The owner must separately verify the exact licence, attribution, audio/music, third-party, privacy/publicity and trademark rights.
+## One-time owner password setup
 
-## Cloud resources needed for the full review workflow
+In Cloudflare Dashboard open Workers & Pages → `reelbot-ai` → Settings → Variables and Secrets → Add → Secret.
+Set the variable name to `REELBOT_OWNER_PASSWORD` and enter a strong, unique password. Save and deploy/redeploy the Worker. Never put this password in GitHub or source files.
 
-The next production stage needs dedicated resources for this Worker. Do not connect the existing SG NATION Worker or its data.
+## GitHub deployment
 
-1. Create a Cloudflare D1 database named `reelbot-ai-db`.
-2. Create a private R2 bucket named `reelbot-ai-media`.
-3. Bind D1 as `DB` and R2 as `MEDIA` in `wrangler.jsonc`.
-4. Apply `migrations/0001_review_queue.sql` to the new D1 database.
-5. Configure Worker secrets `REELBOT_OWNER_PASSWORD` and `REELBOT_SESSION_SECRET`; never put them in GitHub files or source code.
-6. Implement and test owner-only sign-in, D1-backed review decisions, R2 media import, rate limiting, CSRF protections and audit logging before exposing review actions.
+The repository secret `CLOUDFLARE_API_TOKEN` must be scoped to this account and include Workers Scripts: Edit and D1: Edit. The workflow applies the idempotent D1 schema, then deploys the Python Worker.
 
-The D1 migration creates the review queue and audit log tables. It does not create Cloudflare resources automatically.
+## Usage
 
-## GitHub deployment credentials
+1. Open the Worker URL.
+2. Sign in with the owner password.
+3. Search funny video candidates.
+4. Open the original file and licence record; verify all rights independently.
+5. Save suitable candidates to the private D1 review queue.
+6. Approve/reject with a note. Approval only marks an internal review decision; it does not publish.
 
-The current GitHub Actions secret is `CLOUDFLARE_API_TOKEN`. For the current preview deploy, the token needs Workers Scripts: Edit.
+## Cost and rights
 
-To provision D1 and R2 from the deployment workflow later, the token will also need the narrowly scoped account permissions for D1: Edit and R2: Edit. Do not paste the token into chat. Update the existing GitHub repository secret only after creating a new scoped token.
-
-## Publishing safeguards
-
-There is no automatic publishing. YouTube, Instagram and TikTok uploads require their official APIs, platform eligibility, OAuth consent and account-owner authorization. Manual approval remains mandatory for every publication. No workflow can guarantee that a clip is copyright-free or immune from claims.
-
-## Cost and limits
-
-The design targets Cloudflare free allowances where available. Free tiers have quotas and limits; storage, requests and media egress must be monitored. Do not assume unlimited free storage or publishing.
-
-## Android companion
-
-The Expo companion is only a starter for later work. It is not a signed APK and does not yet provide a complete authenticated review workflow.
+This design avoids R2 and media-copy storage. Cloudflare Worker/D1 usage remains subject to their free-tier quotas and limits; monitor usage and do not enable paid upgrades. Licence triage is not legal clearance. Verify audio/music, attribution, third-party, privacy/publicity and trademark rights. Keep creator watermarks and attribution. Platform publishing remains manual and is not implemented.
