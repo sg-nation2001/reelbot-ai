@@ -11,7 +11,7 @@ import secrets
 import time
 from urllib.parse import parse_qs, urlencode, urlparse, quote
 
-from js import fetch
+from workers import fetch
 from workers import WorkerEntrypoint, Response
 
 API = "https://commons.wikimedia.org/w/api.php"
