@@ -267,7 +267,7 @@ small{color:#aeb0b9}footer{max-width:1120px;margin:28px auto;padding:0 18px 30px
 <main>
 <div class="top"><strong>Discovery workspace</strong><div class="row"><span class="badge">D1 metadata only · ₹0 storage setup</span><button id="logout">Sign out</button></div></div>
 <div class="notice">A search result is not copyright clearance. Verify the exact licence, attribution, audio/music, third-party and privacy rights. Only explicitly reusable material may proceed to review. REELBOT stores metadata and source links only: it does not copy video files or publish automatically.</div>
-<div class="notice">Public access is enabled: anyone with this website link can view, add, approve, or reject review items. Do not store private or sensitive information here.</div>
+<div class="notice">Owner sign-in is required for the review queue. Discovery and video processing remain separate from account publishing. Do not share your owner password.</div>
 <section id="loginPanel" class="panel">
 <div class="top"><strong>Owner sign-in</strong><span class="badge">Private review workspace</span></div>
 <p class="meta">Sign in to access discovery, saved candidates and review decisions.</p>
@@ -313,7 +313,7 @@ const $=id=>document.getElementById(id);let items=[];
 const safe=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function api(path,options={}){const r=await fetch(path,{credentials:"same-origin",...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request failed ("+r.status+")");return d}
 async function checkSession(){
- try{const d=await api("/api/session");$("app").classList.toggle("hidden",!d.authenticated);$("loginPanel").classList.toggle("hidden",!!d.authenticated);if(d.authenticated)init()}
+ try{const d=await api("/api/session");$("app").classList.toggle("hidden",!d.authenticated);$("loginPanel").classList.toggle("hidden",!!d.authenticated);if(!d.configured)$("loginStatus").textContent="Owner password is not configured. Set the Cloudflare Worker secret REELBOT_OWNER_PASSWORD before signing in.";if(d.authenticated)init()}
  catch(e){$("loginPanel").classList.remove("hidden");$("app").classList.add("hidden");$("loginStatus").textContent=e.message}
 }
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;$("loginStatus").textContent="Signing in…";try{await api("/api/login",{method:"POST",body:JSON.stringify({password:$("ownerPassword").value})});$("ownerPassword").value="";$("loginStatus").textContent="Signed in.";await checkSession()}catch(err){$("loginStatus").textContent=err.message}finally{b.disabled=false}});
@@ -505,7 +505,7 @@ class Default(WorkerEntrypoint):
                     "review_queue_enabled": True,
                     "persistent_database": True,
                     "media_storage": False,
-                    "authentication": False,
+                    "authentication": bool(getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or ""),
                     "publishing_enabled": False,
                     "storage_mode": "metadata_and_source_links_only",
                 }
@@ -632,7 +632,7 @@ class Default(WorkerEntrypoint):
                 return _json({"authenticated": True}, 200, {"Set-Cookie": _session_cookie(token, SESSION_SECONDS), "Cache-Control": "no-store"})
             if method == "GET" and path == "/api/session":
                 authenticated = await _owner_session(request, db)
-                return _json({"authenticated": authenticated}, 200, {"Cache-Control": "no-store"})
+                return _json({"authenticated": authenticated, "configured": bool(getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "")}, 200, {"Cache-Control": "no-store"})
             if method == "POST" and path == "/api/logout":
                 if not _same_origin(request):
                     return _json({"error": "Invalid request origin"}, 403)
