@@ -216,10 +216,13 @@ class Default(WorkerEntrypoint):
     async def fetch(self, request):
         url = urlparse(request.url)
         method, path = request.method, url.path
-        db = self.env.DB
-
         if method == "GET" and path == "/":
             return Response(HOME, headers={"content-type": "text/html; charset=utf-8"})
+        if method == "GET" and path == "/api/categories":
+            payload = {key: value[0] for key, value in FUNNY_CATEGORIES.items()}
+            return Response(json.dumps(payload), headers={"content-type": "application/json; charset=utf-8"})
+
+        db = self.env.DB
         if method == "GET" and path == "/health":
             try:
                 await db.prepare("SELECT 1 AS ok").first()
@@ -242,9 +245,6 @@ class Default(WorkerEntrypoint):
         if method == "GET" and path == "/api/setup-status":
             owner = await _owner_record(db)
             return _json({"configured": bool(owner)}, 200, {"Cache-Control": "no-store"})
-
-        if method == "GET" and path == "/api/categories":
-            return _json({key: value[0] for key, value in FUNNY_CATEGORIES.items()})
 
         if method == "POST" and path == "/api/setup-owner":
             if not _same_origin(request):
