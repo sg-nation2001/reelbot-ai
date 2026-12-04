@@ -21,7 +21,7 @@ export default function App() {
    <TextInput value={base} onChangeText={setBase} autoCapitalize="none" placeholder="http://PC-LAN-IP:8001" placeholderTextColor="#888" style={{color:"white",borderWidth:1,borderColor:"#444",borderRadius:8,padding:10}}/>
    <Pressable onPress={refresh} style={{backgroundColor:ORANGE,padding:12,borderRadius:9,alignItems:"center"}}><Text style={{fontWeight:"800",color:"#111"}}>CONNECT / REFRESH</Text></Pressable>
   </View>
-  {busy&&<ActivityIndicator color={ORANGE}/ >}{error?<Text style={{color:"#ff9b86"}}>{error}</Text>:null}
+  {busy&&<ActivityIndicator color={ORANGE} />}{error?<Text style={{color:"#ff9b86"}}>{error}</Text>:null}
   <View style={{backgroundColor:"#1b1c22",padding:16,borderRadius:14,gap:6}}>
    <Text style={{color:"white",fontSize:18,fontWeight:"700"}}>Server status</Text><Text style={{color:health?.status==="ok"?"#9fe2ad":"#ffcc80"}}>{health?.status||"Not connected"}</Text>
    <Text style={{color:"#b9bac2"}}>Categories: {health?.categories?.length??"—"}</Text><Text style={{color:"#b9bac2"}}>Pending reviews: {queue.length}</Text>
