@@ -3,6 +3,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from .discovery import search_commons, discover_funny_videos, FUNNY_CATEGORIES
 from .review_store import add_candidates, list_queue, get_item, decide_item
+from .media_import import import_approved_video
 
 app = FastAPI(
     title="REELBOT AI",
@@ -108,12 +109,20 @@ async function refreshQueue(){
  (data.items||[]).forEach(item=>{
   const card=document.createElement("article");card.className="card";
   card.innerHTML='<div class="body"><div class="title">'+safe(item.title)+'</div><span class="pill">'+safe(item.review_status)+'</span><span class="pill">'+safe(item.license_name||"Licence missing")+'</span><div class="meta">Creator: '+safe(item.creator||"Not listed")+'<br>Category: '+safe(item.category||"")+'<br><a target="_blank" rel="noopener" href="'+safe(item.source_url)+'">Open original source</a><br><a target="_blank" rel="noopener" href="'+safe(item.license_url||item.source_url)+'">Inspect licence/source</a><br>Audio rights verified: '+(item.audio_rights_verified?"Yes":"No")+'<br>Third-party rights verified: '+(item.third_party_rights_verified?"Yes":"No")+'</div>'+
-  (item.review_status==="pending"?'<div class="meta" style="margin-top:12px">Human review checklist</div><label class="check"><input type="checkbox" class="audio"> Audio/music rights checked</label><label class="check"><input type="checkbox" class="third"> Third-party/privacy rights checked</label><input class="reviewer" placeholder="Your reviewer name" value="Channel owner" style="width:100%;margin-top:8px;padding:9px;background:#111;color:white;border:1px solid #444;border-radius:8px"><textarea class="attribution" placeholder="Required attribution (if applicable)" style="width:100%;margin-top:8px;padding:9px;background:#111;color:white;border:1px solid #444;border-radius:8px"></textarea><textarea class="notes" placeholder="Review notes / creator permission evidence reference" style="width:100%;margin-top:8px;padding:9px;background:#111;color:white;border:1px solid #444;border-radius:8px"></textarea><div class="actions"><button class="approve primary">Approve review</button><button class="reject">Reject</button></div><div class="meta decisionStatus"></div>':'')+'</div>';
+  (item.review_status==="pending"?'<div class="meta" style="margin-top:12px">Human review checklist</div><label class="check"><input type="checkbox" class="audio"> Audio/music rights checked</label><label class="check"><input type="checkbox" class="third"> Third-party/privacy rights checked</label><input class="reviewer" placeholder="Your reviewer name" value="Channel owner" style="width:100%;margin-top:8px;padding:9px;background:#111;color:white;border:1px solid #444;border-radius:8px"><textarea class="attribution" placeholder="Required attribution (if applicable)" style="width:100%;margin-top:8px;padding:9px;background:#111;color:white;border:1px solid #444;border-radius:8px"></textarea><textarea class="notes" placeholder="Review notes / creator permission evidence reference" style="width:100%;margin-top:8px;padding:9px;background:#111;color:white;border:1px solid #444;border-radius:8px"></textarea><div class="actions"><button class="approve primary">Approve review</button><button class="reject">Reject</button></div><div class="meta decisionStatus"></div>':item.review_status==="approved"?'<div class="actions"><button class="importMedia primary">Import approved video to this PC</button></div><div class="meta decisionStatus">Import saves a local copy only; no upload.</div>':'')+'</div>';
   root.append(card);
   if(item.review_status==="pending"){
    const $c=card.querySelector.bind(card);
    $c(".approve").onclick=()=>sendDecision(item.id,"approved",$c(".audio").checked,$c(".third").checked,$c(".reviewer").value,$c(".notes").value,$c(".attribution").value,card);
    $c(".reject").onclick=()=>sendDecision(item.id,"rejected",false,false,$c(".reviewer").value,$c(".notes").value,"",card);
+  } else if(item.review_status==="approved"){
+   card.querySelector(".importMedia").onclick=async()=>{
+    const status=card.querySelector(".decisionStatus");
+    if(!confirm("Import this approved video file to your local REELBOT data/imports folder? This will not publish it."))return;
+    status.textContent="Importing video…";
+    try{const res=await fetch("/review/items/"+item.id+"/import",{method:"POST"});const data=await res.json();if(!res.ok)throw Error(data.detail||"Import failed");status.textContent="Saved locally: "+data.saved_path+" ("+data.bytes+" bytes). No upload was made."}
+    catch(e){status.textContent="Import failed: "+e.message}
+   };
   }
  });
  if(!(data.items||[]).length)root.innerHTML='<div class="empty">No items in this queue.</div>';
@@ -167,6 +176,18 @@ def review_item(item_id: int):
     item=get_item(item_id)
     if not item: raise HTTPException(status_code=404,detail="Review item not found")
     return item
+
+@app.post("/review/items/{item_id}/import")
+def import_reviewed_video(item_id: int):
+    item = get_item(item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Review item not found")
+    try:
+        return import_approved_video(item)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Media import failed: {type(exc).__name__}")
 
 @app.post("/review/items/{item_id}/decision")
 def review_decision(item_id: int,payload: ReviewDecision):
