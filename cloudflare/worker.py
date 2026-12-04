@@ -108,6 +108,16 @@ def _cookie_value(request):
 def _digest(value):
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
+def _owner_password(env):
+    """Read a Cloudflare secret and normalize its JS/Python bridge value."""
+    try:
+        value = getattr(env, "REELBOT_OWNER_PASSWORD", None)
+    except Exception:
+        value = None
+    if value is None:
+        return ""
+    return str(value)
+
 def _same_origin(request):
     origin = request.headers.get("Origin")
     if not origin:
@@ -117,7 +127,7 @@ def _same_origin(request):
 async def _session(self, request):
     """Validate a short-lived signed cookie without a D1 write on every login."""
     token = _cookie_value(request)
-    configured = getattr(self.env, "REELBOT_OWNER_PASSWORD", "")
+    configured = _owner_password(self.env)
     if not token or not configured:
         return None
     try:
@@ -210,7 +220,7 @@ class Default(WorkerEntrypoint):
                 "review_queue_enabled": db_ready,
                 "persistent_database": db_ready,
                 "media_storage": False,
-                "authentication": bool(getattr(self.env, "REELBOT_OWNER_PASSWORD", "")),
+                "authentication": bool(_owner_password(self.env)),
                 "publishing_enabled": False,
                 "storage_mode": "metadata_and_source_links_only",
             }, 200 if db_ready else 503)
@@ -221,7 +231,7 @@ class Default(WorkerEntrypoint):
         if method == "POST" and path == "/api/login":
             if not _same_origin(request):
                 return _json({"error": "Invalid request origin"}, 403)
-            configured = getattr(self.env, "REELBOT_OWNER_PASSWORD", "")
+            configured = _owner_password(self.env)
             if not configured:
                 return _json({"error": "Owner login is not configured yet. Add the REELBOT_OWNER_PASSWORD Worker secret."}, 503)
             try:
