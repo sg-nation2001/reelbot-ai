@@ -60,8 +60,23 @@ a{color:#ffad69}.check{display:flex;gap:8px;align-items:center;font-size:13px}
 </main>
 <script>
 const $=id=>document.getElementById(id);let found=[];let selected=new Set();
-const labels={animals_and_pets:"Animals and pets",funny_human_moments:"Funny human moments",unexpected_fails:"Unexpected fails",pranks_and_reactions:"Pranks and reactions",comedy_and_skits:"Comedy and skits",funny_babies_and_children:"Funny babies and children",funny_sports_moments:"Funny sports moments",memes_and_voiceover_comedy:"Memes and voiceover comedy"};
-Object.entries(labels).forEach(([v,t])=>{const o=document.createElement("option");o.value=v;o.textContent=t;$("category").append(o)});
+async function loadCategories(){
+ const select=$("category");
+ select.innerHTML='<option value="">All funny categories</option>';
+ try{
+  const response=await fetch("/categories");
+  if(!response.ok)throw new Error("Categories API returned "+response.status);
+  const categories=await response.json();
+  Object.entries(categories).forEach(([key,label])=>{
+   const option=document.createElement("option");
+   option.value=key;option.textContent=label;select.append(option);
+  });
+  $("status").textContent="Ready. "+Object.keys(categories).length+" categories loaded.";
+ }catch(error){
+  $("status").textContent="Could not load categories: "+error.message+". Refresh the page.";
+ }
+}
+loadCategories();
 function safe(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function updateCount(){$("selectedCount").textContent=selected.size;$("import").disabled=!selected.size}
 function renderFound(){
@@ -82,8 +97,15 @@ function renderFound(){
 async function search(){
  $("status").textContent="Searching sources…";$("results").innerHTML="";found=[];selected.clear();updateCount();
  const cat=$("category").value;const limit=$("limit").value;const params=new URLSearchParams({limit_per_category:limit});if(cat)params.append("categories",cat);
- try{const res=await fetch("/discover/funny?"+params);const data=await res.json();if(!res.ok)throw Error(data.detail||"Discovery failed");found=data.items||[];$("status").textContent="Found "+found.length+" candidate(s). These are not copyright-cleared.";renderFound()}
- catch(e){$("status").textContent="Search error: "+e.message}
+ try{
+  const res=await fetch("/discover/funny?"+params);
+  const data=await res.json();
+  if(!res.ok)throw Error(data.detail||"Discovery failed");
+  found=data.items||[];
+  const failed=Object.entries(data.categories||{}).filter(([key,value])=>value.error).map(([key,value])=>value.label+": "+value.error);
+  $("status").textContent="Found "+found.length+" candidate(s) across "+(data.categories_requested||[]).length+" selected categories."+(failed.length?" Provider errors: "+failed.join(", "):"")+" Results are not copyright-cleared.";
+  renderFound();
+ }catch(e){$("status").textContent="Search error: "+e.message}
 }
 async function importSelected(){
  const items=[...selected].map(i=>found[i]);if(!items.length)return;
