@@ -190,23 +190,17 @@ small{color:#aeb0b9}footer{max-width:1120px;margin:28px auto;padding:0 18px 30px
 <main>
 <div class="top"><strong>Discovery workspace</strong><div class="row"><span class="badge">D1 metadata only · ₹0 storage setup</span><button id="logout" class="hidden">Sign out</button></div></div>
 <div class="notice">A search result is not copyright clearance. Verify the exact licence, attribution, audio/music, third-party and privacy rights. Only explicitly reusable material may proceed to review. REELBOT stores metadata and source links only: it does not copy video files or publish automatically.</div>
-<section id="login" class="panel"><h3 id="authTitle">Owner sign in</h3><p><small id="authHelp">Sign in with your private owner password.</small></p><form id="loginForm" class="row"><input id="password" type="password" autocomplete="current-password" placeholder="Owner password" required><input id="confirmPassword" class="hidden" type="password" autocomplete="new-password" placeholder="Confirm password"><button class="primary" id="authSubmit">Sign in</button></form><div id="loginMsg" class="meta"></div></section>
-<section id="app" class="hidden">
+<div class="notice">Public access is enabled: anyone with this website link can view, add, approve, or reject review items. Do not store private or sensitive information here.</div>
+<section id="app">
 <div class="controls"><select id="category"><option value="">All funny categories</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button><button id="queue">Review queue</button></div>
 <div id="status">Loading categories…</div><div id="results" class="grid"><div class="empty">Choose a category and search to discover candidate videos.</div></div>
-<div class="panel"><div class="top"><strong>Owner security</strong><button id="showPasswordChange">Change password</button></div><form id="changePasswordForm" class="row hidden"><input id="currentPassword" type="password" placeholder="Current password" required><input id="newPassword" type="password" placeholder="New password (12+ characters)" required><input id="confirmNewPassword" type="password" placeholder="Confirm new password" required><button class="primary">Update password</button></form><div id="passwordMsg" class="meta"></div></div><div id="queuePanel" class="panel hidden"><div class="top"><strong>Saved review queue</strong><button id="refreshQueue">Refresh</button></div><div id="queueItems" class="meta">Loading…</div></div>
+<div id="queuePanel" class="panel hidden"><div class="top"><strong>Saved review queue</strong><button id="refreshQueue">Refresh</button></div><div id="queueItems" class="meta">Loading…</div></div>
 </section>
 </main><footer>REELBOT AI · Human approval required · No automatic downloading or publishing · Creator attribution and watermarks must be preserved.</footer>
 <script>
 const $=id=>document.getElementById(id);let items=[];
 const safe=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function api(path,options={}){const r=await fetch(path,{credentials:"same-origin",...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request failed ("+r.status+")");return d}
-function signedIn(on){$("login").classList.toggle("hidden",on);$("app").classList.toggle("hidden",!on);$("logout").classList.toggle("hidden",!on)}
-async function checkSession(){try{const d=await api("/api/session");if(d.authenticated){signedIn(true);init();return}const st=await api("/api/setup-status");if(!st.configured){$("authTitle").textContent="Create owner password";$("authHelp").textContent="First-time setup: choose a password with at least 12 characters."; $("confirmPassword").classList.remove("hidden");$("authSubmit").textContent="Create owner account";$("loginForm").dataset.setup="1"}signedIn(false)}catch(e){signedIn(false)}}
-$("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginMsg").textContent="Please wait…";try{const setup=$("loginForm").dataset.setup==="1";const payload=setup?{password:$("password").value,confirm_password:$("confirmPassword").value}:{password:$("password").value};await api(setup?"/api/setup-owner":"/api/login",{method:"POST",body:JSON.stringify(payload)});$("password").value="";$("confirmPassword").value="";$("loginMsg").textContent="Signed in.";signedIn(true);init()}catch(err){$("loginMsg").textContent=err.message}});
-$("showPasswordChange").addEventListener("click",()=>$("changePasswordForm").classList.toggle("hidden"));
-$("changePasswordForm").addEventListener("submit",async e=>{e.preventDefault();$("passwordMsg").textContent="Updating…";try{await api("/api/change-password",{method:"POST",body:JSON.stringify({current_password:$("currentPassword").value,new_password:$("newPassword").value,confirm_password:$("confirmNewPassword").value})});$("passwordMsg").textContent="Password changed. Please sign in again.";$("changePasswordForm").reset();$("changePasswordForm").classList.add("hidden");signedIn(false)}catch(err){$("passwordMsg").textContent=err.message}});
-$("logout").addEventListener("click",async()=>{try{await api("/api/logout",{method:"POST",body:"{}"})}catch(e){}signedIn(false)});
 async function init(){try{const cats=await api("/api/categories");if(!$("category").options.length||$("category").options.length===1)Object.entries(cats).forEach(([k,v])=>{const o=document.createElement("option");o.value=k;o.textContent=v;$("category").append(o)});$("status").textContent="Ready. "+Object.keys(cats).length+" funny categories available."}catch(e){$("status").textContent=e.message}}
 async function search(){const btn=$("search");btn.disabled=true;$("status").textContent="Searching Wikimedia Commons…";$("results").innerHTML="";
 try{const p=new URLSearchParams({limit:$("limit").value});if($("category").value)p.set("category",$("category").value);const d=await api("/api/discover?"+p);items=d.items||[];$("status").textContent="Found "+items.length+" candidates. Save only after checking the source and licence.";render()}catch(e){$("status").textContent="Search error: "+e.message;$("results").innerHTML='<div class="empty">Discovery is temporarily unavailable. Please try again.</div>'}finally{btn.disabled=false}}
@@ -215,7 +209,7 @@ items.forEach((item,index)=>{const c=document.createElement("article");c.classNa
 $("results").addEventListener("click",async e=>{const b=e.target.closest(".save");if(!b)return;const item=items[Number(b.dataset.index)];b.disabled=true;try{await api("/api/review",{method:"POST",body:JSON.stringify(item)});b.textContent="Saved";$("status").textContent="Candidate saved to your private D1 review queue."}catch(err){b.disabled=false;$("status").textContent=err.message}});
 async function loadQueue(){const root=$("queueItems");root.textContent="Loading…";try{const d=await api("/api/review");root.innerHTML="";if(!d.items.length){root.innerHTML='<div class="empty">Your review queue is empty.</div>';return}d.items.forEach(it=>{const el=document.createElement("div");el.className="item";el.innerHTML='<strong>'+safe(it.title)+'</strong><div>'+safe(it.category)+' · '+safe(it.license_name||"Licence unknown")+' · <b>'+safe(it.review_status)+'</b></div><div><a href="'+safe(it.source_url)+'" target="_blank" rel="noopener noreferrer">Open source ↗</a></div><div class="row" style="margin-top:8px"><input placeholder="Review note" id="note-'+it.id+'"><button data-id="'+it.id+'" data-status="approved">Approve for next manual stage</button><button data-id="'+it.id+'" data-status="rejected">Reject</button></div>';root.append(el)})}catch(e){root.textContent=e.message}}
 $("queueItems").addEventListener("click",async e=>{const b=e.target.closest("button[data-id]");if(!b)return;b.disabled=true;try{await api("/api/review/"+b.dataset.id+"/decision",{method:"POST",body:JSON.stringify({status:b.dataset.status,notes:$("note-"+b.dataset.id).value})});await loadQueue()}catch(err){b.disabled=false;alert(err.message)}});
-$("search").addEventListener("click",search);$("queue").addEventListener("click",()=>{$("queuePanel").classList.remove("hidden");loadQueue()});$("refreshQueue").addEventListener("click",loadQueue);checkSession();
+$("search").addEventListener("click",search);$("queue").addEventListener("click",()=>{$("queuePanel").classList.remove("hidden");loadQueue()});$("refreshQueue").addEventListener("click",loadQueue);init();
 </script></body></html>"""
 
 class Default(WorkerEntrypoint):
@@ -240,7 +234,7 @@ class Default(WorkerEntrypoint):
                 "review_queue_enabled": db_ready,
                 "persistent_database": db_ready,
                 "media_storage": False,
-                "authentication": bool(await _owner_record(db)),
+                "authentication": False,
                 "publishing_enabled": False,
                 "storage_mode": "metadata_and_source_links_only",
             }, 200 if db_ready else 503)
@@ -354,8 +348,6 @@ class Default(WorkerEntrypoint):
             })
 
         if path.startswith("/api/review"):
-            if not await _session(self, request):
-                return _json({"error": "Owner sign-in required"}, 401)
             if not _same_origin(request):
                 return _json({"error": "Invalid request origin"}, 403)
 
