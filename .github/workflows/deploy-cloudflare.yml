@@ -27,6 +27,8 @@ jobs:
         run: uv python install 3.13
       - name: Install Worker dependencies
         run: uv sync
+      - name: Remove legacy requirements file for Pywrangler
+        run: rm requirements.txt
       - name: Deploy Python Worker
         run: uv run pywrangler deploy
         env:
