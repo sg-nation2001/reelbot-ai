@@ -16,7 +16,14 @@ Never commit these values or paste them into chat. The Cloudflare Worker also ne
 
 ## OAuth refresh token
 
-Use Google's OAuth flow for the channel owner and request offline access with the `https://www.googleapis.com/auth/youtube.upload` scope. Save the returned refresh token directly as the GitHub Actions secret above. If Google's OAuth consent screen is left in Testing, refresh tokens for external users can expire after seven days; publish/verify the OAuth app as required for durable unattended operation. Google may restrict API uploads from unverified projects to Private until audit/verification is complete.
+1. In Google Cloud Console, select the project with YouTube Data API v3 enabled and create an OAuth client. Keep its client ID and client secret private.
+2. Open Google's OAuth 2.0 Playground: `https://developers.google.com/oauthplayground/`.
+3. Open the Playground settings (gear icon), enable **Use your own OAuth credentials**, and enter the OAuth client ID and client secret locally in that page.
+4. In Step 1, enter the scope `https://www.googleapis.com/auth/youtube.upload`, authorize with the Google account that owns the **comyMAN** channel, and grant access.
+5. In Step 2, exchange the authorization code. Copy the returned **refresh_token** directly into GitHub Actions secret `YOUTUBE_REFRESH_TOKEN`. Do not send it to ChatGPT or commit it.
+6. Add the same OAuth client ID and secret to the two GitHub Actions secrets listed above.
+
+If Google's OAuth consent screen is left in Testing, refresh tokens for external users can expire after seven days; publish/verify the OAuth app as required for durable unattended operation. Google may restrict API uploads from unverified projects to Private until audit/verification is complete. Never expose the client secret or refresh token in logs.
 
 ## Behavior and safeguards
 
