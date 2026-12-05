@@ -70,9 +70,30 @@ function render(){size();$("vtrack").innerHTML="";clips.forEach((x,i)=>{let d=do
 async function loadclip(i){sel=i;let x=clips[i];v.pause();v.src=x.url;await new Promise((r,j)=>{if(v.readyState>=2)return r();v.onloadeddata=r;v.onerror=()=>j(Error("Video codec not supported"))});v.currentTime=x.start;render();draw()}
 function select(i){if(i>=0&&i<clips.length)loadclip(i).catch(e=>msg(e.message))}
 function draw(){size();g.fillStyle="#080a0b";g.fillRect(0,0,c.width,c.height);if(v.readyState>=2){let x=clips[sel]||{},w=v.videoWidth,h=v.videoHeight,s=x.fit==="contain"?Math.min(c.width/w,c.height/h):Math.max(c.width/w,c.height/h),dw=w*s,dh=h*s;g.save();g.filter="brightness("+$("bright").value+"%) contrast("+$("contrast").value+"%)";g.drawImage(v,(c.width-dw)/2,(c.height-dh)/2,dw,dh);g.restore()}g.textAlign="center";g.fillStyle=$("color").value;g.strokeStyle="#111";g.lineWidth=5;g.font="bold "+Math.round(c.width*.055)+"px Arial";g.strokeText($("headline").value,c.width/2,c.height*.12,c.width*.9);g.fillText($("headline").value,c.width/2,c.height*.12,c.width*.9);let cue=subs.find(x=>v.currentTime>=x.start&&v.currentTime<=x.end),txt=cue?cue.text:$("caption").value;if(txt){g.strokeText(txt,c.width/2,c.height*.86,c.width*.9);g.fillText(txt,c.width/2,c.height*.86,c.width*.9)}if($("credit").value){g.font=Math.round(c.width*.022)+"px Arial";g.fillText($("credit").value,c.width/2,c.height*.96)}}
+async function importQueuedSource(){
+ const params=new URLSearchParams(location.search),url=params.get("media"),title=params.get("title")||"Queued video";
+ if(!url)return;
+ try{
+  const parsed=new URL(url);
+  if(parsed.protocol!=="https:"||!(parsed.hostname==="upload.wikimedia.org"||parsed.hostname==="archive.org"||parsed.hostname.endsWith(".archive.org")||parsed.hostname==="pixabay.com"||parsed.hostname.endsWith(".pixabay.com")))throw new Error("This source host is not approved for browser import.");
+  msg("Loading queued video into browser memory — no manual download…");
+  const response=await fetch(url,{mode:"cors"});
+  if(!response.ok)throw new Error("Source returned HTTP "+response.status);
+  const blob=await response.blob();
+  if(!blob.size)throw new Error("The source returned an empty video.");
+  const filename=title.replace(/[^a-z0-9._-]+/gi,"_").slice(0,90)||"queued-video";
+  const file=new File([blob],filename+".mp4",{type:blob.type||"video/mp4"});
+  const objectUrl=URL.createObjectURL(file);urls.push(objectUrl);
+  const meta=document.createElement("video");meta.preload="metadata";meta.src=objectUrl;
+  await new Promise((resolve,reject)=>{meta.onloadedmetadata=resolve;meta.onerror=()=>reject(new Error("Browser cannot decode this video format."))});
+  checkpoint();clips.push({name:title,url:objectUrl,duration:meta.duration,start:0,end:meta.duration,speed:1,fit:"cover",file});
+  await loadclip(clips.length-1);
+  msg("Queued video is ready to edit. It is held in browser memory only; no file was saved to your device.");
+ }catch(err){msg("Could not open queued video: "+err.message+". This source may block browser access (CORS) or use an unsupported format. Use Import clips for a file you are authorised to edit.");}
+}
 $("videos").onchange=async e=>{checkpoint();for(let f of e.target.files){let url=URL.createObjectURL(f),m=document.createElement("video");urls.push(url);m.src=url;await new Promise(r=>m.onloadedmetadata=r);clips.push({name:f.name,url,duration:m.duration,start:0,end:m.duration,speed:1,fit:"cover",file:f})}render();if(clips.length)select(clips.length-1);msg("Imported local video files.")};
 $("audios").onchange=e=>{checkpoint();for(let f of e.target.files){let url=URL.createObjectURL(f);urls.push(url);aud.push({name:f.name,url,el:new Audio(url),file:f})}render()};
-$("apply").onclick=()=>{if(sel<0)return;checkpoint();let x=clips[sel];x.start=Math.max(0,+$("start").value);x.end=Math.min(x.duration,+$("end").value);x.speed=+$("speed").value;x.fit=$("fit").value;if(x.end<=x.start)return msg("Clip end must be after start.");render();draw();msg("Clip edits applied.")};
+$("apply").onclick=()=>{if(sel<0)return;checkpoint();let x=clips[sel];x.start=Math.max(0,+$("start").value);x.end=Math.min(x.duration,+$("end").value);x.speed=+$("speed").value;x.fit=$("fit").value;if(x.end<=x.start)return msg("Clip end must be after start.");render();draw();if(new URLSearchParams(location.search).has("media"))importQueuedSource();msg("Clip edits applied.")};
 $("remove").onclick=()=>{if(sel<0)return;checkpoint();clips.splice(sel,1);sel=clips.length?Math.min(sel,clips.length-1):-1;render();draw()};
 $("play").onclick=async()=>{if(sel<0&&clips.length)await loadclip(0);if(sel<0)return;v.currentTime=clips[sel].start;v.playbackRate=clips[sel].speed;playing=true;await v.play();let tick=()=>{draw();if(v.currentTime>=clips[sel].end){v.pause();playing=false;return}if(playing)requestAnimationFrame(tick)};tick()};$("stop").onclick=()=>{playing=false;v.pause();draw()};$("prev").onclick=()=>select(Math.max(0,sel-1));$("next").onclick=()=>select(Math.min(clips.length-1,sel+1));
 $("undo").onclick=()=>{if(!hist.length)return;future.push(state());let s=hist.pop();clips=s.clips.map(x=>({...x}));subs=s.subs;sel=Math.min(sel,clips.length-1);render();buttons()};$("redo").onclick=()=>{if(!future.length)return;hist.push(state());let s=future.pop();clips=s.clips.map(x=>({...x}));subs=s.subs;sel=Math.min(sel,clips.length-1);render();buttons()};
