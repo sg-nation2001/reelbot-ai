@@ -830,9 +830,12 @@ class Default(WorkerEntrypoint):
         local_now = utc_now + offset
         local_date = local_now.date()
         local_time = local_now.strftime("%H:%M")
+        india_now = utc_now + timedelta(hours=5, minutes=30)
+        india_date = india_now.date().isoformat()
+        india_time = india_now.strftime("%H:%M")
         await db.prepare(
             "UPDATE automation_custom_slots SET status = 'generation_blocked', updated_at = ? WHERE status = 'scheduled' AND (requested_date < ? OR (requested_date = ? AND requested_time <= ?))"
-        ).bind(tick_now, local_date.isoformat(), local_date.isoformat(), local_time).run()
+        ).bind(tick_now, india_date, india_date, india_time).run()
         if settings.get("mode") not in ("automatic", "approval") or settings.get("emergency_stop"):
             return
         slots = calculate_daily_slots(settings, local_date)
