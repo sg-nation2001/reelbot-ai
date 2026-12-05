@@ -1096,6 +1096,31 @@ class Default(WorkerEntrypoint):
                         return _json({"error": "Could not save the one-time brief."}, 400)
                 return _json({"error": "Method not allowed."}, 405)
 
+            if path == "/api/agent/approved":
+                if method != "GET":
+                    return _json({"error": "Method not allowed."}, 405)
+                expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+                supplied = request.headers.get("Authorization", "")
+                supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+                if not expected or not hmac.compare_digest(supplied, expected):
+                    return _json({"error": "Invalid production agent token."}, 401)
+                result = await db.prepare(
+                    """SELECT id, title, category, source_url, media_url, mime_type,
+                              creator, license_name, license_url, attribution_text,
+                              rights_status, audio_rights_verified, third_party_rights_verified,
+                              review_status
+                       FROM review_items
+                       WHERE review_status = 'approved'
+                         AND rights_status = 'eligible_for_human_review'
+                         AND audio_rights_verified = 1
+                         AND third_party_rights_verified = 1
+                         AND license_url IS NOT NULL AND license_url != ''
+                         AND source_url NOT LIKE '%youtube.com/%'
+                         AND source_url NOT LIKE '%youtu.be/%'
+                       ORDER BY reviewed_at ASC LIMIT 50"""
+                ).all()
+                return _json({"items": result.results or []}, 200, {"Cache-Control": "no-store"})
+
             if path == "/api/agent/control":
                 if method != "GET":
                     return _json({"error": "Method not allowed."}, 405)
