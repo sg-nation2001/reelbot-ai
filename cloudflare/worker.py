@@ -848,15 +848,18 @@ class Default(WorkerEntrypoint):
             ).bind(actual_tick, india_date, india_date, india_time).run()
 
             if settings.get("automation_enabled", False) and settings.get("mode") in ("automatic", "approval") and not settings.get("emergency_stop"):
+                # Catch up any slots whose minute-level Cron invocation was delayed or missed.
+                # INSERT OR IGNORE keeps this safe across retries and duplicate invocations.
                 slots = calculate_daily_slots(settings, local_date)
-                if local_time in slots:
-                    slot_key = local_date.isoformat() + ":" + local_time + ":" + str(settings.get("timezone", "UTC"))
+                due_slots = [slot_time for slot_time in slots if slot_time <= local_time]
+                for slot_time in due_slots:
+                    slot_key = local_date.isoformat() + ":" + slot_time + ":" + str(settings.get("timezone", "UTC"))
                     await db.prepare(
                         "INSERT OR IGNORE INTO automation_slots (slot_key, local_date, local_time, timezone, mode, status, created_at, updated_at, notes) VALUES (?, ?, ?, ?, ?, 'waiting_for_content', ?, ?, ?)"
                     ).bind(
-                        slot_key, local_date.isoformat(), local_time, settings.get("timezone", "UTC"),
+                        slot_key, local_date.isoformat(), slot_time, settings.get("timezone", "UTC"),
                         settings["mode"], actual_tick, actual_tick,
-                        "Time slot created. Video rendering and server-side YouTube publishing are not connected yet."
+                        "Scheduled slot created by the cloud timetable. Waiting for an approved eligible video."
                     ).run()
 
             await db.prepare(
