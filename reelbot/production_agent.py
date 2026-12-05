@@ -180,6 +180,50 @@ def enqueue_owner_originals() -> int:
     return added
 
 
+def sync_cloud_approved_candidates() -> int:
+    """Pull explicitly owner-approved Category A assets from Cloudflare."""
+    if not AGENT_TOKEN:
+        return 0
+    try:
+        response = requests.get(CLOUD_URL + "/api/agent/approved",
+                                headers={"Authorization": "Bearer " + AGENT_TOKEN}, timeout=20)
+        response.raise_for_status()
+        items = response.json().get("items") or []
+    except Exception as exc:
+        print(f"Cloud approved queue unavailable: {exc}", file=sys.stderr)
+        return 0
+    added = 0
+    for item in items[:50]:
+        source_url = str(item.get("source_url") or "")
+        if not source_url or item.get("review_status") != "approved":
+            continue
+        if item.get("rights_status") != "eligible_for_human_review" or not item.get("audio_rights_verified") or not item.get("third_party_rights_verified") or not item.get("license_url"):
+            continue
+        with _connect() as conn:
+            exists = conn.execute("SELECT 1 FROM production_jobs WHERE source_url=? LIMIT 1", (source_url,)).fetchone()
+        if exists:
+            continue
+        try:
+            imported = import_approved_video(item, output_dir=str(IMPORTS))
+            path = Path(imported["saved_path"])
+            key = _sha256(path)
+            with _connect() as conn:
+                cur = conn.execute(
+                    "INSERT OR IGNORE INTO production_jobs(source_key,source_type,source_path,source_url,title,category,source_creator,license_name,attribution_text,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?)",
+                    (key, "cloud_approved_clip", str(path.resolve()), source_url,
+                     str(item.get("title") or "Licensed comedy clip")[:90],
+                     str(item.get("category") or "comedy_and_skits"),
+                     str(item.get("creator") or ""), str(item.get("license_name") or ""),
+                     str(item.get("attribution_text") or ""), int(time.time()), int(time.time()))
+                )
+                added += cur.rowcount
+            if not cur.rowcount:
+                path.unlink(missing_ok=True)
+        except Exception as exc:
+            print(f"[cloud review item {item.get('id')}] import skipped: {exc}", file=sys.stderr)
+    return added
+
+
 def enqueue_approved_review_items() -> int:
     """Import only items already approved in Review Studio with all rights gates."""
     added = 0
@@ -372,6 +416,7 @@ def upload_job(job: dict) -> str:
 def process_one() -> bool:
     init_production_db()
     enqueue_owner_originals()
+    sync_cloud_approved_candidates()
     enqueue_approved_review_items()
     with _connect() as conn:
         row = conn.execute("SELECT * FROM production_jobs WHERE state IN ('queued','rendered') ORDER BY CASE state WHEN 'queued' THEN 0 ELSE 1 END, created_at,id LIMIT 1").fetchone()
