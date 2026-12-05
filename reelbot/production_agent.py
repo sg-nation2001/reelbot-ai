@@ -22,6 +22,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -51,6 +52,8 @@ FFPROBE = os.getenv("REELBOT_FFPROBE", "ffprobe")
 DAILY_TARGET = max(1, min(100, int(os.getenv("REELBOT_DAILY_TARGET", "100"))))
 PUBLISH_VISIBILITY = os.getenv("REELBOT_YOUTUBE_VISIBILITY", "private").lower()
 CHANNEL_NAME = os.getenv("REELBOT_CHANNEL_NAME", "comyMAN")
+CLOUD_URL = os.getenv("REELBOT_CLOUD_URL", "https://reelbot-ai.tubeforyou40.workers.dev").rstrip("/")
+AGENT_TOKEN = os.getenv("REELBOT_AGENT_TOKEN", "")
 GOOGLE_CLIENT_FILE = Path(os.getenv("REELBOT_GOOGLE_CLIENT_FILE", "client_secret.json"))
 GOOGLE_TOKEN_FILE = Path(os.getenv("REELBOT_GOOGLE_TOKEN_FILE", str(DATA / "youtube_token.json")))
 
@@ -413,12 +416,37 @@ def process_one() -> bool:
         return False
 
 
+def send_heartbeat():
+    if not AGENT_TOKEN:
+        return
+    try:
+        with _connect() as conn:
+            rows = conn.execute("SELECT state,COUNT(*) AS n FROM production_jobs GROUP BY state").fetchall()
+        jobs = {row["state"]: int(row["n"]) for row in rows}
+        daily = _daily_counts()
+        payload = {"state": "running", "queued_count": jobs.get("queued", 0), "rendered_count": jobs.get("rendered", 0), "generated_today": daily["generated"], "uploaded_today": daily["uploaded"], "failed_today": daily["failed"]}
+        response = requests.post(CLOUD_URL + "/api/agent/heartbeat", headers={"Authorization": "Bearer " + AGENT_TOKEN, "Content-Type": "application/json"}, json=payload, timeout=12)
+        response.raise_for_status()
+    except Exception as exc:
+        print(f"Cloud dashboard heartbeat failed: {exc}", file=sys.stderr)
+
+
+def _heartbeat_loop():
+    while True:
+        send_heartbeat()
+        time.sleep(60)
+
+
 def run_forever():
     init_production_db()
     with _connect() as conn:
         conn.execute("UPDATE production_jobs SET state='upload_unknown',error='Agent restarted while upload was in progress. Check YouTube Studio before any manual retry.' WHERE state='uploading'")
     print(f"REELBOT production agent online · channel={CHANNEL_NAME} · target={DAILY_TARGET}/day")
     print("This PC must stay awake and online. Ctrl+C stops the agent.")
+    if AGENT_TOKEN:
+        threading.Thread(target=_heartbeat_loop, daemon=True).start()
+    else:
+        print("Cloud dashboard heartbeat is disabled. Configure REELBOT_AGENT_TOKEN to show the agent as LIVE.")
     while True:
         try:
             counts = _daily_counts()
