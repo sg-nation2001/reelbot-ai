@@ -11,7 +11,7 @@ A zero-cost-first, rights-aware funny Shorts discovery and local production work
 5. Confirm audio/music rights, third-party/privacy rights, and required attribution before approving.
 6. Produce a Short locally in the browser: up to five clips, 300 MB source limit, per-clip trim points, vertical 9:16 framing, headline, caption, creator credit, SRT subtitles, up to four mixed background audio tracks, and fade-to-black or hard-cut transitions.
 7. Export WebM. Optionally convert WebM to H.264/AAC MP4 in the browser with the single-thread FFmpeg.wasm core. Conversion is memory-intensive and limited to 120 MB input.
-8. Download and publish manually through the official platform upload pages.
+8. Export MP4 and publish to YouTube through the browser-based upload page at `/youtube` after configuring Google OAuth. Instagram and TikTok remain manual.
 
 ## ₹0 architecture
 
@@ -48,8 +48,8 @@ The review API is private and requires an owner session. Configure the Cloudflar
 
 ## Publishing status
 
-Automatic publishing is not active. Platform account authorization and app credentials are required:
-- YouTube: Google OAuth consent, an OAuth client and the YouTube Data API upload scope.
+YouTube upload integration is implemented as a browser-to-YouTube resumable upload. Configure the Google OAuth Web Client ID and follow `YOUTUBE_UPLOAD_SETUP.md`; channel authorization is required each session. Video bytes and OAuth tokens are not stored by REELBOT. Instagram and TikTok publishing are not active. Platform account authorization and app credentials are required:
+- YouTube: Google OAuth consent, an OAuth Web Client ID, the YouTube Data API v3 and the `youtube.upload` scope. See `YOUTUBE_UPLOAD_SETUP.md`.
 - TikTok: registered developer app, Content Posting API product, approved `video.publish` scope and creator authorization. Unaudited apps are restricted to private posts.
 - Instagram: eligible professional account, Meta app and the required publishing permissions. Reels publishing requires a publicly accessible video URL; REELBOT deliberately has no cloud video storage.
 Until those prerequisites and secure token storage are configured, use the official manual upload pages. No post is sent automatically.
