@@ -21,7 +21,7 @@ A zero-cost-first, rights-aware funny Shorts discovery and local production work
 
 - Cloudflare Worker: website and metadata API.
 - Cloudflare D1: candidate metadata, owner sessions, review decisions and audit history.
-- Browser: local video/audio processing. Media files are not uploaded to REELBOT or stored in cloud storage.
+- Windows PC: local Ollama Vision, Piper, FFmpeg rendering, SQLite production ledger and direct YouTube uploads. Media files and OAuth refresh tokens remain on the owner's PC.
 - GitHub Actions: tests and deployment.
 - No R2, paid AI API, hosted video transcoding or paid server.
 
@@ -51,7 +51,7 @@ Free services have usage limits. Cloudflare Workers Free currently has request/C
 
 - The Video Studio is locked to vertical 9:16 output and adds an optional REELBOT AI brand text overlay to exported clips. This adds our branding; it does not erase or conceal another creator's watermark.
 - Automation settings let the owner select Shorts niches. When no explicit category is supplied, discovery uses those saved category preferences.
-- The one-time favourite planner stores a specific future date/time, niche and user-written video brief. The minute scheduler marks the brief due. **The current release does not generate a finished video from the brief**; the video-generation/rendering pipeline remains a separate implementation task.
+- The one-time favourite planner stores a specific future date/time, niche and user-written video brief. The minute scheduler marks the brief due. The local production agent can generate original narration from sampled frames of an approved/owner-confirmed source, then render a 9:16 MP4 with Piper and FFmpeg. One-time briefs are not yet automatically converted into production jobs.
 - The YouTube uploader rejects non-vertical files and videos longer than three minutes, adds #Shorts, and offers a rule-based title/tag helper. The helper uses the selected niche and filename; it is not an AI copywriting model.
 - Successful uploads can be verified through YouTube Data API and counted in the owner monitoring dashboard. The dashboard also has an optional YouTube Analytics connection for daily channel views and most-viewed videos, plus channel lifetime views, subscriber count and published-video count from YouTube Data API. Enable YouTube Analytics API in Google Cloud Console and authorize `youtube.readonly` and `yt-analytics.readonly` scopes to use those reports. While the dashboard is open, channel metrics and the latest 10 uploads' view/like/comment counts refresh automatically every 60 seconds. This is near-real-time polling, not a second-by-second live feed; YouTube may delay Analytics and public metric updates. Scheduler monitoring reports the last Cron heartbeat age and persisted execution errors.
 - The current monitoring counts include uploads made through REELBOT after this tracking feature is deployed. Older uploads are not backfilled automatically.
@@ -69,7 +69,7 @@ There are two YouTube paths: the manual browser uploader at `/youtube` (short-li
 - YouTube: Google OAuth consent, an OAuth Web Client ID, the YouTube Data API v3 and the `youtube.upload` scope. See `YOUTUBE_UPLOAD_SETUP.md`.
 - TikTok: registered developer app, Content Posting API product, approved `video.publish` scope and creator authorization. Unaudited apps are restricted to private posts.
 - Instagram: eligible professional account, Meta app and the required publishing permissions. Reels publishing requires a publicly accessible video URL; REELBOT deliberately has no cloud video storage.
-Until those prerequisites and secure token storage are configured, use the official manual upload pages. No post is sent automatically.
+Until the local Desktop OAuth credentials, Ollama Vision model, Piper voice, FFmpeg and local agent are configured and tested, use the official manual upload page. After setup, the local agent can publish approved/owner-confirmed videos automatically to YouTube; it does not publish to Instagram or TikTok.
 
 ## Live service
 
