@@ -1,6 +1,6 @@
 # REELBOT cloud YouTube publisher
 
-This publisher runs on GitHub-hosted cloud runners every five minutes. It does not require the owner's Windows PC to stay on. It processes at most one due slot per run, only for an item explicitly approved in Review Studio with the existing audio, third-party/privacy and licence checks satisfied. YouTube references are excluded.
+This publisher runs on GitHub-hosted cloud runners hourly to conserve included runner minutes. It does not require the owner's Windows PC to stay on. It processes at most one due slot per run, only for an item explicitly approved in Review Studio with the existing audio, third-party/privacy and licence checks satisfied. YouTube references are excluded.
 
 ## Required repository secrets
 
@@ -32,9 +32,10 @@ If Google's OAuth consent screen is left in Testing, refresh tokens for external
 - Only approved HTTPS media hosts are downloaded; YouTube watch URLs are never downloaded.
 - Files are limited to 100 MB, 3 minutes, and vertical/near-square aspect ratio.
 - Upload visibility is hard-coded to Private. Public publishing is deliberately not enabled.
+- The Worker caps publishing at five uploads per India calendar day as a conservative guard against the standard YouTube Data API daily quota; actual quota availability can vary.
 - The worker emergency stop blocks new claims. An upload already accepted by YouTube may finish.
 - Each review item and schedule slot can be claimed only once. Failed jobs are recorded for owner review; do not blindly retry a job that may already have been accepted by YouTube.
-- GitHub Actions scheduled events can be delayed. A scheduled run is not a guarantee of an exact minute.
+- GitHub Actions checks once per hour to conserve included runner minutes. Scheduled events can be delayed; a due upload may wait until the next run.
 - This uses GitHub-hosted runner minutes and YouTube API quota. It is not guaranteed to remain free at unlimited volume.
 
 ## First-time test
