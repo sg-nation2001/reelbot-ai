@@ -45,6 +45,17 @@ Free services have usage limits. Cloudflare Workers Free currently has request/C
 - The scanner is triage, not legal clearance. Confirm creator authority, source licence, attribution, ShareAlike obligations, music, embedded third-party works, publicity/privacy, trademarks and platform policies.
 - Copyright permission and YouTube monetization/reused-content eligibility are separate questions. Add meaningful original creative value; do not mass-repost minimally changed clips.
 
+
+## Shorts channel planning and monitoring
+
+- The Video Studio is locked to vertical 9:16 output and adds an optional REELBOT AI brand text overlay to exported clips. This adds our branding; it does not erase or conceal another creator's watermark.
+- Automation settings let the owner select Shorts niches. When no explicit category is supplied, discovery uses those saved category preferences.
+- The one-time favourite planner stores a specific future date/time, niche and user-written video brief. The minute scheduler marks the brief due. **The current release does not generate a finished video from the brief**; the video-generation/rendering pipeline remains a separate implementation task.
+- The YouTube uploader rejects non-vertical files and videos longer than three minutes, adds #Shorts, and offers a rule-based title/tag helper. The helper uses the selected niche and filename; it is not an AI copywriting model.
+- Successful uploads can be verified through YouTube Data API and counted in the owner monitoring dashboard. The dashboard also has an optional YouTube Analytics connection for daily/lifetime channel views and most-viewed videos. Enable YouTube Analytics API in Google Cloud Console and authorize `youtube.readonly` and `yt-analytics.readonly` scopes to use those reports. YouTube Analytics reporting can be delayed.
+- The current monitoring counts include uploads made through REELBOT after this tracking feature is deployed. Older uploads are not backfilled automatically.
+- REELBOT does not remove third-party watermarks or automatically clear copyright. Source licences, audio, privacy, people and third-party rights still require review. YouTube search results are metadata-only and are never imported as source video.
+
 ## Owner access
 
 The Automation Control Center requires the Cloudflare Worker secret `REELBOT_OWNER_PASSWORD`. If this secret is not configured, admin settings cannot be accessed or changed. Do not share the password in chat or commit it to source control.
