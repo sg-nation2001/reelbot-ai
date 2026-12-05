@@ -17,7 +17,7 @@ The agent does not automatically decide that a public clip is legally reusable. 
 
 - Python 3.11+ (already required by the REELBOT launcher).
 - FFmpeg and FFprobe: install a trusted Windows build and add its `bin` directory to PATH. Verify with `ffmpeg -version` and `ffprobe -version`.
-- Ollama: install from https://ollama.com/download/windows, then open a terminal and run `ollama pull qwen2.5:3b`. Verify `ollama list` shows the model.
+- Ollama: install from https://ollama.com/download/windows, then open a terminal and run `ollama pull qwen2.5:3b` and `ollama pull qwen2.5vl:3b`. Verify `ollama list` shows both models. The vision model samples three frames and must return a conservative safety decision plus original narration; if it cannot inspect the clip or flags a risk, the job is blocked.
 - Piper: install the Piper executable from the official Piper project release and download a compatible English `.onnx` voice model plus its matching `.onnx.json` file. Keep them in a local folder such as `C:\REELBOT\models\`.
 
 The 3B language model and Piper run on CPU; expect slower generation on an Intel-only PC. Do not run many render jobs in parallel on 16 GB RAM.
@@ -37,7 +37,7 @@ A testing-mode OAuth refresh token may expire after a limited period; production
 ## 3. Configure REELBOT
 
 1. Copy `.env.production.example` to `.env`.
-2. Set `REELBOT_PIPER_MODEL` to the full path of your downloaded `.onnx` voice model.
+2. Set `REELBOT_PIPER_MODEL` to the full path of your downloaded `.onnx` voice model. Keep `REELBOT_OLLAMA_VISION_MODEL=qwen2.5vl:3b` unless you have installed a different compatible vision model.
 3. Keep `REELBOT_YOUTUBE_VISIBILITY=private` for initial testing.
 4. Do not change public-publishing confirmation until you have reviewed a real private test upload.
 5. Run `START_REELBOT_WINDOWS.bat` once to install Python dependencies and start the local Review Studio at `http://127.0.0.1:8000/`.
