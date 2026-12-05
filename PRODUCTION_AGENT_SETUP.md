@@ -66,7 +66,7 @@ Every job also needs original commentary generated locally. If Ollama is not run
 1. In a terminal at the repository root run `python -m reelbot.production_agent init`.
 2. Run `python -m reelbot.production_agent scan` to queue confirmed originals and already-approved review items.
 3. Run `python -m reelbot.production_agent status` to inspect the local queue.
-4. Run `python -m reelbot.production_agent run`. Authorize comyMAN in the browser when asked. The agent renders and uploads at evenly spaced intervals, up to the configured daily target.
+4. Double-click `START_PRODUCTION_AGENT.bat` or run `python -m reelbot.production_agent run`. Authorize comyMAN in the browser when asked. The agent renders and uploads at evenly spaced intervals, up to the configured daily target.
 5. Keep visibility `private` until you have inspected the first videos in YouTube Studio for picture, narration, captions/metadata, rights and Shorts formatting.
 6. Only after a successful private test, if you explicitly want public auto-publishing, set `REELBOT_YOUTUBE_VISIBILITY=public` and `REELBOT_PUBLIC_PUBLISH_CONFIRMED=YES_I_CHECKED_CHANNEL_AND_OAUTH` in your local `.env`, then restart the agent.
 
