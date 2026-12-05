@@ -17,7 +17,7 @@ The agent does not automatically decide that a public clip is legally reusable. 
 
 - Python 3.11+ (already required by the REELBOT launcher).
 - FFmpeg and FFprobe: install a trusted Windows build and add its `bin` directory to PATH. Verify with `ffmpeg -version` and `ffprobe -version`.
-- Ollama: install from https://ollama.com/download/windows, then open a terminal and run `ollama pull qwen2.5:3b` and `ollama pull qwen2.5vl:3b`. Verify `ollama list` shows both models. The vision model samples three frames and must return a conservative safety decision plus original narration; if it cannot inspect the clip or flags a risk, the job is blocked.
+- Ollama: install from https://ollama.com/download/windows, then open a terminal and run `ollama pull qwen2.5vl:3b`. Verify `ollama list` shows the model. The vision model samples three frames and must return a conservative safety decision plus original narration; if it cannot inspect the clip or flags a risk, the job is blocked.
 - Piper: install the Piper executable from the official Piper project release and download a compatible English `.onnx` voice model plus its matching `.onnx.json` file. Keep them in a local folder such as `C:\REELBOT\models\`.
 
 The 3B language model and Piper run on CPU; expect slower generation on an Intel-only PC. Do not run many render jobs in parallel on 16 GB RAM.

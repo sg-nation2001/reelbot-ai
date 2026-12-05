@@ -43,7 +43,6 @@ OUTPUT = DATA / "output"
 DB_PATH = Path(os.getenv("REELBOT_DB_PATH", str(DATA / "reelbot.db")))
 VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".m4v", ".mkv", ".ogv"}
 OLLAMA_URL = os.getenv("REELBOT_OLLAMA_URL", "http://127.0.0.1:11434")
-OLLAMA_MODEL = os.getenv("REELBOT_OLLAMA_MODEL", "qwen2.5:3b")
 OLLAMA_VISION_MODEL = os.getenv("REELBOT_OLLAMA_VISION_MODEL", "qwen2.5vl:3b")
 PIPER_EXE = os.getenv("REELBOT_PIPER_EXE", "piper")
 PIPER_MODEL = os.getenv("REELBOT_PIPER_MODEL", "")
