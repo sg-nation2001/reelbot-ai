@@ -34,3 +34,11 @@ def test_inactive_weekday_has_no_slots():
 
 def test_single_daily_upload_is_centered_in_window():
     assert calculate_daily_slots(base_settings(daily_limit=1), date(2026, 12, 7)) == ["15:00"]
+
+
+def test_supports_one_hundred_evenly_spaced_daily_slots():
+    slots = calculate_daily_slots(base_settings(window_start="00:00", window_end="23:59", daily_limit=100), date(2026, 12, 7))
+    assert len(slots) == 100
+    assert len(set(slots)) == 100
+    assert slots[0] == "00:00"
+    assert slots[-1] == "23:59"

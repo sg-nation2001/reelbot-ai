@@ -11,7 +11,7 @@ from .publishing import PublishRequest, prepare_publish
 app = FastAPI(
     title="REELBOT AI",
     version="0.4.0",
-    description="Funny Shorts discovery and local review preview. Downloading and publishing remain disabled.",
+    description="Rights-aware Shorts discovery and review, with a separate local production agent for rendering and YouTube publishing.",
 )
 
 class ImportCandidates(BaseModel):
