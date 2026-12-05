@@ -1091,6 +1091,34 @@ class Default(WorkerEntrypoint):
                         return _json({"error": "Could not save the one-time brief."}, 400)
                 return _json({"error": "Method not allowed."}, 405)
 
+            if path == "/api/agent/heartbeat":
+                if method != "POST":
+                    return _json({"error": "Method not allowed."}, 405)
+                expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+                supplied = request.headers.get("Authorization", "")
+                supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+                if not expected or not hmac.compare_digest(supplied, expected):
+                    return _json({"error": "Invalid production agent token."}, 401)
+                try:
+                    body = await request.json()
+                    state = str(body.get("state", "running"))
+                    if state not in ("running", "idle", "error"):
+                        return _json({"error": "Invalid agent state."}, 400)
+                    def count_value(name):
+                        value = int(body.get(name, 0))
+                        return max(0, min(1000000, value))
+                    now = int(time.time())
+                    await db.prepare(
+                        "INSERT INTO production_agent_runtime (id,last_seen_at,state,version,queued_count,rendered_count,generated_today,uploaded_today,failed_today,last_error) VALUES (1,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen_at=excluded.last_seen_at,state=excluded.state,version=excluded.version,queued_count=excluded.queued_count,rendered_count=excluded.rendered_count,generated_today=excluded.generated_today,uploaded_today=excluded.uploaded_today,failed_today=excluded.failed_today,last_error=excluded.last_error"
+                    ).bind(
+                        now, "0.1.0", count_value("queued_count"), count_value("rendered_count"),
+                        count_value("generated_today"), count_value("uploaded_today"),
+                        count_value("failed_today"), str(body.get("last_error", ""))[:500]
+                    ).run()
+                    return _json({"ok": True, "last_seen_at": now}, 200, {"Cache-Control": "no-store"})
+                except Exception as exc:
+                    return _json({"error": "Invalid heartbeat payload: " + str(exc)[:200]}, 400)
+
             if path == "/api/automation/monitoring":
                 if not _same_origin(request):
                     return _json({"error": "Invalid request origin"}, 403)
@@ -1108,6 +1136,10 @@ class Default(WorkerEntrypoint):
                 total = await db.prepare("SELECT COUNT(*) AS n FROM youtube_uploads").first()
                 latest = await db.prepare("SELECT video_id, title, category_key, privacy_status, uploaded_at, video_url FROM youtube_uploads ORDER BY uploaded_at DESC LIMIT 50").all()
                 runtime = await db.prepare("SELECT last_tick_at, last_status, last_error FROM automation_runtime WHERE id = 1").first()
+                agent = await db.prepare("SELECT last_seen_at,state,version,queued_count,rendered_count,generated_today,uploaded_today,failed_today,last_error FROM production_agent_runtime WHERE id = 1").first()
+                agent_seen = int(agent["last_seen_at"]) if agent else 0
+                agent_age = max(0, int(time.time()) - agent_seen) if agent_seen else None
+                agent_connected = bool(agent_seen and agent_age is not None and agent_age < 180 and agent["state"] in ("running", "idle"))
                 last_tick = int(runtime["last_tick_at"]) if runtime else 0
                 tick_age = max(0, int(time.time()) - last_tick) if last_tick else None
                 tick_status = runtime["last_status"] if runtime else "not_started"
@@ -1119,6 +1151,7 @@ class Default(WorkerEntrypoint):
                     "total": int(total["n"] if total else 0),
                     "latest": latest.results or [],
                     "scheduler": {"healthy": healthy, "last_tick_at": last_tick, "last_tick_age_seconds": tick_age, "status": tick_status, "last_error": tick_error},
+                    "agent": {"connected": agent_connected, "last_seen_at": agent_seen, "last_seen_age_seconds": agent_age, "state": agent["state"] if agent else "not_connected", "version": agent["version"] if agent else "", "queued_count": int(agent["queued_count"]) if agent else 0, "rendered_count": int(agent["rendered_count"]) if agent else 0, "generated_today": int(agent["generated_today"]) if agent else 0, "uploaded_today": int(agent["uploaded_today"]) if agent else 0, "failed_today": int(agent["failed_today"]) if agent else 0, "last_error": agent["last_error"] if agent else ""},
                 }, 200, {"Cache-Control": "no-store"})
                 return _json({"error": "Method not allowed."}, 405)
 
