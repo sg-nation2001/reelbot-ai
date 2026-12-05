@@ -1096,6 +1096,24 @@ class Default(WorkerEntrypoint):
                         return _json({"error": "Could not save the one-time brief."}, 400)
                 return _json({"error": "Method not allowed."}, 405)
 
+            if path == "/api/agent/control":
+                if method != "GET":
+                    return _json({"error": "Method not allowed."}, 405)
+                expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+                supplied = request.headers.get("Authorization", "")
+                supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+                if not expected or not hmac.compare_digest(supplied, expected):
+                    return _json({"error": "Invalid production agent token."}, 401)
+                row = await db.prepare("SELECT settings_json FROM automation_settings WHERE id = 1").first()
+                settings = {}
+                if row:
+                    try:
+                        settings = json.loads(row["settings_json"])
+                    except Exception:
+                        settings = {}
+                enabled = bool(settings.get("automation_enabled", False)) and not bool(settings.get("emergency_stop", True)) and settings.get("mode") == "automatic"
+                return _json({"enabled": enabled, "mode": settings.get("mode", "manual"), "checked_at": int(time.time())}, 200, {"Cache-Control": "no-store"})
+
             if path == "/api/agent/heartbeat":
                 if method != "POST":
                     return _json({"error": "Method not allowed."}, 405)
