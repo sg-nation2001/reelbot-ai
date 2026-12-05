@@ -1092,7 +1092,8 @@ class Default(WorkerEntrypoint):
                             "emergency_stop": bool(supplied.get("emergency_stop", False)),
                         }
                         from datetime import date
-                        preview_slots = calculate_daily_slots(settings, date(2026, 12, 7))
+                        preview_day = date(2026, 12, 7) + timedelta(days=WEEKDAYS.index(active_days[0]))
+                        preview_slots = calculate_daily_slots(settings, preview_day)
                         if not preview_slots:
                             return _json({"error": "The selected schedule produces no publishing times. Check the daily target and time window."}, 400)
                         now = int(time.time())
