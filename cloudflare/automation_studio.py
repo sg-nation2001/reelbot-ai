@@ -17,15 +17,15 @@ AUTOMATION_HTML = r'''<!doctype html>
 <article class="mode selected" id="card-manual"><span class="tag">Admin-controlled</span><h2>3. Complete Manual</h2><p>You handle discovery, editing, file selection and upload yourself using the existing YouTube uploader.</p><button data-mode="manual">Select mode</button></article>
 </div></section>
 <section class="panel"><h2>1. Daily upload target</h2><div class="fields">
-<div><label for="dailyLimit">How many videos per day?</label><input id="dailyLimit" type="number" min="1" max="20" value="4"></div>
+<div><label for="dailyLimit">How many videos per day?</label><input id="dailyLimit" type="number" min="1" max="100" value="100"></div>
 <div><label for="timezone">Schedule timezone</label><select id="timezone"><option value="Asia/Kolkata">India · Asia/Kolkata</option><option value="UTC">UTC</option></select></div>
-<div><label for="windowStart">Publishing window starts</label><input id="windowStart" type="time" value="09:00"></div>
-<div><label for="windowEnd">Publishing window ends</label><input id="windowEnd" type="time" value="21:00"></div>
+<div><label for="windowStart">Publishing window starts</label><input id="windowStart" type="time" value="00:00"></div>
+<div><label for="windowEnd">Publishing window ends</label><input id="windowEnd" type="time" value="23:59"></div>
 </div><p class="muted">REELBOT will spread your daily target evenly between the start and end of this window. Example: 4 videos from 09:00 to 21:00 → 09:00, 13:00, 17:00 and 21:00.</p></section>
 <section class="panel"><h2>2. Choose schedule frequency</h2><div class="fields">
 <div><label for="scheduleStyle">How should videos be spaced?</label><select id="scheduleStyle"><option value="evenly">Evenly distribute my daily target</option><option value="interval">Repeat at a fixed interval</option></select></div>
 <div id="intervalFields"><label for="intervalValue">Repeat every</label><div class="row"><input id="intervalValue" type="number" min="1" max="720" value="60"><select id="intervalUnit"><option value="minutes">Minutes</option><option value="hours">Hours</option></select></div></div>
-</div><p class="muted">Fixed-interval mode is still capped by your daily video limit. The scheduler checks each minute, so minute-level times are supported.</p></section>
+</div><p class="muted">Fixed-interval mode is still capped by your daily video limit of up to 100. The scheduler checks each minute, so minute-level times are supported.</p></section>
 <section class="panel"><h2>3. Select publishing days</h2><p class="muted">Tick the days when REELBOT is allowed to create publishing slots.</p><div class="days">
 <label class="day"><input type="checkbox" name="day" value="mon" checked> Mon</label><label class="day"><input type="checkbox" name="day" value="tue" checked> Tue</label><label class="day"><input type="checkbox" name="day" value="wed" checked> Wed</label><label class="day"><input type="checkbox" name="day" value="thu" checked> Thu</label><label class="day"><input type="checkbox" name="day" value="fri" checked> Fri</label><label class="day"><input type="checkbox" name="day" value="sat" checked> Sat</label><label class="day"><input type="checkbox" name="day" value="sun" checked> Sun</label>
 </div><div id="slotPreview" class="preview"></div><div id="previewStatus" class="muted" style="margin-top:8px"></div></section>
