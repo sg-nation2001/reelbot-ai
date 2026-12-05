@@ -374,7 +374,7 @@ def process_one() -> bool:
     enqueue_owner_originals()
     enqueue_approved_review_items()
     with _connect() as conn:
-        row = conn.execute("SELECT * FROM production_jobs WHERE state IN ('queued','rendered') ORDER BY CASE state WHEN 'rendered' THEN 0 ELSE 1 END, created_at,id LIMIT 1").fetchone()
+        row = conn.execute("SELECT * FROM production_jobs WHERE state IN ('queued','rendered') ORDER BY CASE state WHEN 'queued' THEN 0 ELSE 1 END, created_at,id LIMIT 1").fetchone()
         job = dict(row) if row else None
     if not job:
         return False
