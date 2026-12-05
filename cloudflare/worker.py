@@ -904,7 +904,18 @@ class Default(WorkerEntrypoint):
                     limit = max(1, min(int((query.get("limit") or ["5"])[0]), 10))
                 except ValueError:
                     return _json({"error": "limit must be a number"}, 400)
-                selected = [category] if category else list(FUNNY_CATEGORIES)
+                if category:
+                    selected = [category]
+                else:
+                    selected = list(FUNNY_CATEGORIES)
+                    try:
+                        preference = await self.env.DB.prepare("SELECT settings_json FROM automation_settings WHERE id = 1").first()
+                        saved = json.loads(preference["settings_json"]) if preference else {}
+                        configured = saved.get("selected_categories") or []
+                        if configured:
+                            selected = [key for key in configured if key in FUNNY_CATEGORIES]
+                    except Exception:
+                        pass
                 if any(key not in FUNNY_CATEGORIES for key in selected):
                     return _json({"error": "Unknown category"}, 400)
                 if provider not in ("all", "commons", "archive", "pixabay", "youtube"):
