@@ -47,13 +47,15 @@ a{color:#e9a36e}@media(max-width:600px){main{margin:12px auto;padding:0 10px}.pa
 <label for="title">YouTube title (max 100 characters)</label><input id="title" maxlength="100" placeholder="Your Short title #Shorts">
 <label for="description">Description</label><textarea id="description" maxlength="5000" placeholder="Add context, credits and any required attribution."></textarea>
 <label for="tags">Tags (comma separated, optional)</label><input id="tags" maxlength="400" placeholder="funny, shorts, comedy">
+<label for="shortsCategory">Shorts content category</label><select id="shortsCategory"><option value="animals_and_pets">Animals & pets</option><option value="funny_human_moments">Funny human moments</option><option value="unexpected_fails">Unexpected fails</option><option value="pranks_and_reactions">Pranks & reactions</option><option value="comedy_and_skits">Comedy & skits</option><option value="funny_babies_and_children">Funny babies & children</option><option value="funny_sports_moments">Funny sports moments</option><option value="memes_and_voiceover_comedy">Memes & voiceover comedy</option></select>
+<div class="row" style="margin-top:8px"><button id="autoMetadata" type="button">Generate title & tags</button><span class="muted">Rule-based Shorts metadata helper</span></div>
 <label for="visibility">Visibility</label><select id="visibility"><option value="private">Private (recommended for first test)</option><option value="unlisted">Unlisted</option><option value="public">Public</option></select>
 <div class="notice">Before publishing: confirm you own or have permission to use the video, music, voices, people and other material. A Creative Commons label or search result is not proof of permission. Public visibility is your choice; the first test defaults to Private.</div>
 <div class="row"><button id="upload" class="primary" type="button" disabled>Upload to YouTube</button><button id="disconnect" type="button">Disconnect</button></div>
 <div class="progress"><div id="progressBar"></div></div><div id="status" class="status" role="status" aria-live="polite"></div>
 <div id="result" class="muted"></div>
 </section>
-<section class="panel"><h2>Privacy & limitations</h2><p class="muted">The OAuth access token exists only in this page's memory and is discarded when you close or reload it. REELBOT does not store your Google refresh token or video. If the token expires, reconnect. YouTube may initially restrict uploads from unverified API projects to Private visibility until Google's required audit is completed.</p><p class="muted"><a href="/editor">← Back to Video Studio</a> · <a href="/">Back to REELBOT Home</a></p></section>
+<section class="panel"><h2>Privacy & limitations</h2><p class="muted">The OAuth access token exists only in this page's memory and is discarded when you close or reload it. REELBOT does not store your Google refresh token or video. Read-only YouTube access is also requested so successful uploads can be verified for the monitoring dashboard. If the token expires, reconnect. YouTube may initially restrict uploads from unverified API projects to Private visibility until Google's required audit is completed.</p><p class="muted"><a href="/editor">← Back to Video Studio</a> · <a href="/">Back to REELBOT Home</a></p></section>
 </main>
 <script>
 (()=>{
@@ -70,7 +72,7 @@ $("connect").addEventListener("click",()=>{
  if(!clientId.endsWith(".apps.googleusercontent.com")){status("Enter a valid Google OAuth Web Client ID.",true);return}
  if(!window.google?.accounts?.oauth2){status("Google sign-in library is still loading. Wait a moment and retry.",true);return}
  try{
-  tokenClient=google.accounts.oauth2.initTokenClient({client_id:clientId,scope:"https://www.googleapis.com/auth/youtube.upload",callback:response=>{
+  tokenClient=google.accounts.oauth2.initTokenClient({client_id:clientId,scope:"https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly",callback:response=>{
    if(response.error){accessToken="";$("connection").textContent="Not connected";status("Google authorization failed: "+response.error,true);update();return}
    accessToken=response.access_token||"";
    $("connection").textContent=accessToken?"Connected · upload permission granted":"Not connected";
@@ -79,6 +81,15 @@ $("connect").addEventListener("click",()=>{
   },error_callback:error=>status("Google sign-in popup error: "+(error?.type||"unknown"),true)});
   tokenClient.requestAccessToken({prompt:"consent"});
  }catch(e){status("Could not start Google sign-in: "+e.message,true)}
+});
+$("autoMetadata").addEventListener("click",()=>{
+  const labels={animals_and_pets:"Funny Animal Moments",funny_human_moments:"Funny Human Moments",unexpected_fails:"Unexpected Fails",pranks_and_reactions:"Pranks & Reactions",comedy_and_skits:"Comedy Skits",funny_babies_and_children:"Cute Baby Moments",funny_sports_moments:"Funny Sports Moments",memes_and_voiceover_comedy:"Meme Comedy"};
+  const file=$("video").files[0];const base=(file?.name||"").replace(/\.[^.]+$/,"").replace(/[_-]+/g," ").replace(/\s+/g," ").trim();
+  const category=$("shortsCategory").value;const words=(base||labels[category]||"Funny Short").split(" ").filter(Boolean).slice(0,7);
+  const title=(words.join(" ").replace(/\b\w/g,x=>x.toUpperCase())+" | "+labels[category]+" #Shorts").slice(0,100);
+  $("title").value=title;$("tags").value=[category.replaceAll("_"," "), "shorts", "ytshorts", "funny", "viral shorts"].join(",");
+  if(!$("description").value.trim())$("description").value=labels[category]+" short video. #Shorts";
+  status("Generated a title and tags from the selected category and file name. Review them before upload.");
 });
 $("disconnect").addEventListener("click",()=>{
  if(accessToken&&window.google?.accounts?.oauth2)google.accounts.oauth2.revoke(accessToken,()=>{});
@@ -94,7 +105,7 @@ $("upload").addEventListener("click",async()=>{
  busy=true;update();$("result").textContent="";$("progressBar").style.width="0%";
  try{
   const description=$("description").value;
-  const tags=$("tags").value.split(",").map(x=>x.trim()).filter(Boolean).slice(0,30);
+  const categoryKey=$("shortsCategory").value;const tags=[...new Set([...$("tags").value.split(",").map(x=>x.trim()).filter(Boolean),"shorts","ytshorts"])].slice(0,30);
   const finalTitle=/#shorts/i.test(title)?title:title+" #Shorts";
   const metadata={snippet:{title:finalTitle,description,tags,categoryId:"23"},status:{privacyStatus:$("visibility").value,selfDeclaredMadeForKids:false}};
   status("Starting secure resumable upload…");
@@ -111,6 +122,13 @@ $("upload").addEventListener("click",async()=>{
   const watch="https://www.youtube.com/watch?v="+encodeURIComponent(payload.id);
   status("Upload received by YouTube. Processing may continue in YouTube Studio.");
   $("result").innerHTML='Video ID: <b>'+payload.id+'</b><br><a href="'+watch+'" target="_blank" rel="noopener noreferrer">Open uploaded video ↗</a><br><span class="muted">Visibility: '+$("visibility").value+'. Confirm processing and Shorts classification in YouTube Studio.</span>';
+  try{
+   const tracked=await fetch("/api/automation/upload-event",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+accessToken},body:JSON.stringify({video_id:payload.id,category_key:categoryKey,title:finalTitle})});
+   const trackingResult=await tracked.json().catch(()=>({}));
+   if(tracked.ok&&trackingResult.tracked){$("result").innerHTML+=' <br><span class="good">✓ Verified and added to REELBOT monitoring.</span>';}
+   else{$("result").innerHTML+=' <br><span class="muted">Upload succeeded; monitoring could not verify it. Reconnect YouTube with read access and retry tracking if needed.</span>';}
+  }catch(_){$("result").innerHTML+=' <br><span class="muted">Upload succeeded; monitoring connection was unavailable.</span>';}
+
  }catch(e){status(e.message||String(e),true)}
  finally{busy=false;update()}
 });
