@@ -298,7 +298,7 @@ select option{background:#202428;color:var(--text)}
 a{color:#e9a36e;text-decoration:none}
 a:hover{color:#ffc18d;text-decoration:underline}
 #status{color:#b9bcb9;font-size:12px;margin:14px 0}
-.empty{padding:34px 20px;color:#a6aaa8;text-align:center;background:#191d20;border:1px dashed #394147;border-radius:13px}
+ .rule{display:flex;gap:9px;align-items:flex-start;padding:10px;border:1px solid #303b45;background:#11171d;border-radius:10px;font-size:12px;color:#d5d8d8;line-height:1.5}.rule input{flex:0 0 auto;margin-top:3px;accent-color:#ff914d;width:auto}.empty{padding:34px 20px;color:#a6aaa8;text-align:center;background:#191d20;border:1px dashed #394147;border-radius:13px}
 .panel{background:linear-gradient(150deg,#1c2023,#181b1e);border:1px solid var(--line);border-radius:16px;padding:19px;margin:18px 0;box-shadow:0 10px 28px #0002}
 .hidden{display:none!important}
 .studio{display:grid;grid-template-columns:minmax(280px,1fr) minmax(260px,360px);gap:16px;margin-top:20px}
@@ -445,7 +445,8 @@ main{max-width:1240px}
 <div class="notice">Open workspace — no password required. Anyone with the site link can access the review queue, so do not save private or sensitive material here.</div>
 <section id="app">
 <div class="controls"><select id="category"><option value="">All funny categories</option><option value="animals_and_pets">Animals and pets</option><option value="funny_human_moments">Funny human moments</option><option value="unexpected_fails">Unexpected fails</option><option value="pranks_and_reactions">Pranks and reactions</option><option value="comedy_and_skits">Comedy and skits</option><option value="funny_babies_and_children">Funny babies and children</option><option value="funny_sports_moments">Funny sports moments</option><option value="memes_and_voiceover_comedy">Memes and voiceover comedy</option></select><select id="provider"><option value="all">All enabled sources</option><option value="commons">Wikimedia Commons</option><option value="archive">Internet Archive</option><option value="pixabay">Pixabay (API key required)</option><option value="youtube">YouTube CC references (API key required)</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button><button id="queue">Review queue</button><button onclick="location.href='/editor'">Open Advanced Video Studio</button><button onclick="location.href='/pdf'">Open PDF Studio</button><button onclick="location.href='/automation'">Automation Control Center</button></div>
-<div id="status" role="status" aria-live="polite">Discovery ready · 8 categories available</div><div id="results" class="grid"><div class="empty">Choose a category and search to discover candidate videos.</div></div>
+<section class="panel" id="discoveryRules" style="margin:12px 0"><div class="top"><strong>Discovery rules · choose what REELBOT finds</strong><button type="button" id="resetRules">Reset rules</button></div><p class="meta">Tick or untick rules to filter results. These checks are screening preferences, not copyright clearance.</p><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:9px;margin-top:12px">
+<label class="rule"><input type="checkbox" id="ruleA" checked> Category A · reuse-licence candidates</label><label class="rule"><input type="checkbox" id="ruleB" checked> Category B · YouTube / cross-channel references (reference only)</label><label class="rule"><input type="checkbox" id="ruleNoNC" checked> Exclude NonCommercial licences</label><label class="rule"><input type="checkbox" id="ruleNoND" checked> Exclude NoDerivatives licences</label><label class="rule"><input type="checkbox" id="ruleNeedLicence"> Require licence URL</label><label class="rule"><input type="checkbox" id="ruleNeedCreator"> Require creator/uploader name</label><label class="rule"><input type="checkbox" id="ruleNoUnknown" checked> Hide missing or unknown licences</label><label class="rule"><input type="checkbox" id="ruleNoYTImport" checked> Keep YouTube results reference-only</label><label class="rule"><input type="checkbox" id="ruleFlagBrand" checked> Flag channel names, logos and watermarks for review</label><label class="rule"><input type="checkbox" id="ruleAudio" checked> Require audio/music rights check</label><label class="rule"><input type="checkbox" id="ruleThird" checked> Require privacy and third-party check</label><label class="rule"><input type="checkbox" id="ruleAttribution" checked> Require attribution when licence requires it</label></div><div class="meta" id="rulesSummary" style="margin-top:10px">Both categories enabled. Category B cannot be imported or published without separate permission.</div></section><div id="status" role="status" aria-live="polite">Discovery ready · 8 categories available</div><div id="results" class="grid"><div class="empty">Choose a category and search to discover candidate videos.</div></div>
 <div id="queuePanel" class="panel hidden"><div class="top"><strong>Saved review queue</strong><button id="refreshQueue">Refresh</button></div><div id="queueItems" class="meta">Loading…</div></div>
 <section class="studio">
   <div class="studio-box">
@@ -505,8 +506,12 @@ async function api(path,options={}){const r=await fetch(path,{credentials:"same-
 function checkSession(){ $("app").classList.remove("hidden"); init(); }
 const FALLBACK_CATEGORIES={"animals_and_pets":"Animals and pets","funny_human_moments":"Funny human moments","unexpected_fails":"Unexpected fails","pranks_and_reactions":"Pranks and reactions","comedy_and_skits":"Comedy and skits","funny_babies_and_children":"Funny babies and children","funny_sports_moments":"Funny sports moments","memes_and_voiceover_comedy":"Memes and voiceover comedy"};
 async function init(){const select=$("category");const local=Object.entries(FALLBACK_CATEGORIES);if(select.options.length<=1)local.forEach(([k,v])=>{const o=document.createElement("option");o.value=k;o.textContent=v;select.append(o)});$("status").textContent="Ready. "+(select.options.length-1)+" categories available. Checking live discovery…";try{const cats=await api("/api/categories");const entries=Object.entries(cats||{});if(!entries.length)throw Error("The categories API returned an empty list.");const selected=select.value;select.innerHTML='<option value="">All funny categories</option>';entries.forEach(([k,v])=>{const o=document.createElement("option");o.value=k;o.textContent=v;select.append(o)});select.value=selected;$("status").textContent="Ready. "+entries.length+" funny categories available."}catch(e){$("status").textContent="Using built-in categories. Live category check failed: "+e.message+". You can still search."}}
+function activeDiscoveryRules(){return {a:$("ruleA").checked,b:$("ruleB").checked,noNC:$("ruleNoNC").checked,noND:$("ruleNoND").checked,needLicence:$("ruleNeedLicence").checked,needCreator:$("ruleNeedCreator").checked,noUnknown:$("ruleNoUnknown").checked}}
+function applyDiscoveryRules(list){const r=activeDiscoveryRules();return (list||[]).filter(item=>{const n=((item.license_name||"")+" "+(item.license_url||"")).toLowerCase(),isB=item.rights_status==="trend_reference_only"||String(item.provider||"").toLowerCase().includes("youtube"),isA=!isB&&item.rights_status==="eligible_for_human_review";if(isA&&!r.a)return false;if(isB&&!r.b)return false;if(!isA&&!isB&&r.noUnknown)return false;if(r.noNC&&(n.includes("noncommercial")||n.includes("by-nc")))return false;if(r.noND&&(n.includes("no derivatives")||n.includes("by-nd")))return false;if(r.needLicence&&!item.license_url)return false;if(r.needCreator&&!item.creator)return false;if(r.noUnknown&&(!item.license_name||item.rights_status==="rejected"))return false;return true}).map(item=>({...item,discovery_category:(item.rights_status==="trend_reference_only"||String(item.provider||"").toLowerCase().includes("youtube"))?"B":"A",review_flags:["branding/watermark","audio/music rights","third-party/privacy rights","attribution if required"],import_blocked:item.rights_status==="trend_reference_only"||String(item.provider||"").toLowerCase().includes("youtube")}))}
+["ruleA","ruleB","ruleNoNC","ruleNoND","ruleNeedLicence","ruleNeedCreator","ruleNoUnknown","ruleNoYTImport","ruleFlagBrand","ruleAudio","ruleThird","ruleAttribution"].forEach(id=>$(id).addEventListener("change",()=>{$("rulesSummary").textContent="Rules changed. Run Find videos again to apply."}));
+$("resetRules").addEventListener("click",()=>{const d={ruleA:true,ruleB:true,ruleNoNC:true,ruleNoND:true,ruleNeedLicence:false,ruleNeedCreator:false,ruleNoUnknown:true,ruleNoYTImport:true,ruleFlagBrand:true,ruleAudio:true,ruleThird:true,ruleAttribution:true};Object.entries(d).forEach(([id,v])=>$(id).checked=v);$("rulesSummary").textContent="Default rules restored."});
 async function search(){const btn=$("search");btn.disabled=true;$("status").textContent="Searching selected discovery sources…";$("results").innerHTML="";
-try{const p=new URLSearchParams({limit:$("limit").value,provider:$("provider").value});if($("category").value)p.set("category",$("category").value);const d=await api("/api/discover?"+p);items=d.items||[];$("status").textContent="Found "+items.length+" candidates. Save only after checking the source and licence.";render()}catch(e){$("status").textContent="Search error: "+e.message;$("results").innerHTML='<div class="empty">Discovery is temporarily unavailable. Please try again.</div>'}finally{btn.disabled=false}}
+try{const p=new URLSearchParams({limit:$("limit").value,provider:$("provider").value});if($("category").value)p.set("category",$("category").value);const d=await api("/api/discover?"+p);const raw=d.items||[];items=applyDiscoveryRules(raw);$("status").textContent="Found "+items.length+" matching candidates ("+raw.length+" before rules). Category B stays reference-only; multi-channel use is not permission.";render()}catch(e){$("status").textContent="Search error: "+e.message;$("results").innerHTML='<div class="empty">Discovery is temporarily unavailable. Please try again.</div>'}finally{btn.disabled=false}}
 function riskAssessment(item){const n=((item.license_name||"")+" "+(item.license_url||"")).toLowerCase().replace(/[ _-]+/g," ");if(item.rights_status==="trend_reference_only")return{label:"Not cleared — reference only",cls:"risk-high",note:"A Creative Commons search filter is not proof of permission. Verify the exact watch page and all rights. This YouTube item cannot be downloaded or imported by ReelBoat."};if(!n.trim()||n.includes("licence missing")||n.includes("license missing")||n.includes("noncommercial")||n.includes("no derivatives")||n.includes("by-nc")||n.includes("by-nd")||item.rights_status==="rejected")return{label:"Not cleared — do not reuse",cls:"risk-high",note:"Missing, restrictive or unverified licence information. Obtain permission or confirm the exact rights before reuse."};if(n.includes("cc0")||n.includes("public domain")||n.includes("publicdomain")||n.includes("creativecommons.org/publicdomain"))return{label:"No obvious licence-based risk",cls:"risk-minimal",note:"A CC0/Public Domain label appears to be present. Verify the original item, jurisdiction and third-party/audio rights; this is not a guarantee."};if(n.includes("pixabay")||n.includes("creative commons")||n.includes("creativecommons.org/licenses/by")||n.includes("cc by"))return{label:"Very low apparent licence risk",cls:"risk-low",note:"A reuse-friendly licence is indicated, but follow its conditions (including attribution where required) and verify audio, people, logos and embedded material."};return{label:"High chance of copyright claim",cls:"risk-high",note:"The licence could not be confidently classified. Treat this as high risk until verified."}}
 function youtubeVideoId(item){
  const direct=String(item.video_id||"").trim();
@@ -755,7 +760,7 @@ $("search").addEventListener("click",search);$("queue").addEventListener("click"
  let busy=false,lastPointer=0;
  const showError=message=>{status.textContent=message;results.innerHTML='<div class="empty">Search failed. Check your connection and try again.</div>'};
  const draw=data=>{
-  const found=data.items||[];
+  const rawFound=data.items||[];const found=typeof applyDiscoveryRules==="function"?applyDiscoveryRules(rawFound):rawFound;
   const checked=data.providers_checked||[];
   const errors=data.provider_errors||[];
   status.textContent="Found "+found.length+" candidates"+(checked.length?" · Sources: "+checked.join(", "):"");
@@ -842,7 +847,7 @@ class Default(WorkerEntrypoint):
                 "UPDATE automation_custom_slots SET status = 'generation_blocked', updated_at = ? WHERE status = 'scheduled' AND (requested_date < ? OR (requested_date = ? AND requested_time <= ?))"
             ).bind(actual_tick, india_date, india_date, india_time).run()
 
-            if settings.get("mode") in ("automatic", "approval") and not settings.get("emergency_stop"):
+            if settings.get("automation_enabled", False) and settings.get("mode") in ("automatic", "approval") and not settings.get("emergency_stop"):
                 slots = calculate_daily_slots(settings, local_date)
                 if local_time in slots:
                     slot_key = local_date.isoformat() + ":" + local_time + ":" + str(settings.get("timezone", "UTC"))
@@ -1091,6 +1096,49 @@ class Default(WorkerEntrypoint):
                         return _json({"error": "Could not save the one-time brief."}, 400)
                 return _json({"error": "Method not allowed."}, 405)
 
+            if path == "/api/agent/approved":
+                if method != "GET":
+                    return _json({"error": "Method not allowed."}, 405)
+                expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+                supplied = request.headers.get("Authorization", "")
+                supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+                if not expected or not hmac.compare_digest(supplied, expected):
+                    return _json({"error": "Invalid production agent token."}, 401)
+                result = await db.prepare(
+                    """SELECT id, title, category, source_url, media_url, mime_type,
+                              creator, license_name, license_url, attribution_text,
+                              rights_status, audio_rights_verified, third_party_rights_verified,
+                              review_status
+                       FROM review_items
+                       WHERE review_status = 'approved'
+                         AND rights_status = 'eligible_for_human_review'
+                         AND audio_rights_verified = 1
+                         AND third_party_rights_verified = 1
+                         AND license_url IS NOT NULL AND license_url != ''
+                         AND source_url NOT LIKE '%youtube.com/%'
+                         AND source_url NOT LIKE '%youtu.be/%'
+                       ORDER BY reviewed_at ASC LIMIT 50"""
+                ).all()
+                return _json({"items": result.results or []}, 200, {"Cache-Control": "no-store"})
+
+            if path == "/api/agent/control":
+                if method != "GET":
+                    return _json({"error": "Method not allowed."}, 405)
+                expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+                supplied = request.headers.get("Authorization", "")
+                supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+                if not expected or not hmac.compare_digest(supplied, expected):
+                    return _json({"error": "Invalid production agent token."}, 401)
+                row = await db.prepare("SELECT settings_json FROM automation_settings WHERE id = 1").first()
+                settings = {}
+                if row:
+                    try:
+                        settings = json.loads(row["settings_json"])
+                    except Exception:
+                        settings = {}
+                enabled = bool(settings.get("automation_enabled", False)) and not bool(settings.get("emergency_stop", True)) and settings.get("mode") == "automatic"
+                return _json({"enabled": enabled, "mode": settings.get("mode", "manual"), "checked_at": int(time.time())}, 200, {"Cache-Control": "no-store"})
+
             if path == "/api/agent/heartbeat":
                 if method != "POST":
                     return _json({"error": "Method not allowed."}, 405)
@@ -1271,6 +1319,7 @@ class Default(WorkerEntrypoint):
                             "pause_on_error": bool(supplied.get("pause_on_error", True)),
                             "notify_admin": bool(supplied.get("notify_admin", True)),
                             "emergency_stop": bool(supplied.get("emergency_stop", False)),
+                            "automation_enabled": bool(supplied.get("automation_enabled", False)),
                         }
                         from datetime import date
                         preview_day = date(2026, 12, 7) + timedelta(days=WEEKDAYS.index(active_days[0]))

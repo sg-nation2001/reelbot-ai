@@ -84,3 +84,10 @@ The agent enforces a hard ceiling of 100 uploads/day. The Cloudflare dashboard's
 ## Current limitation
 
 This local production runner is a first production pipeline, not a guarantee of 100 finished videos every day. Discovery, rights clearance and creative quality remain limiting factors. The local runner and Cloudflare dashboard use separate ledgers in this release; the Cloudflare upload counters are populated by uploads verified through the browser uploader. Do not treat a local upload as reflected in the cloud dashboard until the agent/cloud reporting bridge is implemented.
+
+
+## Cloud-approved discovery hand-off
+
+The production agent polls the authenticated Cloudflare endpoint `/api/agent/approved`. It imports only Category A records explicitly approved by the owner with audio/music and third-party/privacy checks recorded. Category B YouTube references are excluded. The bounded importer currently supports direct HTTPS video files hosted on Wikimedia Commons and Internet Archive, limits downloads to 100 MB and rejects redirects. Pixabay CDN import is not enabled until its media host and licence flow are verified.
+
+This bridge requires a deployed Worker, the same `REELBOT_AGENT_TOKEN` secret in Cloudflare and the local `.env`, and the Windows agent running. Licence labels are screening evidence, not legal clearance; owner approval remains mandatory.
