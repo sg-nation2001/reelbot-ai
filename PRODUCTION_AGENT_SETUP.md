@@ -42,6 +42,13 @@ A testing-mode OAuth refresh token may expire after a limited period; production
 4. Do not change public-publishing confirmation until you have reviewed a real private test upload.
 5. Run `START_REELBOT_WINDOWS.bat` once to install Python dependencies and start the local Review Studio at `http://127.0.0.1:8000/`.
 
+### Connect the local agent heartbeat to the cloud dashboard
+
+1. Generate a random token locally in PowerShell: `py -c "import secrets; print(secrets.token_urlsafe(48))"`.
+2. In Cloudflare, open Workers & Pages → `reelbot-ai` → Settings → Variables and Secrets. Add a **Secret** named `REELBOT_AGENT_TOKEN` and paste the generated token as its value.
+3. Put the same token in your local `.env` as `REELBOT_AGENT_TOKEN=...`. Do not share it in chat or commit it to Git.
+4. After the new Cloudflare deployment is live, start the local agent. The Automation dashboard should show **Local production agent: LIVE** within about a minute. If it remains OFFLINE, check the token matches exactly and that the PC can reach the Worker URL.
+
 ## 4. Add source videos
 
 **Owner originals:** put only videos you own or have commercial permission to use in `data/originals`. Open `data/originals/RIGHTS_CONFIRMED.txt` and replace the template with this exact sentence only after checking every file:
