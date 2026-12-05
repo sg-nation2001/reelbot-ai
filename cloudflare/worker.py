@@ -357,14 +357,8 @@ footer{max-width:1160px;margin:32px auto;padding:0 20px 34px;color:#858b8b;font-
 <main>
 <div class="top"><strong>Discovery workspace</strong><div class="row"><span class="badge">D1 metadata only · ₹0 storage setup</span><button id="logout">Sign out</button></div></div>
 <div class="notice">A search result is not copyright clearance. Verify the exact licence, attribution, audio/music, third-party and privacy rights. Only explicitly reusable material may proceed to review. REELBOT stores metadata and source links only: it does not copy video files or publish automatically.</div>
-<div class="notice">Owner sign-in is required for the review queue. Discovery and video processing remain separate from account publishing. Do not share your owner password.</div>
-<section id="loginPanel" class="panel">
-<div class="top"><strong>Owner sign-in</strong><span class="badge">Private review workspace</span></div>
-<p class="meta">Sign in to access discovery, saved candidates and review decisions.</p>
-<form id="loginForm" class="row"><input id="ownerPassword" type="password" autocomplete="current-password" placeholder="Owner password" required><button class="primary" type="submit">Sign in</button></form>
-<div id="loginStatus" class="studio-status" role="status"></div>
-</section>
-<section id="app" class="hidden">
+<div class="notice">Open workspace — no password required. Anyone with the site link can access the review queue, so do not save private or sensitive material here.</div>
+<section id="app">
 <div class="controls"><select id="category"><option value="">All funny categories</option></select><select id="provider"><option value="all">All enabled sources</option><option value="commons">Wikimedia Commons</option><option value="archive">Internet Archive</option><option value="pixabay">Pixabay (API key required)</option><option value="youtube">YouTube CC references (API key required)</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button><button id="queue">Review queue</button><button onclick="location.href='/editor'">Open Advanced Video Studio</button></div>
 <div id="status">Loading categories…</div><div id="results" class="grid"><div class="empty">Choose a category and search to discover candidate videos.</div></div>
 <div id="queuePanel" class="panel hidden"><div class="top"><strong>Saved review queue</strong><button id="refreshQueue">Refresh</button></div><div id="queueItems" class="meta">Loading…</div></div>
@@ -423,12 +417,7 @@ footer{max-width:1160px;margin:32px auto;padding:0 20px 34px;color:#858b8b;font-
 const $=id=>document.getElementById(id);let items=[];
 const safe=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function api(path,options={}){const r=await fetch(path,{credentials:"same-origin",...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request failed ("+r.status+")");return d}
-async function checkSession(){
- try{const d=await api("/api/session");$("app").classList.toggle("hidden",!d.authenticated);$("loginPanel").classList.toggle("hidden",!!d.authenticated);if(!d.configured)$("loginStatus").textContent="Owner password is not configured. Set the Cloudflare Worker secret REELBOT_OWNER_PASSWORD before signing in.";if(d.authenticated)init()}
- catch(e){$("loginPanel").classList.remove("hidden");$("app").classList.add("hidden");$("loginStatus").textContent=e.message}
-}
-$("loginForm").addEventListener("submit",async e=>{e.preventDefault();const form=$("loginForm"),b=e.submitter||form.querySelector('button[type="submit"]');if(b)b.disabled=true;$("loginStatus").textContent="Checking password…";try{const password=$("ownerPassword").value;if(!password){$("loginStatus").textContent="Enter your owner password first.";return}const result=await api("/api/login",{method:"POST",body:JSON.stringify({password})});if(!result.authenticated)throw Error("Sign-in was not confirmed by the server.");$("ownerPassword").value="";$("loginStatus").textContent="Signed in. Loading your workspace…";await checkSession();}catch(err){$("loginStatus").textContent=err&&err.message?err.message:"Sign-in failed. Please try again."; }finally{if(b)b.disabled=false}});
-$("logout").addEventListener("click",async()=>{try{await api("/api/logout",{method:"POST",body:"{}"})}catch(e){}$("app").classList.add("hidden");$("loginPanel").classList.remove("hidden");$("loginStatus").textContent="Signed out."});
+function checkSession(){ $("app").classList.remove("hidden"); init(); }
 async function init(){try{const cats=await api("/api/categories");if(!$("category").options.length||$("category").options.length===1)Object.entries(cats).forEach(([k,v])=>{const o=document.createElement("option");o.value=k;o.textContent=v;$("category").append(o)});$("status").textContent="Ready. "+Object.keys(cats).length+" funny categories available."}catch(e){$("status").textContent=e.message}}
 async function search(){const btn=$("search");btn.disabled=true;$("status").textContent="Searching selected discovery sources…";$("results").innerHTML="";
 try{const p=new URLSearchParams({limit:$("limit").value,provider:$("provider").value});if($("category").value)p.set("category",$("category").value);const d=await api("/api/discover?"+p);items=d.items||[];$("status").textContent="Found "+items.length+" candidates. Save only after checking the source and licence.";render()}catch(e){$("status").textContent="Search error: "+e.message;$("results").innerHTML='<div class="empty">Discovery is temporarily unavailable. Please try again.</div>'}finally{btn.disabled=false}}
@@ -773,8 +762,7 @@ class Default(WorkerEntrypoint):
                 await db.prepare("INSERT INTO owner_sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)").bind(digest, now, now + SESSION_SECONDS).run()
                 return _json({"authenticated": True}, 200, {"Set-Cookie": _session_cookie(token, SESSION_SECONDS), "Cache-Control": "no-store"})
             if method == "GET" and path == "/api/session":
-                authenticated = await _owner_session(request, db)
-                return _json({"authenticated": authenticated, "configured": bool(getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "")}, 200, {"Cache-Control": "no-store"})
+                return _json({"authenticated": True, "configured": False, "auth_required": False}, 200, {"Cache-Control": "no-store"})
             if method == "POST" and path == "/api/logout":
                 if not _same_origin(request):
                     return _json({"error": "Invalid request origin"}, 403)
@@ -783,11 +771,8 @@ class Default(WorkerEntrypoint):
                     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
                     await db.prepare("DELETE FROM owner_sessions WHERE token_hash = ?").bind(digest).run()
                 return _json({"authenticated": False}, 200, {"Set-Cookie": _session_cookie("", 0), "Cache-Control": "no-store"})
-            if path.startswith("/api/review"):
-                if not _same_origin(request):
-                    return _json({"error": "Invalid request origin"}, 403)
-                if not await _owner_session(request, db):
-                    return _json({"error": "Please sign in to access the review workspace"}, 401)
+            if path.startswith("/api/review") and not _same_origin(request):
+                return _json({"error": "Invalid request origin"}, 403)
 
             if method == "GET" and path == "/api/review":
                 result = await db.prepare(
