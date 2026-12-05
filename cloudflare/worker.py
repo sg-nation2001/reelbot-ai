@@ -847,7 +847,7 @@ class Default(WorkerEntrypoint):
                 "UPDATE automation_custom_slots SET status = 'generation_blocked', updated_at = ? WHERE status = 'scheduled' AND (requested_date < ? OR (requested_date = ? AND requested_time <= ?))"
             ).bind(actual_tick, india_date, india_date, india_time).run()
 
-            if settings.get("mode") in ("automatic", "approval") and not settings.get("emergency_stop"):
+            if settings.get("automation_enabled", False) and settings.get("mode") in ("automatic", "approval") and not settings.get("emergency_stop"):
                 slots = calculate_daily_slots(settings, local_date)
                 if local_time in slots:
                     slot_key = local_date.isoformat() + ":" + local_time + ":" + str(settings.get("timezone", "UTC"))
@@ -1276,6 +1276,7 @@ class Default(WorkerEntrypoint):
                             "pause_on_error": bool(supplied.get("pause_on_error", True)),
                             "notify_admin": bool(supplied.get("notify_admin", True)),
                             "emergency_stop": bool(supplied.get("emergency_stop", False)),
+                            "automation_enabled": bool(supplied.get("automation_enabled", False)),
                         }
                         from datetime import date
                         preview_day = date(2026, 12, 7) + timedelta(days=WEEKDAYS.index(active_days[0]))
