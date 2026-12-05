@@ -4,8 +4,8 @@ A zero-cost-first, rights-aware funny Shorts discovery and local production work
 
 ## Workflow
 
-- Automation Control Center: `/automation` provides three saved operating modes (Fully Automated, Approval-Based, Complete Manual), publishing schedule preferences, daily limits, admin reminders, pause-on-error and an emergency-stop setting. Settings are stored in D1 and protected by the `REELBOT_OWNER_PASSWORD` owner session.
-- Important current limitation: the control center is a settings foundation only. It does not yet run scheduled discovery, render unattended videos, store refresh tokens, or publish in the background. Automatic and Approval-Based modes must remain non-operational until those services are implemented and tested. The existing `/youtube` page remains the manual browser upload flow.
+- Automation Control Center: `/automation` provides three operating modes, a daily video target, evenly distributed minute-level publishing slots, fixed minute/hour intervals, selectable weekdays and a publishing window. A Cloudflare Cron Trigger checks the timetable every minute and records each due slot once in D1. Settings and queue history are protected by the `REELBOT_OWNER_PASSWORD` owner session.
+- Important current limitation: the scheduler creates durable due-slot records; it does not yet render videos or upload them unattended. Automatic publishing still requires a secure server-side Google OAuth refresh-token flow and a completed video asset pipeline. The existing `/youtube` uploader remains browser-based.
 
 1. Search Wikimedia Commons and Internet Archive metadata. Optional Pixabay video search and YouTube Creative Commons metadata search are available when their API keys are configured.
 2. Open each original source and inspect the exact item licence and creator attribution.
