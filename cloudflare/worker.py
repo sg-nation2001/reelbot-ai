@@ -1114,6 +1114,15 @@ class Default(WorkerEntrypoint):
                 now = int(time.time())
                 india_now = datetime.fromtimestamp(now, tz=dt_timezone.utc) + timedelta(hours=5, minutes=30)
                 local_date, local_time = india_now.date().isoformat(), india_now.strftime("%H:%M")
+                india_midnight_utc = int(datetime.combine(
+                    india_now.date(), datetime.min.time(),
+                    tzinfo=dt_timezone(timedelta(hours=5, minutes=30))
+                ).timestamp())
+                daily_uploads = await db.prepare(
+                    "SELECT COUNT(*) AS total FROM youtube_uploads WHERE uploaded_at >= ?"
+                ).bind(india_midnight_utc).first()
+                if int((daily_uploads or {}).get("total", 0)) >= 5:
+                    return _json({"claimed": False, "reason": "daily_youtube_api_safety_cap"})
                 slot = await db.prepare(
                     """SELECT id FROM automation_slots
                        WHERE mode = 'automatic' AND status = 'waiting_for_content'
