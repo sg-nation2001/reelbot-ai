@@ -100,7 +100,8 @@ async function fetchAnalytics(){
  const end=new Date(),start=new Date(Date.now()-29*86400000);
  const topUrl="https://youtubeanalytics.googleapis.com/v2/reports?ids=channel%3D%3DMINE&startDate="+indiaDate(start)+"&endDate="+indiaDate(end)+"&metrics=views&dimensions=video&sort=-views&maxResults=10";
  const topResponse=await fetch(topUrl,{headers});const topData=await topResponse.json();if(!topResponse.ok)throw Error(topData.error?.message||"Could not load most-viewed Shorts report.");
- $("topVideoRows").innerHTML=(topData.rows||[]).length?topData.rows.map(row=>'<tr><td><a target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/watch?v='+encodeURIComponent(row[0])+'">'+esc(row[0])+'</a></td><td>'+Number(row[1]).toLocaleString()+'</td></tr>').join(""):'<tr><td colspan="2">No view data returned for the selected period.</td></tr>';
+ const topRows=topData.rows||[];const ids=topRows.map(row=>row[0]);let titles={};if(ids.length){const details=await fetch("https://www.googleapis.com/youtube/v3/videos?part=snippet&id="+ids.map(encodeURIComponent).join(","),{headers});const detailData=await details.json();if(details.ok)for(const item of detailData.items||[])titles[item.id]=item.snippet?.title||item.id;}
+ $("topVideoRows").innerHTML=topRows.length?topRows.map(row=>'<tr><td><a target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/watch?v='+encodeURIComponent(row[0])+'">'+esc(titles[row[0]]||row[0])+'</a></td><td>'+Number(row[1]).toLocaleString()+'</td></tr>').join(""):'<tr><td colspan="2">No view data returned for the selected period.</td></tr>';
  status("analyticsStatus","Connected · channel views and top videos refreshed. YouTube reporting may lag by 24–48 hours.");
 }
 $("connectAnalytics").addEventListener("click",()=>{
