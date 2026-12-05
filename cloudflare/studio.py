@@ -49,6 +49,63 @@ button,input,select,textarea{max-width:100%}
   button:hover{border-color:#424a50}
   button:active{border-color:var(--orange);transform:scale(.99)}
 }
+
+/* REELBOT mobile product redesign — editor */
+:root{--orange:#ff914d;--p:#151b21;--q:#202830;--line:#303b45;--muted:#a6b0b8}
+body{background:radial-gradient(ellipse at 80% -20%,#392719,#10151a 55%,#0b0e12)}
+header{background:#11171d;border-bottom-color:#303a43;box-shadow:0 8px 24px #0004}
+.panel{background:linear-gradient(150deg,#192129,#11171d);border-color:#303a43;border-radius:15px}
+.stage{border-color:#303a43;background:#05080b}
+.track{background:#10161c;border-color:#303a43}
+.clip{background:#202a33;border-color:#3a4650}
+.clip.active{background:#39271c;border-color:var(--orange)}
+.ai{background:#1e211f;border-color:#59452f}
+@media(max-width:680px){
+ body{padding-bottom:env(safe-area-inset-bottom)}
+ header{padding:10px 12px;min-height:58px}
+ header h1{font-size:14px;letter-spacing:-.2px}
+ header button{font-size:12px;min-height:42px;padding:9px 11px}
+ main{margin:9px auto;padding:0 9px}
+ .bar{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px;background:#121920;border:1px solid #2c3740;border-radius:14px;position:sticky;top:58px;z-index:15}
+ .bar>label{width:100%;min-width:0}
+ .bar>label>button,.bar>button{width:100%;min-height:46px;font-size:12px;padding:9px 7px}
+ .bar>button.primary{grid-column:1/-1}
+ .layout{display:flex;flex-direction:column;gap:10px}
+ .layout>section{order:1}
+ .layout>aside{order:2}
+ .panel{padding:11px;border-radius:14px}
+ .preview{display:flex;flex-direction:column;gap:12px}
+ .preview>div:first-child{display:flex;flex-direction:column}
+ .stage{width:100%;min-height:0;padding:8px;border-radius:12px}
+ .stage canvas{width:auto;height:auto;max-width:100%;max-height:52svh;object-fit:contain}
+ .actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .actions button{min-height:45px;font-size:12px}
+ #status{font-size:12px;line-height:1.5;padding:9px 10px;background:#10171d;border:1px solid #29343d;border-radius:9px}
+ .preview>div:nth-child(2){display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+ .preview>div:nth-child(2)>b{grid-column:1/-1;font-size:14px!important;margin:3px 0 5px}
+ #info{grid-column:1/-1;padding:7px 0}
+ .field{font-size:12px;min-width:0}
+ .field input,.field select{min-height:44px;font-size:16px;width:100%}
+ .field input[type=range]{min-height:32px}
+ .preview>div:nth-child(2) .actions{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr}
+ .track{padding:9px;border-radius:11px}
+ .clips{overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;padding-bottom:6px}
+ .clip{flex:0 0 68vw;max-width:230px;min-height:62px;scroll-snap-align:start;padding:10px;font-size:11px}
+ .trackhead{font-size:11px}
+ aside.panel{margin-bottom:18px}
+ .ai{padding:12px;border-radius:12px}
+ .ai button{min-height:45px;width:100%;margin:4px 0;font-size:12px}
+ .field input,.field select{font-size:16px}
+}
+@media(max-width:390px){
+ header h1{font-size:12px}
+ header button{font-size:11px;padding:8px}
+ .bar{gap:6px;padding:8px}
+ .bar>label>button,.bar>button{font-size:11px}
+ .preview>div:nth-child(2){grid-template-columns:1fr}
+ .preview>div:nth-child(2)>b,#info,.preview>div:nth-child(2) .actions{grid-column:1}
+ .stage canvas{max-height:46svh}
+}
 </style></head><body>
 <header><h1>REELBOT AI <b>/ VIDEO STUDIO</b></h1><button id="back">Back to dashboard</button></header><main>
 <div class="bar"><label><input id="videos" type="file" accept="video/*" multiple hidden><button onclick="document.getElementById('videos').click()">＋ Import clips</button></label><label><input id="audios" type="file" accept="audio/*" multiple hidden><button onclick="document.getElementById('audios').click()">＋ Add audio</button></label><button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button><button id="save">Save project</button><button id="load">Load project</button><input id="project" type="file" accept=".json" hidden><button class="primary" id="export">Export WebM</button></div>
