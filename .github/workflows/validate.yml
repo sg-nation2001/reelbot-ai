@@ -21,6 +21,8 @@ jobs:
       # Use python -m so the repository root is always on sys.path.
       - run: python -m pytest -q
       - run: python -m compileall -q reelbot
+      - name: Compile cloud YouTube publisher
+        run: python -m py_compile scripts/cloud_youtube_publisher.py
       - name: Compile Cloudflare Worker Python entrypoint
         run: python -m py_compile cloudflare/worker.py
       - name: Compile YouTube upload studio Python module
