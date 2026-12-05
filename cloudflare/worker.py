@@ -322,6 +322,35 @@ footer{max-width:1160px;margin:32px auto;padding:0 20px 34px;color:#858b8b;font-
  .scene{flex-wrap:wrap}
  .scene span{flex-basis:100%}
 }
+@media(max-width:600px){
+ html,body{overflow-x:hidden}
+ header{padding:20px 14px}
+ header p{font-size:12px;max-width:42ch}
+ main{padding:0 10px;margin:14px auto}
+ footer{padding:0 10px 24px}
+ .top{align-items:flex-start}
+ .top>.row{width:100%;justify-content:space-between}
+ .badge{font-size:10px;padding:6px 9px}
+ .controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:13px 0}
+ .controls>*{width:100%;min-width:0;min-height:44px;font-size:12px;padding:9px}
+ .controls button:last-child{grid-column:1/-1}
+ .grid{grid-template-columns:minmax(0,1fr);gap:11px}
+ .body{padding:13px}
+ .panel,.studio-box{padding:12px;border-radius:12px}
+ .studio{grid-template-columns:minmax(0,1fr);gap:10px}
+ .studio-actions button{min-width:0;min-height:44px}
+ .row{width:100%}
+ .row input{min-width:0;flex:1;width:100%;font-size:16px}
+ #loginForm{display:grid;grid-template-columns:minmax(0,1fr)}
+ #loginForm button{min-height:44px}
+ button,select,input,textarea{max-width:100%}
+}
+@media(max-width:380px){
+ h1{font-size:21px}
+ .controls{grid-template-columns:minmax(0,1fr)}
+ .controls button:last-child{grid-column:auto}
+ .top>.row{flex-wrap:wrap}
+}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 </style></head><body>
 <header><h1>REELBOT AI <span style="color:#f07824">/ Funny Shorts Studio</span></h1><p>Discover funny clips, inspect licence evidence, and manage your review queue.</p></header>
