@@ -159,9 +159,13 @@ async def _search_commons(terms, limit):
         "gsrlimit": max(1, min(limit, 10)), "prop": "imageinfo",
         "iiprop": "url|mime|extmetadata",
     }
-    response = await fetch(API + "?" + urlencode(params), {
-        "headers": {"User-Agent": USER_AGENT, "Accept": "application/json"}
-    })
+    # Cloudflare Python Workers fetch accepts request options as keyword
+    # arguments. Passing a JS-style init dictionary as a positional argument
+    # raises TypeError for every category and silently empties discovery.
+    response = await fetch(
+        API + "?" + urlencode(params),
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+    )
     if not response.ok:
         raise RuntimeError("Wikimedia returned HTTP " + str(response.status))
     payload = await response.json()
@@ -487,7 +491,8 @@ const $=id=>document.getElementById(id);let items=[];
 const safe=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function api(path,options={}){const r=await fetch(path,{credentials:"same-origin",...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request failed ("+r.status+")");return d}
 function checkSession(){ $("app").classList.remove("hidden"); init(); }
-async function init(){try{const cats=await api("/api/categories");if(!$("category").options.length||$("category").options.length===1)Object.entries(cats).forEach(([k,v])=>{const o=document.createElement("option");o.value=k;o.textContent=v;$("category").append(o)});$("status").textContent="Ready. "+Object.keys(cats).length+" funny categories available."}catch(e){$("status").textContent=e.message}}
+const FALLBACK_CATEGORIES={"animals_and_pets":"Animals and pets","funny_human_moments":"Funny human moments","unexpected_fails":"Unexpected fails","pranks_and_reactions":"Pranks and reactions","comedy_and_skits":"Comedy and skits","funny_babies_and_children":"Funny babies and children","funny_sports_moments":"Funny sports moments","memes_and_voiceover_comedy":"Memes and voiceover comedy"};
+async function init(){const select=$("category");select.innerHTML='<option value="">All funny categories</option>';try{const cats=await api("/api/categories");const entries=Object.entries(cats||{});if(!entries.length)throw Error("The categories API returned an empty list.");entries.forEach(([k,v])=>{const o=document.createElement("option");o.value=k;o.textContent=v;select.append(o)});$("status").textContent="Ready. "+entries.length+" funny categories available."}catch(e){Object.entries(FALLBACK_CATEGORIES).forEach(([k,v])=>{const o=document.createElement("option");o.value=k;o.textContent=v;select.append(o)});$("status").textContent="Categories loaded locally. Live API check failed: "+e.message+". Search may still work."}}
 async function search(){const btn=$("search");btn.disabled=true;$("status").textContent="Searching selected discovery sources…";$("results").innerHTML="";
 try{const p=new URLSearchParams({limit:$("limit").value,provider:$("provider").value});if($("category").value)p.set("category",$("category").value);const d=await api("/api/discover?"+p);items=d.items||[];$("status").textContent="Found "+items.length+" candidates. Save only after checking the source and licence.";render()}catch(e){$("status").textContent="Search error: "+e.message;$("results").innerHTML='<div class="empty">Discovery is temporarily unavailable. Please try again.</div>'}finally{btn.disabled=false}}
 function riskAssessment(item){const n=((item.license_name||"")+" "+(item.license_url||"")).toLowerCase().replace(/[ _-]+/g," ");if(item.rights_status==="trend_reference_only"||!n.trim()||n.includes("licence missing")||n.includes("license missing")||n.includes("noncommercial")||n.includes("no derivatives")||n.includes("by-nc")||n.includes("by-nd")||item.rights_status==="rejected")return{label:"High chance of copyright claim",cls:"risk-high",note:"Missing, restrictive or unverified licence information. Do not reuse unless you obtain permission or confirm the rights."};if(n.includes("cc0")||n.includes("public domain")||n.includes("publicdomain")||n.includes("creativecommons.org/publicdomain"))return{label:"No obvious licence-based risk",cls:"risk-minimal",note:"A CC0/Public Domain label appears to be present. Verify the original item, jurisdiction and third-party/audio rights; this is not a guarantee."};if(n.includes("pixabay")||n.includes("creative commons")||n.includes("creativecommons.org/licenses/by")||n.includes("cc by"))return{label:"Very low apparent licence risk",cls:"risk-low",note:"A reuse-friendly licence is indicated, but follow its conditions (including attribution where required) and verify audio, people, logos and embedded material."};return{label:"High chance of copyright claim",cls:"risk-high",note:"The licence could not be confidently classified. Treat this as high risk until verified."}}
