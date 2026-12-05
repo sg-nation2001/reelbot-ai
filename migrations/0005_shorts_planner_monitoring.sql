@@ -1,8 +1,4 @@
 -- REELBOT Shorts content preferences, one-time briefs and verified upload analytics.
-ALTER TABLE automation_slots ADD COLUMN category_key TEXT NOT NULL DEFAULT 'comedy_and_skits';
-ALTER TABLE automation_slots ADD COLUMN custom_prompt TEXT NOT NULL DEFAULT '';
-ALTER TABLE automation_slots ADD COLUMN slot_type TEXT NOT NULL DEFAULT 'recurring';
-
 CREATE TABLE IF NOT EXISTS automation_custom_slots (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   requested_date TEXT NOT NULL,
