@@ -1,8 +1,8 @@
-"""REELBOT AI zero-cost cloud studio.
+"""REELBOT AI cloud studio.
 
-Discovery metadata and owner review records live in D1. Video files are never
-copied to cloud storage; candidates link to their original Wikimedia pages.
-No automated downloads or publishing are implemented.
+Discovery metadata, owner review records, schedules and publishing jobs live in D1.
+Approved source media is processed by the GitHub-hosted cloud YouTube publisher;
+the Cloudflare Worker coordinates claims, controls and upload records.
 """
 import hashlib
 import hmac
@@ -1307,12 +1307,18 @@ class Default(WorkerEntrypoint):
                 tick_status = runtime["last_status"] if runtime else "not_started"
                 tick_error = runtime["last_error"] if runtime else ""
                 healthy = bool(last_tick and tick_age is not None and tick_age < 180 and tick_status in ("ok", "idle", "running"))
+                cloud_jobs = await db.prepare(
+                    "SELECT status, COUNT(*) AS n FROM cloud_publish_jobs GROUP BY status"
+                ).all()
+                cloud_job_counts = {str(row["status"]): int(row["n"]) for row in (cloud_jobs.results or [])}
+                publisher_token_configured = bool(str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "").strip())
                 return _json({
                     "today": int(today["n"] if today else 0),
                     "last_7_days": int(week["n"] if week else 0),
                     "total": int(total["n"] if total else 0),
                     "latest": latest.results or [],
                     "scheduler": {"healthy": healthy, "last_tick_at": last_tick, "last_tick_age_seconds": tick_age, "status": tick_status, "last_error": tick_error},
+                    "publisher": {"enabled": publisher_token_configured, "runtime": "github_actions", "poll_interval_minutes": 60, "daily_safety_cap": 5, "jobs": cloud_job_counts},
                     "agent": {"connected": agent_connected, "last_seen_at": agent_seen, "last_seen_age_seconds": agent_age, "state": agent["state"] if agent else "not_connected", "version": agent["version"] if agent else "", "queued_count": int(agent["queued_count"]) if agent else 0, "rendered_count": int(agent["rendered_count"]) if agent else 0, "generated_today": int(agent["generated_today"]) if agent else 0, "uploaded_today": int(agent["uploaded_today"]) if agent else 0, "failed_today": int(agent["failed_today"]) if agent else 0, "last_error": agent["last_error"] if agent else ""},
                 }, 200, {"Cache-Control": "no-store"})
                 return _json({"error": "Method not allowed."}, 405)
