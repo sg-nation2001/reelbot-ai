@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlencode, urlparse, quote
 
 from workers import fetch
 from workers import WorkerEntrypoint, Response
-from cloudflare.studio import EDITOR_HTML
+from studio import EDITOR_HTML
 
 API = "https://commons.wikimedia.org/w/api.php"
 USER_AGENT = "REELBOT-AI/0.4 (rights-aware discovery; https://github.com/sg-nation2001/reelbot-ai)"
