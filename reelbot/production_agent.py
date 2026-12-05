@@ -80,6 +80,9 @@ def init_production_db():
         )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_production_state ON production_jobs(state, created_at)")
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(production_daily)").fetchall()}
+        if "last_uploaded_at" not in columns:
+            conn.execute("ALTER TABLE production_daily ADD COLUMN last_uploaded_at INTEGER NOT NULL DEFAULT 0")
         conn.execute("""
         CREATE TABLE IF NOT EXISTS production_daily (
           day TEXT PRIMARY KEY,
@@ -326,7 +329,7 @@ def process_one() -> bool:
     enqueue_owner_originals()
     enqueue_approved_review_items()
     with _connect() as conn:
-        row = conn.execute("SELECT * FROM production_jobs WHERE state IN ('queued','rendered') ORDER BY created_at,id LIMIT 1").fetchone()
+        row = conn.execute("SELECT * FROM production_jobs WHERE state IN ('queued','rendered') ORDER BY CASE state WHEN 'rendered' THEN 0 ELSE 1 END, created_at,id LIMIT 1").fetchone()
         job = dict(row) if row else None
     if not job:
         return False
@@ -339,6 +342,11 @@ def process_one() -> bool:
         counts = _daily_counts()
         if counts["uploaded"] >= DAILY_TARGET or counts["uploaded"] >= 100:
             print("Daily upload target/quota guard reached. Rendered file remains queued for tomorrow.")
+            return True
+        interval_seconds = 86400 / DAILY_TARGET
+        last_uploaded_at = int(counts.get("last_uploaded_at") or 0)
+        if last_uploaded_at and time.time() - last_uploaded_at < interval_seconds:
+            print("Rendered and queued. Waiting for the next evenly spaced publishing slot.")
             return True
         with _connect() as conn:
             conn.execute("UPDATE production_jobs SET state='uploading',attempts=attempts+1,updated_at=? WHERE id=?",
