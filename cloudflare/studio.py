@@ -2,6 +2,53 @@ EDITOR_HTML = r'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#111315"><title>REELBOT AI Video Studio</title>
 <style>
 :root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#111315;color:#e7e3dc;--p:#1b1f22;--q:#252a2e;--line:#394147;--orange:#e88a45;--muted:#a6aaa8}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -20%,#30251d,#111315 55%);min-height:100vh}header{padding:17px 22px;background:#191c1f;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}h1{font-size:19px;margin:0}h1 b{color:var(--orange)}main{max-width:1450px;margin:18px auto;padding:0 16px}button,input,select,textarea{font:inherit;color:inherit;background:var(--q);border:1px solid #424a50;border-radius:8px;padding:9px}button{cursor:pointer;font-size:12px;font-weight:650}button:hover{border-color:var(--orange)}button.primary{background:var(--orange);color:#24180f;border-color:var(--orange)}button:disabled{opacity:.4}.bar,.actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}.layout{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:14px}.panel{background:linear-gradient(145deg,#1d2124,#181b1e);border:1px solid var(--line);border-radius:13px;padding:14px;min-width:0}.preview{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:14px}.stage{background:#080a0b;border:1px solid #343b40;border-radius:10px;min-height:330px;display:grid;place-items:center}.stage canvas{max-width:100%;max-height:65vh}.muted{font-size:11px;color:var(--muted);line-height:1.6}.field{display:grid;gap:5px;margin:9px 0;font-size:11px;color:#c5c7c3}.field input,.field select{width:100%}.field input[type=range]{padding:0;accent-color:var(--orange)}.track{border:1px solid var(--line);background:#15191b;border-radius:9px;padding:9px;margin:8px 0}.trackhead{display:flex;justify-content:space-between;font-size:11px;margin-bottom:7px}.clips{display:flex;gap:7px;overflow:auto}.clip{flex:0 0 145px;background:#30363a;border:1px solid #515a60;border-radius:7px;padding:7px;font-size:10px;cursor:grab}.clip.active{border-color:var(--orange);background:#38291f}.clip small{display:block;color:#b6b9b6}.ai{border:1px solid #6b4b32;background:#29231e;border-radius:9px;padding:10px;margin:10px 0}.status{min-height:24px;color:#e7b17e;font-size:11px;margin-top:9px}.list{max-height:150px;overflow:auto;font-size:10px}.list div{padding:4px;border-bottom:1px solid var(--line)}a{color:#e8a16c}@media(max-width:900px){.layout{grid-template-columns:1fr}.preview{grid-template-columns:1fr}.stage{min-height:230px}}@media(max-width:550px){main{padding:0 9px}.panel{padding:10px}header{padding:14px}}
+/* Mobile-first editor refinements */
+html{overflow-x:hidden;scroll-behavior:smooth}
+body{overflow-x:hidden}
+button,input,select,textarea{max-width:100%}
+@media(max-width:680px){
+  header{gap:10px;align-items:center;padding:12px 12px;position:sticky;top:0;z-index:20}
+  h1{font-size:15px;line-height:1.25}
+  header button{min-height:40px;padding:8px 10px;white-space:nowrap}
+  main{margin:10px auto;padding:0 8px}
+  .bar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:9px}
+  .bar>label,.bar>button{min-width:0;width:100%}
+  .bar>label>button{width:100%;min-height:44px}
+  .bar>button{min-height:44px;padding:10px 7px;font-size:12px}
+  .bar>button.primary{grid-column:1/-1}
+  .layout{grid-template-columns:minmax(0,1fr);gap:10px}
+  .panel{padding:10px;border-radius:11px;min-width:0}
+  .preview{grid-template-columns:minmax(0,1fr);gap:12px}
+  .stage{min-height:0;padding:8px;min-width:0}
+  .stage canvas{display:block;width:auto;height:auto;max-width:100%;max-height:52svh;object-fit:contain}
+  .actions{gap:7px}
+  .actions button{flex:1 1 auto;min-height:42px;padding:10px 8px}
+  .field{font-size:12px;margin:8px 0}
+  .field input,.field select{min-height:42px;font-size:16px;padding:9px}
+  .field input[type=range]{min-height:30px}
+  .track{padding:8px;margin:7px 0}
+  .clips{overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;padding-bottom:5px;-webkit-overflow-scrolling:touch}
+  .clip{flex-basis: min(68vw,190px);min-height:54px;scroll-snap-align:start;padding:9px}
+  .trackhead{font-size:11px;gap:8px}
+  .ai{padding:10px;margin:8px 0}
+  .ai button{min-height:42px;padding:10px}
+  .list{max-height:125px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+  #info,.muted{overflow-wrap:anywhere}
+  #status{font-size:12px}
+  aside.panel{margin-bottom:16px}
+}
+@media(max-width:390px){
+  header{padding:10px 8px}
+  h1{font-size:13px}
+  header button{font-size:11px;padding:7px}
+  .bar{gap:6px}
+  .bar>button{font-size:11px}
+  .stage canvas{max-height:46svh}
+}
+@media(hover:none){
+  button:hover{border-color:#424a50}
+  button:active{border-color:var(--orange);transform:scale(.99)}
+}
 </style></head><body>
 <header><h1>REELBOT AI <b>/ VIDEO STUDIO</b></h1><button id="back">Back to dashboard</button></header><main>
 <div class="bar"><label><input id="videos" type="file" accept="video/*" multiple hidden><button onclick="document.getElementById('videos').click()">＋ Import clips</button></label><label><input id="audios" type="file" accept="audio/*" multiple hidden><button onclick="document.getElementById('audios').click()">＋ Add audio</button></label><button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button><button id="save">Save project</button><button id="load">Load project</button><input id="project" type="file" accept=".json" hidden><button class="primary" id="export">Export WebM</button></div>
