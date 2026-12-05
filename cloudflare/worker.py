@@ -682,6 +682,41 @@ $("studioMp4").addEventListener("click",async()=>{
 });
 $("studioCanvas").addEventListener("click",drawStudioFrame);drawStudioFrame();
 $("search").addEventListener("click",search);$("queue").addEventListener("click",()=>{$("queuePanel").classList.remove("hidden");loadQueue()});$("refreshQueue").addEventListener("click",loadQueue);checkSession();
+
+</script>
+<script>
+/* Isolated discovery controller: keeps search usable if another studio script fails. */
+(()=>{
+ const $=id=>document.getElementById(id);
+ const status=$("status"),results=$("results"),category=$("category"),provider=$("provider"),limit=$("limit");
+ const escapeHtml=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+ if(!status||!results||!category||!provider||!limit)return;
+ const categories={"animals_and_pets":"Animals and pets","funny_human_moments":"Funny human moments","unexpected_fails":"Unexpected fails","pranks_and_reactions":"Pranks and reactions","comedy_and_skits":"Comedy and skits","funny_babies_and_children":"Funny babies and children","funny_sports_moments":"Funny sports moments","memes_and_voiceover_comedy":"Memes and voiceover comedy"};
+ if(category.options.length<=1)Object.entries(categories).forEach(([key,label])=>category.add(new Option(label,key)));
+ status.textContent="Discovery ready · "+(category.options.length-1)+" categories";
+ const oldButton=$("search");if(!oldButton)return;
+ const button=oldButton.cloneNode(true);oldButton.replaceWith(button);
+ const showError=message=>{status.textContent=message;results.innerHTML='<div class="empty">Search failed. Check your connection and try again.</div>'};
+ const draw=data=>{
+  const found=data.items||[];status.textContent="Found "+found.length+" candidates · "+(data.providers_checked||[]).join(", ");
+  if(data.provider_errors?.length)status.textContent+=" · Some sources unavailable";
+  results.innerHTML="";
+  if(!found.length){results.innerHTML='<div class="empty">No candidates found for this search. Try another category or source.</div>';return}
+  found.forEach(item=>{
+   const card=document.createElement("article");card.className="card";
+   const video=item.media_url&&/^https:\/\//i.test(item.media_url)?'<video class="preview" controls preload="metadata" playsinline src="'+escapeHtml(item.media_url)+'"></video>':'<div class="preview" style="display:grid;place-items:center;color:#aaa">Preview unavailable</div>';
+   card.innerHTML=video+'<div class="body"><div class="title">'+escapeHtml(item.title)+'</div><span class="pill">'+escapeHtml(item.license_name||"Licence missing")+'</span><div class="risk-note">'+escapeHtml(item.rights_notes||"Verify licence and third-party rights on the original source.")+'</div><div class="meta">Creator: '+escapeHtml(item.creator||"Not listed")+'<br>Source: '+escapeHtml(item.provider||"Discovery provider")+'<br><a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(item.source_url)+'">Open original file page ↗</a>'+(item.license_url?'<br><a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(item.license_url)+'">Inspect licence ↗</a>':'')+'</div><div class="meta warn">Candidate only. Human verification is required; this is not copyright clearance.</div></div>';
+   results.append(card);
+  });
+ };
+ button.addEventListener("click",async()=>{
+  button.disabled=true;status.textContent="Searching video sources…";results.innerHTML='<div class="empty">Searching. This may take a few seconds…</div>';
+  try{const params=new URLSearchParams({limit:limit.value,provider:provider.value});if(category.value)params.set("category",category.value);
+   const response=await fetch("/api/discover?"+params.toString(),{headers:{"Accept":"application/json"},cache:"no-store"});
+   const data=await response.json();if(!response.ok)throw new Error(data.error||"HTTP "+response.status);draw(data);
+  }catch(error){showError("Discovery error: "+error.message)}finally{button.disabled=false}
+ });
+})();
 </script></body></html>"""
 
 class Default(WorkerEntrypoint):
