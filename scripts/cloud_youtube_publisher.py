@@ -2,7 +2,7 @@
 from __future__ import annotations
 import os, sys, time, tempfile
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 
 import requests
 from google.oauth2.credentials import Credentials
@@ -30,19 +30,39 @@ def download(url: str, destination: Path):
     if parsed.scheme != "https" or not (host in ALLOWED or host.endswith(".archive.org") or host.endswith(".pixabay.com")):
         raise ValueError("Media host is not on REELBOT's approved source allowlist.")
     total = 0
-    with requests.get(url, stream=True, timeout=(20, 90), allow_redirects=False) as response:
+    current = url
+    for redirect_count in range(6):
+        parsed = urlparse(current)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or not (host in ALLOWED or host.endswith(".archive.org") or host.endswith(".pixabay.com")):
+            raise ValueError("Media redirect left the approved source host allowlist.")
+        response = requests.get(current, stream=True, timeout=(20, 90), allow_redirects=False)
+        if response.status_code in (301, 302, 303, 307, 308):
+            location = response.headers.get("Location")
+            response.close()
+            if not location or redirect_count == 5:
+                raise ValueError("Media source returned an invalid or excessive redirect.")
+            current = urljoin(current, location)
+            continue
         response.raise_for_status()
         length = int(response.headers.get("Content-Length") or 0)
         if length > MAX_BYTES:
+            response.close()
             raise ValueError("Video exceeds the 100 MB cloud upload limit.")
-        with destination.open("wb") as f:
-            for chunk in response.iter_content(1024 * 1024):
-                if not chunk:
-                    continue
-                total += len(chunk)
-                if total > MAX_BYTES:
-                    raise ValueError("Video exceeded the 100 MB cloud upload limit.")
-                f.write(chunk)
+        try:
+            with destination.open("wb") as f:
+                for chunk in response.iter_content(1024 * 1024):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > MAX_BYTES:
+                        raise ValueError("Video exceeded the 100 MB cloud upload limit.")
+                    f.write(chunk)
+        finally:
+            response.close()
+        break
+    if not destination.exists():
+        raise ValueError("Media source could not be downloaded.")
     if total < 1024:
         raise ValueError("Downloaded video is empty or invalid.")
     return total
@@ -86,7 +106,7 @@ def publish(item, path: Path):
     request = youtube.videos().insert(
         part="snippet,status", body=body,
         media_body=MediaFileUpload(str(path), chunksize=8 * 1024 * 1024,
-                                   resumable=True, mimetype="video/mp4"),
+                                   resumable=True, mimetype=(item.get("mime_type") if str(item.get("mime_type") or "").startswith("video/") else "video/mp4")),
         notifySubscribers=False,
     )
     response = None
