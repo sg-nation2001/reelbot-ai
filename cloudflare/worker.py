@@ -750,14 +750,46 @@ $("search").addEventListener("click",search);$("queue").addEventListener("click"
  let busy=false,lastPointer=0;
  const showError=message=>{status.textContent=message;results.innerHTML='<div class="empty">Search failed. Check your connection and try again.</div>'};
  const draw=data=>{
-  const found=data.items||[];status.textContent="Found "+found.length+" candidates · "+(data.providers_checked||[]).join(", ");
-  if(data.provider_errors?.length)status.textContent+=" · Some sources unavailable";
+  const found=data.items||[];
+  const checked=data.providers_checked||[];
+  const errors=data.provider_errors||[];
+  status.textContent="Found "+found.length+" candidates"+(checked.length?" · Sources: "+checked.join(", "):"");
+  if(errors.length)status.textContent+=" · "+errors.length+" source(s) unavailable";
   results.innerHTML="";
-  if(!found.length){results.innerHTML='<div class="empty">No candidates found for this search. Try another category or source.</div>';return}
+  if(!found.length){
+   const details=errors.map(err=>escapeHtml((err.provider||"Source")+": "+(err.message||err.error||err.status||"unavailable"))).join("<br>");
+   results.innerHTML='<div class="empty"><strong>No videos found.</strong><br>Try another category or choose a different source.'+(details?'<div class="meta warn" style="margin-top:10px">'+details+'</div>':'')+'</div>';
+   return;
+  }
   found.forEach(item=>{
    const card=document.createElement("article");card.className="card";
-   const video=item.media_url&&/^https:\/\//i.test(item.media_url)?'<video class="preview" controls preload="metadata" playsinline src="'+escapeHtml(item.media_url)+'"></video>':'<div class="preview" style="display:grid;place-items:center;color:#aaa">Preview unavailable</div>';
-   card.innerHTML=video+'<div class="body"><div class="title">'+escapeHtml(item.title)+'</div><span class="pill">'+escapeHtml(item.license_name||"Licence missing")+'</span><div class="risk-note">'+escapeHtml(item.rights_notes||"Verify licence and third-party rights on the original source.")+'</div><div class="meta">Creator: '+escapeHtml(item.creator||"Not listed")+'<br>Source: '+escapeHtml(item.provider||"Discovery provider")+'<br><a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(item.source_url)+'">Open original file page ↗</a>'+(item.license_url?'<br><a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(item.license_url)+'">Inspect licence ↗</a>':'')+'</div><div class="meta warn">Candidate only. Human verification is required; this is not copyright clearance.</div></div>';
+   const providerName=String(item.provider||"").toLowerCase();
+   const videoId=String(item.video_id||"").trim()||(()=>{try{const u=new URL(item.source_url||"");if(u.hostname.endsWith("youtu.be"))return u.pathname.split("/").filter(Boolean)[0]||"";return u.searchParams.get("v")||""}catch{return ""}})();
+   const isYouTube=providerName.includes("youtube")||!!videoId||/youtube\.com|youtu\.be/i.test(String(item.source_url||""));
+   const watchUrl=item.source_url||(videoId?"https://www.youtube.com/watch?v="+videoId:"");
+   const thumbnail=item.thumbnail_url||(videoId?"https://img.youtube.com/vi/"+videoId+"/hqdefault.jpg":"");
+   const playable=item.media_url&&/^https:\/\//i.test(item.media_url);
+   const licence=String(item.license_name||"Licence missing");
+   const statusText=String(item.rights_status||"");
+   const restricted=isYouTube||statusText==="trend_reference_only"||statusText==="rejected";
+   let preview="";
+   if(isYouTube){
+    preview='<a class="preview yt-preview" style="position:relative;display:block;overflow:hidden;aspect-ratio:16/9;background:#101214" href="'+escapeHtml(watchUrl||"https://www.youtube.com/")+'" target="_blank" rel="noopener noreferrer" aria-label="Open original YouTube video">'+
+     (thumbnail?'<img loading="lazy" referrerpolicy="no-referrer" style="display:block;width:100%;height:100%;object-fit:cover" src="'+escapeHtml(thumbnail)+'" alt="YouTube thumbnail" onerror="this.style.display=\\'none\\'">':'')+
+     '<span style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:9px 13px;border-radius:999px;background:#111d;color:#fff;font-weight:700">▶ Watch on YouTube</span></a>';
+   }else if(playable){
+    preview='<video class="preview" controls preload="metadata" playsinline src="'+escapeHtml(item.media_url)+'"></video>';
+   }else{
+    preview='<a class="preview" style="display:grid;place-items:center;text-align:center;padding:18px;color:#e7e3dc;text-decoration:none;background:#202428" href="'+escapeHtml(item.source_url||"#")+'" target="_blank" rel="noopener noreferrer"><span>↗ Open original video page<br><small style="color:#aaa">This source does not provide an embeddable preview</small></span></a>';
+   }
+   const rightsNote=isYouTube?
+    "YouTube search metadata only. A Creative Commons search filter is not proof of permission. Check the exact watch page, uploader authority, music/audio and third-party rights. ReelBoat does not download or import YouTube videos.":
+    String(item.rights_notes||"Verify the exact licence, attribution and third-party rights on the original source.");
+   const riskLabel=statusText==="eligible_for_human_review"?"Requires human rights review":statusText==="trend_reference_only"?"Reference only — not cleared":statusText==="rejected"?"Not cleared — do not reuse":"Licence not verified";
+   const riskClass=statusText==="eligible_for_human_review"?"risk-low":"risk-high";
+   const sourceLink=item.source_url?'<a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(item.source_url)+'">Open original source ↗</a>':'Source link unavailable';
+   const licenceLink=item.license_url?'<br><a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(item.license_url)+'">Inspect licence terms ↗</a>':'';
+   card.innerHTML=preview+'<div class="body"><div class="title">'+escapeHtml(item.title||"Untitled video")+'</div><span class="pill">'+escapeHtml(licence)+'</span><span class="pill '+riskClass+'">'+escapeHtml(riskLabel)+'</span><div class="risk-note">'+escapeHtml(rightsNote)+'</div><div class="meta">Creator: '+escapeHtml(item.creator||"Not listed")+'<br>Source: '+escapeHtml(item.provider||"Discovery provider")+'<br>'+sourceLink+licenceLink+'</div><div class="meta warn">Candidate only. This is not copyright clearance. Human verification of video, audio, people, logos and embedded material is required.</div>'+(restricted?'<button class="primary" disabled>Reference only — not importable</button>':'')+'</div>';
    results.append(card);
   });
  };
@@ -769,8 +801,7 @@ $("search").addEventListener("click",search);$("queue").addEventListener("click"
   }catch(error){showError("Discovery error: "+(error?.message||String(error)))}finally{busy=false;button.disabled=false}
  };
  button.addEventListener("click",runSearch);
- button.addEventListener("pointerup",event=>{if(event.pointerType==="touch"){event.preventDefault();lastPointer=Date.now();runSearch()}});
- button.addEventListener("touchend",event=>{if(Date.now()-lastPointer<700)return;event.preventDefault();runSearch()},{passive:false});
+ // Native click works on mouse, touch and keyboard; avoid duplicate mobile searches.
 })();
 </script></body></html>"""
 
