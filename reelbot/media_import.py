@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 import requests
 
-ALLOWED_HOSTS = {"upload.wikimedia.org"}
+ALLOWED_HOSTS = {"upload.wikimedia.org", "archive.org", "www.archive.org"}
 MAX_BYTES = 100 * 1024 * 1024
 VIDEO_EXTENSIONS = {".webm", ".ogv", ".ogg", ".mp4", ".m4v", ".mov"}
 DEFAULT_IMPORT_DIR = os.getenv("REELBOT_IMPORT_DIR", "data/imports")
@@ -22,7 +22,7 @@ DEFAULT_IMPORT_DIR = os.getenv("REELBOT_IMPORT_DIR", "data/imports")
 def _validate_url(url: str) -> str:
     parsed = urlparse(url or "")
     if parsed.scheme != "https" or parsed.hostname not in ALLOWED_HOSTS:
-        raise ValueError("Only HTTPS media URLs hosted on upload.wikimedia.org can be imported.")
+        raise ValueError("Only HTTPS media URLs hosted on approved Wikimedia or Internet Archive domains can be imported.")
     if parsed.username or parsed.password or parsed.port:
         raise ValueError("Media URL contains unsupported authority information.")
     suffix = Path(parsed.path).suffix.lower()
@@ -45,7 +45,7 @@ def import_approved_video(item: dict, output_dir: str = DEFAULT_IMPORT_DIR, sess
     suffix = _validate_url(media_url)
 
     response = session.get(media_url, stream=True, timeout=(10, 30), allow_redirects=False,
-                            headers={"User-Agent": "REELBOT-AI/0.5 (manual approved media import)"})
+                            headers={"User-Agent": "REELBOT-AI/0.6 (approved media import)"})
     response.raise_for_status()
     if response.is_redirect:
         raise ValueError("Redirected media URLs are not accepted. Re-check the source page.")
