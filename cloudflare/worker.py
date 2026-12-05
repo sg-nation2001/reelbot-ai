@@ -19,6 +19,7 @@ from pdf_studio import PDF_STUDIO_HTML
 from youtube_studio import YOUTUBE_UPLOAD_HTML
 from automation_studio import AUTOMATION_HTML
 from automation_scheduler import calculate_daily_slots, WEEKDAYS
+from brand import LOGO_SVG
 
 API = "https://commons.wikimedia.org/w/api.php"
 USER_AGENT = "REELBOT-AI/0.4 (rights-aware discovery; https://github.com/sg-nation2001/reelbot-ai)"
@@ -811,8 +812,13 @@ $("search").addEventListener("click",search);$("queue").addEventListener("click"
 
 class Default(WorkerEntrypoint):
     async def scheduled(self, controller, env, ctx):
-        """Check the saved local timetable every minute and enqueue due slots once."""
+        """Check the saved local timetable every minute and record its heartbeat."""
         db = env.DB
+        scheduled_ms = getattr(controller, "scheduledTime", None) or int(time.time() * 1000)
+        tick_now = int(scheduled_ms / 1000)
+        await db.prepare(
+            "INSERT INTO automation_runtime (id, last_tick_at, last_status, last_error) VALUES (1, ?, 'running', '') ON CONFLICT(id) DO UPDATE SET last_tick_at = excluded.last_tick_at, last_status = 'running', last_error = ''"
+        ).bind(tick_now).run()
         row = await db.prepare("SELECT settings_json FROM automation_settings WHERE id = 1").first()
         if not row:
             return
@@ -820,14 +826,19 @@ class Default(WorkerEntrypoint):
             settings = json.loads(row["settings_json"])
         except Exception:
             return
-        if settings.get("mode") not in ("automatic", "approval") or settings.get("emergency_stop"):
-            return
-        scheduled_ms = getattr(controller, "scheduledTime", None) or int(time.time() * 1000)
         utc_now = datetime.fromtimestamp(float(scheduled_ms) / 1000, tz=dt_timezone.utc)
         offset = timedelta(hours=5, minutes=30) if settings.get("timezone") == "Asia/Kolkata" else timedelta(0)
         local_now = utc_now + offset
         local_date = local_now.date()
         local_time = local_now.strftime("%H:%M")
+        india_now = utc_now + timedelta(hours=5, minutes=30)
+        india_date = india_now.date().isoformat()
+        india_time = india_now.strftime("%H:%M")
+        await db.prepare(
+            "UPDATE automation_custom_slots SET status = 'generation_blocked', updated_at = ? WHERE status = 'scheduled' AND (requested_date < ? OR (requested_date = ? AND requested_time <= ?))"
+        ).bind(tick_now, india_date, india_date, india_time).run()
+        if settings.get("mode") not in ("automatic", "approval") or settings.get("emergency_stop"):
+            return
         slots = calculate_daily_slots(settings, local_date)
         if local_time not in slots:
             return
@@ -843,6 +854,8 @@ class Default(WorkerEntrypoint):
     async def fetch(self, request):
         url = urlparse(request.url)
         method, path = request.method, url.path
+        if method == "GET" and path == "/brand.svg":
+            return Response(LOGO_SVG, headers={"content-type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=3600"})
         if method == "GET" and path == "/youtube":
             return Response(YOUTUBE_UPLOAD_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/automation":
@@ -897,7 +910,18 @@ class Default(WorkerEntrypoint):
                     limit = max(1, min(int((query.get("limit") or ["5"])[0]), 10))
                 except ValueError:
                     return _json({"error": "limit must be a number"}, 400)
-                selected = [category] if category else list(FUNNY_CATEGORIES)
+                if category:
+                    selected = [category]
+                else:
+                    selected = list(FUNNY_CATEGORIES)
+                    try:
+                        preference = await self.env.DB.prepare("SELECT settings_json FROM automation_settings WHERE id = 1").first()
+                        saved = json.loads(preference["settings_json"]) if preference else {}
+                        configured = saved.get("selected_categories") or []
+                        if configured:
+                            selected = [key for key in configured if key in FUNNY_CATEGORIES]
+                    except Exception:
+                        pass
                 if any(key not in FUNNY_CATEGORIES for key in selected):
                     return _json({"error": "Unknown category"}, 400)
                 if provider not in ("all", "commons", "archive", "pixabay", "youtube"):
@@ -1012,6 +1036,104 @@ class Default(WorkerEntrypoint):
                     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
                     await db.prepare("DELETE FROM owner_sessions WHERE token_hash = ?").bind(digest).run()
                 return _json({"authenticated": False}, 200, {"Set-Cookie": _session_cookie("", 0), "Cache-Control": "no-store"})
+            if path == "/api/automation/custom-slots":
+                if not _same_origin(request):
+                    return _json({"error": "Invalid request origin"}, 403)
+                if not (getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "") or not await _owner_session(request, db):
+                    return _json({"error": "Please sign in with the REELBOT owner password."}, 401)
+                if method == "GET":
+                    result = await db.prepare(
+                        "SELECT id, requested_date, requested_time, timezone, category_key, custom_prompt, status FROM automation_custom_slots ORDER BY requested_date DESC, requested_time DESC LIMIT 100"
+                    ).all()
+                    return _json({"items": result.results or []}, 200, {"Cache-Control": "no-store"})
+                if method == "POST":
+                    try:
+                        body = await request.json()
+                        requested_date = str(body.get("requested_date", ""))
+                        requested_time = str(body.get("requested_time", ""))
+                        category_key = str(body.get("category_key", ""))
+                        custom_prompt = str(body.get("custom_prompt", "")).strip()[:500]
+                        datetime.strptime(requested_date, "%Y-%m-%d")
+                        datetime.strptime(requested_time, "%H:%M")
+                        if category_key not in FUNNY_CATEGORIES:
+                            return _json({"error": "Choose a supported Shorts category."}, 400)
+                        if not custom_prompt:
+                            return _json({"error": "Enter a video idea or prompt."}, 400)
+                        timezone = "Asia/Kolkata"
+                        now_local = datetime.now(dt_timezone.utc) + timedelta(hours=5, minutes=30)
+                        requested = datetime.strptime(requested_date + " " + requested_time, "%Y-%m-%d %H:%M")
+                        if requested <= now_local.replace(tzinfo=None):
+                            return _json({"error": "Choose a future date and time in India time."}, 400)
+                        now = int(time.time())
+                        await db.prepare(
+                            "INSERT INTO automation_custom_slots (requested_date, requested_time, timezone, category_key, custom_prompt, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'scheduled', ?, ?)"
+                        ).bind(requested_date, requested_time, timezone, category_key, custom_prompt, now, now).run()
+                        return _json({"saved": True, "message": "One-time brief scheduled. At the chosen time it will be marked due; video generation is not connected yet."})
+                    except ValueError:
+                        return _json({"error": "Enter a valid date and time."}, 400)
+                    except Exception:
+                        return _json({"error": "Could not save the one-time brief."}, 400)
+                return _json({"error": "Method not allowed."}, 405)
+
+            if path == "/api/automation/monitoring":
+                if not _same_origin(request):
+                    return _json({"error": "Invalid request origin"}, 403)
+                if not (getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "") or not await _owner_session(request, db):
+                    return _json({"error": "Please sign in with the REELBOT owner password."}, 401)
+                if method != "GET":
+                    return _json({"error": "Method not allowed."}, 405)
+                now_utc = datetime.now(dt_timezone.utc)
+                india_now = now_utc + timedelta(hours=5, minutes=30)
+                midnight_utc = (india_now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(hours=5, minutes=30))
+                today_start = int(midnight_utc.timestamp())
+                week_start = int((now_utc - timedelta(days=7)).timestamp())
+                today = await db.prepare("SELECT COUNT(*) AS n FROM youtube_uploads WHERE uploaded_at >= ?").bind(today_start).first()
+                week = await db.prepare("SELECT COUNT(*) AS n FROM youtube_uploads WHERE uploaded_at >= ?").bind(week_start).first()
+                total = await db.prepare("SELECT COUNT(*) AS n FROM youtube_uploads").first()
+                latest = await db.prepare("SELECT title, category_key, privacy_status, uploaded_at, video_url FROM youtube_uploads ORDER BY uploaded_at DESC LIMIT 50").all()
+                runtime = await db.prepare("SELECT last_tick_at, last_status, last_error FROM automation_runtime WHERE id = 1").first()
+                last_tick = int(runtime["last_tick_at"]) if runtime else 0
+                return _json({
+                    "today": int(today["n"] if today else 0),
+                    "last_7_days": int(week["n"] if week else 0),
+                    "total": int(total["n"] if total else 0),
+                    "latest": latest.results or [],
+                    "scheduler": {"healthy": bool(last_tick and int(time.time()) - last_tick < 180), "last_tick_at": last_tick, "status": runtime["last_status"] if runtime else "not_started", "last_error": runtime["last_error"] if runtime else ""},
+                }, 200, {"Cache-Control": "no-store"})
+                return _json({"error": "Method not allowed."}, 405)
+
+            if path == "/api/automation/upload-event":
+                if not _same_origin(request):
+                    return _json({"error": "Invalid request origin"}, 403)
+                if method != "POST":
+                    return _json({"error": "Method not allowed."}, 405)
+                token = request.headers.get("Authorization", "")
+                if not token.startswith("Bearer "):
+                    return _json({"error": "A YouTube access token is required to verify the upload."}, 401)
+                try:
+                    body = await request.json()
+                    video_id = str(body.get("video_id", "")).strip()
+                    category_key = str(body.get("category_key", "uncategorized"))[:80]
+                    if not video_id or len(video_id) > 80:
+                        return _json({"error": "Invalid YouTube video ID."}, 400)
+                    verify = await fetch("https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=" + quote(video_id, safe=""), headers={"Authorization": token, "Accept": "application/json"})
+                    if not verify.ok:
+                        return _json({"error": "YouTube could not verify this upload. Analytics were not recorded."}, 403)
+                    verified = await verify.json()
+                    items = verified.get("items") or []
+                    if not items or str(items[0].get("id")) != video_id:
+                        return _json({"error": "This video is not visible to the connected YouTube account."}, 403)
+                    snippet = items[0].get("snippet") or {}
+                    privacy = (items[0].get("status") or {}).get("privacyStatus", "unknown")
+                    title = str(snippet.get("title") or body.get("title") or "Untitled Short")[:100]
+                    now = int(time.time())
+                    await db.prepare(
+                        "INSERT OR IGNORE INTO youtube_uploads (video_id, title, category_key, privacy_status, uploaded_at, video_url) VALUES (?, ?, ?, ?, ?, ?)"
+                    ).bind(video_id, title, category_key, privacy, now, "https://www.youtube.com/watch?v=" + video_id).run()
+                    return _json({"tracked": True, "video_id": video_id, "title": title})
+                except Exception:
+                    return _json({"error": "Could not verify and track this YouTube upload."}, 400)
+
             if path == "/api/automation/queue":
                 if not _same_origin(request):
                     return _json({"error": "Invalid request origin"}, 403)
@@ -1075,6 +1197,9 @@ class Default(WorkerEntrypoint):
                         active_days = supplied.get("active_days") or list(WEEKDAYS)
                         if not isinstance(active_days, list) or not active_days or len(set(active_days)) != len(active_days) or any(day not in WEEKDAYS for day in active_days):
                             return _json({"error": "Select at least one valid weekday."}, 400)
+                        selected_categories = supplied.get("selected_categories") or ["animals_and_pets", "funny_human_moments", "unexpected_fails", "comedy_and_skits", "memes_and_voiceover_comedy"]
+                        if not isinstance(selected_categories, list) or not selected_categories or len(set(selected_categories)) != len(selected_categories) or any(key not in FUNNY_CATEGORIES for key in selected_categories):
+                            return _json({"error": "Select at least one valid Shorts content category."}, 400)
                         settings = {
                             "mode": mode,
                             "daily_limit": daily_limit,
@@ -1085,6 +1210,7 @@ class Default(WorkerEntrypoint):
                             "interval_value": interval_value,
                             "interval_unit": interval_unit,
                             "active_days": active_days,
+                            "selected_categories": selected_categories,
                             "approval_lead_minutes": approval_lead,
                             "candidate_limit": candidate_limit,
                             "discovery_interval_value": discovery_interval_value,
