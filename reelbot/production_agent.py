@@ -268,7 +268,7 @@ def _youtube_service():
         from googleapiclient.discovery import build
     except ImportError as exc:
         raise RuntimeError("Install YouTube agent dependencies: pip install google-api-python-client google-auth-oauthlib google-auth-httplib2") from exc
-    scopes = ["https://www.googleapis.com/auth/youtube.upload"]
+    scopes = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"]
     creds = None
     if GOOGLE_TOKEN_FILE.exists():
         creds = Credentials.from_authorized_user_file(str(GOOGLE_TOKEN_FILE), scopes)
@@ -301,6 +301,13 @@ def upload_job(job: dict) -> str:
     if PUBLISH_VISIBILITY == "public" and os.getenv("REELBOT_PUBLIC_PUBLISH_CONFIRMED") != "YES_I_CHECKED_CHANNEL_AND_OAUTH":
         raise RuntimeError("Public publishing is locked. Set REELBOT_PUBLIC_PUBLISH_CONFIRMED=YES_I_CHECKED_CHANNEL_AND_OAUTH after a successful private test.")
     service = _youtube_service()
+    channel_response = service.channels().list(part="snippet", mine=True, maxResults=5).execute()
+    channels = channel_response.get("items") or []
+    if not channels:
+        raise RuntimeError("The connected Google account does not expose a YouTube channel.")
+    channel_titles = [str((item.get("snippet") or {}).get("title") or "").strip().casefold() for item in channels]
+    if CHANNEL_NAME.casefold() not in channel_titles:
+        raise RuntimeError("Connected channel does not match comyMAN. Refusing to upload to the wrong channel. Found: " + ", ".join(channel_titles))
     title = (str(job["title"]).strip() + " #Shorts")[:100]
     description = (
         "Original commentary created for " + CHANNEL_NAME + ".\n\n"
@@ -311,7 +318,7 @@ def upload_job(job: dict) -> str:
     body = {
         "snippet": {"title": title, "description": description,
                     "categoryId": "23", "tags": ["Shorts", "comedy", "comyMAN"]},
-        "status": {"privacyStatus": PUBLISH_VISIBILITY, "selfDeclaredMadeForKids": False},
+        "status": {"privacyStatus": PUBLISH_VISIBILITY},
     }
     media = MediaFileUpload(str(rendered), mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
     request = service.videos().insert(part="snippet,status", body=body, media_body=media)
