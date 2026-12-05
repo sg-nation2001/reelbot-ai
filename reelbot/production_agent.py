@@ -318,6 +318,9 @@ def upload_job(job: dict) -> str:
         "Original commentary created for " + CHANNEL_NAME + ".\n\n"
         + (str(job.get("script") or "")[:3500])
         + (("\n\nSource: " + job["source_url"]) if job.get("source_url") else "")
+        + (("\nCreator: " + job["source_creator"]) if job.get("source_creator") else "")
+        + (("\nLicence: " + job["license_name"]) if job.get("license_name") else "")
+        + (("\nAttribution: " + job["attribution_text"]) if job.get("attribution_text") else "")
         + "\n\n#Shorts #comyMAN"
     )[:5000]
     body = {
