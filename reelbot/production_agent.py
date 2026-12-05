@@ -72,6 +72,9 @@ def init_production_db():
           script TEXT NOT NULL DEFAULT '',
           rendered_path TEXT NOT NULL DEFAULT '',
           state TEXT NOT NULL DEFAULT 'queued',
+          source_creator TEXT NOT NULL DEFAULT '',
+          license_name TEXT NOT NULL DEFAULT '',
+          attribution_text TEXT NOT NULL DEFAULT '',
           video_id TEXT NOT NULL DEFAULT '',
           error TEXT NOT NULL DEFAULT '',
           created_at INTEGER NOT NULL,
@@ -182,9 +185,11 @@ def enqueue_approved_review_items() -> int:
             title = str(item.get("title") or "Licensed comedy clip")[:90]
             with _connect() as conn:
                 cur = conn.execute(
-                    "INSERT OR IGNORE INTO production_jobs(source_key,source_type,source_path,source_url,title,category,state,created_at,updated_at) VALUES(?,?,?,?,?,?,'queued',?,?)",
+                    "INSERT OR IGNORE INTO production_jobs(source_key,source_type,source_path,source_url,title,category,source_creator,license_name,attribution_text,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?)",
                     (key, "review_approved_clip", str(path.resolve()), str(item.get("source_url") or ""),
-                     title, str(item.get("category") or "comedy_and_skits"), int(time.time()), int(time.time()))
+                     title, str(item.get("category") or "comedy_and_skits"), str(item.get("creator") or ""),
+                     str(item.get("license_name") or ""), str(item.get("attribution_text") or ""),
+                     int(time.time()), int(time.time()))
                 )
                 added += cur.rowcount
         except Exception as exc:
