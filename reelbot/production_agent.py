@@ -32,6 +32,7 @@ from .media_import import DEFAULT_IMPORT_DIR, import_approved_video
 from .review_store import DEFAULT_DB, list_queue
 
 ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env")
 DATA = ROOT / "data"
 ORIGINALS = DATA / "originals"
 IMPORTS = DATA / "imports"
@@ -82,6 +83,10 @@ def init_production_db():
           attempts INTEGER NOT NULL DEFAULT 0
         )
         """)
+        job_columns = {row[1] for row in conn.execute("PRAGMA table_info(production_jobs)").fetchall()}
+        for name in ("source_creator", "license_name", "attribution_text"):
+            if name not in job_columns:
+                conn.execute(f"ALTER TABLE production_jobs ADD COLUMN {name} TEXT NOT NULL DEFAULT \"\"")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_production_state ON production_jobs(state, created_at)")
         conn.execute("""
         CREATE TABLE IF NOT EXISTS production_daily (
