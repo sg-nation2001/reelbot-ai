@@ -18,7 +18,7 @@ def calculate_daily_slots(settings, local_date):
     end = _clock_minutes(settings.get("window_end", "21:00"))
     if end <= start:
         return []
-    limit = max(1, min(20, int(settings.get("daily_limit", 2))))
+    limit = max(1, min(100, int(settings.get("daily_limit", 2))))
     style = settings.get("schedule_style", "evenly")
     if style == "interval":
         every = max(1, int(settings.get("interval_value", 60)))
