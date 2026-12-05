@@ -760,7 +760,7 @@ $("search").addEventListener("click",search);$("queue").addEventListener("click"
  let busy=false,lastPointer=0;
  const showError=message=>{status.textContent=message;results.innerHTML='<div class="empty">Search failed. Check your connection and try again.</div>'};
  const draw=data=>{
-  const found=data.items||[];
+  const rawFound=data.items||[];const found=typeof applyDiscoveryRules==="function"?applyDiscoveryRules(rawFound):rawFound;
   const checked=data.providers_checked||[];
   const errors=data.provider_errors||[];
   status.textContent="Found "+found.length+" candidates"+(checked.length?" · Sources: "+checked.join(", "):"");
