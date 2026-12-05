@@ -1189,7 +1189,7 @@ class Default(WorkerEntrypoint):
                         mode = str(supplied.get("mode", "manual"))
                         if mode not in ("automatic", "approval", "manual"):
                             return _json({"error": "Invalid operating mode."}, 400)
-                        daily_limit = int(supplied.get("daily_limit", 4))
+                        daily_limit = int(supplied.get("daily_limit", 100))
                         candidate_limit = int(supplied.get("candidate_limit", 5))
                         approval_lead = int(supplied.get("approval_lead_minutes", 30))
                         interval_value = int(supplied.get("interval_value", 60))
@@ -1203,8 +1203,8 @@ class Default(WorkerEntrypoint):
                         timezone = str(supplied.get("timezone", "Asia/Kolkata"))
                         if timezone not in ("Asia/Kolkata", "UTC"):
                             return _json({"error": "Unsupported timezone."}, 400)
-                        window_start = str(supplied.get("window_start", "09:00"))
-                        window_end = str(supplied.get("window_end", "21:00"))
+                        window_start = str(supplied.get("window_start", "00:00"))
+                        window_end = str(supplied.get("window_end", "23:59"))
                         def valid_clock(value):
                             return isinstance(value, str) and len(value) == 5 and value[2] == ":" and value[:2].isdigit() and value[3:].isdigit() and 0 <= int(value[:2]) <= 23 and 0 <= int(value[3:]) <= 59
                         if not valid_clock(window_start) or not valid_clock(window_end) or window_end <= window_start:
