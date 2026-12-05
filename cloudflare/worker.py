@@ -16,6 +16,7 @@ from workers import WorkerEntrypoint, Response
 from studio import EDITOR_HTML
 from pdf_studio import PDF_STUDIO_HTML
 from youtube_studio import YOUTUBE_UPLOAD_HTML
+from automation_studio import AUTOMATION_HTML
 
 API = "https://commons.wikimedia.org/w/api.php"
 USER_AGENT = "REELBOT-AI/0.4 (rights-aware discovery; https://github.com/sg-nation2001/reelbot-ai)"
@@ -440,7 +441,7 @@ main{max-width:1240px}
 <div class="notice">A search result is not copyright clearance. Verify the exact licence, attribution, audio/music, third-party and privacy rights. Only explicitly reusable material may proceed to review. REELBOT stores metadata and source links only: it does not copy video files or publish automatically.</div>
 <div class="notice">Open workspace — no password required. Anyone with the site link can access the review queue, so do not save private or sensitive material here.</div>
 <section id="app">
-<div class="controls"><select id="category"><option value="">All funny categories</option><option value="animals_and_pets">Animals and pets</option><option value="funny_human_moments">Funny human moments</option><option value="unexpected_fails">Unexpected fails</option><option value="pranks_and_reactions">Pranks and reactions</option><option value="comedy_and_skits">Comedy and skits</option><option value="funny_babies_and_children">Funny babies and children</option><option value="funny_sports_moments">Funny sports moments</option><option value="memes_and_voiceover_comedy">Memes and voiceover comedy</option></select><select id="provider"><option value="all">All enabled sources</option><option value="commons">Wikimedia Commons</option><option value="archive">Internet Archive</option><option value="pixabay">Pixabay (API key required)</option><option value="youtube">YouTube CC references (API key required)</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button><button id="queue">Review queue</button><button onclick="location.href='/editor'">Open Advanced Video Studio</button><button onclick="location.href='/pdf'">Open PDF Studio</button></div>
+<div class="controls"><select id="category"><option value="">All funny categories</option><option value="animals_and_pets">Animals and pets</option><option value="funny_human_moments">Funny human moments</option><option value="unexpected_fails">Unexpected fails</option><option value="pranks_and_reactions">Pranks and reactions</option><option value="comedy_and_skits">Comedy and skits</option><option value="funny_babies_and_children">Funny babies and children</option><option value="funny_sports_moments">Funny sports moments</option><option value="memes_and_voiceover_comedy">Memes and voiceover comedy</option></select><select id="provider"><option value="all">All enabled sources</option><option value="commons">Wikimedia Commons</option><option value="archive">Internet Archive</option><option value="pixabay">Pixabay (API key required)</option><option value="youtube">YouTube CC references (API key required)</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button><button id="queue">Review queue</button><button onclick="location.href='/editor'">Open Advanced Video Studio</button><button onclick="location.href='/pdf'">Open PDF Studio</button><button onclick="location.href='/automation'">Automation Control Center</button></div>
 <div id="status" role="status" aria-live="polite">Discovery ready · 8 categories available</div><div id="results" class="grid"><div class="empty">Choose a category and search to discover candidate videos.</div></div>
 <div id="queuePanel" class="panel hidden"><div class="top"><strong>Saved review queue</strong><button id="refreshQueue">Refresh</button></div><div id="queueItems" class="meta">Loading…</div></div>
 <section class="studio">
@@ -812,6 +813,8 @@ class Default(WorkerEntrypoint):
         method, path = request.method, url.path
         if method == "GET" and path == "/youtube":
             return Response(YOUTUBE_UPLOAD_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+        if method == "GET" and path == "/automation":
+            return Response(AUTOMATION_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/editor":
             return Response(EDITOR_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/pdf":
@@ -977,6 +980,69 @@ class Default(WorkerEntrypoint):
                     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
                     await db.prepare("DELETE FROM owner_sessions WHERE token_hash = ?").bind(digest).run()
                 return _json({"authenticated": False}, 200, {"Set-Cookie": _session_cookie("", 0), "Cache-Control": "no-store"})
+            if path == "/api/automation/settings":
+                if not _same_origin(request):
+                    return _json({"error": "Invalid request origin"}, 403)
+                if not (getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or ""):
+                    return _json({"error": "Admin authentication is not configured. Add the REELBOT_OWNER_PASSWORD Worker secret first."}, 503)
+                if not await _owner_session(request, db):
+                    return _json({"error": "Please sign in with the REELBOT owner password."}, 401)
+                if method == "GET":
+                    row = await db.prepare("SELECT settings_json, updated_at FROM automation_settings WHERE id = 1").first()
+                    if not row:
+                        return _json({"settings": {}})
+                    try:
+                        settings = json.loads(row["settings_json"])
+                    except Exception:
+                        settings = {}
+                    return _json({"settings": settings, "updated_at": row["updated_at"]}, 200, {"Cache-Control": "no-store"})
+                if method == "PUT":
+                    try:
+                        body = await request.json()
+                        supplied = body.get("settings") or {}
+                        mode = str(supplied.get("mode", "manual"))
+                        if mode not in ("automatic", "approval", "manual"):
+                            return _json({"error": "Invalid operating mode."}, 400)
+                        daily_limit = int(supplied.get("daily_limit", 2))
+                        candidate_limit = int(supplied.get("candidate_limit", 5))
+                        approval_lead = int(supplied.get("approval_lead_minutes", 30))
+                        discovery_interval = int(supplied.get("discovery_interval_hours", 6))
+                        if not 1 <= daily_limit <= 20 or not 1 <= candidate_limit <= 10:
+                            return _json({"error": "Upload and candidate limits are outside the allowed range."}, 400)
+                        if not 5 <= approval_lead <= 1440 or discovery_interval not in (6, 12, 24):
+                            return _json({"error": "Approval timing or discovery interval is invalid."}, 400)
+                        timezone = str(supplied.get("timezone", "Asia/Kolkata"))
+                        if timezone not in ("Asia/Kolkata", "UTC"):
+                            return _json({"error": "Unsupported timezone."}, 400)
+                        times = supplied.get("times") or ["10:00", "18:00"]
+                        if not isinstance(times, list) or not 1 <= len(times) <= 8 or any(not isinstance(t, str) or len(t) != 5 or t[2] != ":" or not t[:2].isdigit() or not t[3:].isdigit() or not 0 <= int(t[:2]) <= 23 or not 0 <= int(t[3:]) <= 59 for t in times):
+                            return _json({"error": "Schedule times must use HH:MM in 24-hour format."}, 400)
+                        settings = {
+                            "mode": mode,
+                            "daily_limit": daily_limit,
+                            "timezone": timezone,
+                            "times": times,
+                            "approval_lead_minutes": approval_lead,
+                            "candidate_limit": candidate_limit,
+                            "discovery_interval_hours": discovery_interval,
+                            "pause_on_error": bool(supplied.get("pause_on_error", True)),
+                            "notify_admin": bool(supplied.get("notify_admin", True)),
+                            "emergency_stop": bool(supplied.get("emergency_stop", False)),
+                        }
+                        now = int(time.time())
+                        await db.prepare(
+                            "INSERT INTO automation_settings (id, settings_json, updated_at, updated_by) VALUES (1, ?, ?, 'owner') ON CONFLICT(id) DO UPDATE SET settings_json = excluded.settings_json, updated_at = excluded.updated_at, updated_by = 'owner'"
+                        ).bind(json.dumps(settings, separators=(",", ":")), now).run()
+                        await db.prepare(
+                            "INSERT INTO audit_log (event_type, actor, details_json) VALUES ('automation_settings_updated', 'owner', ?)"
+                        ).bind(json.dumps({"mode": mode, "emergency_stop": settings["emergency_stop"]})).run()
+                        return _json({"saved": True, "settings": settings, "updated_at": now}, 200, {"Cache-Control": "no-store"})
+                    except (TypeError, ValueError):
+                        return _json({"error": "Invalid automation settings."}, 400)
+                    except Exception:
+                        return _json({"error": "Could not save automation settings."}, 500)
+                return _json({"error": "Method not allowed."}, 405)
+
             if path.startswith("/api/review") and not _same_origin(request):
                 return _json({"error": "Invalid request origin"}, 403)
 
