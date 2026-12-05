@@ -433,7 +433,7 @@ main{max-width:1240px}
 <div class="notice">Open workspace — no password required. Anyone with the site link can access the review queue, so do not save private or sensitive material here.</div>
 <section id="app">
 <div class="controls"><select id="category"><option value="">All funny categories</option><option value="animals_and_pets">Animals and pets</option><option value="funny_human_moments">Funny human moments</option><option value="unexpected_fails">Unexpected fails</option><option value="pranks_and_reactions">Pranks and reactions</option><option value="comedy_and_skits">Comedy and skits</option><option value="funny_babies_and_children">Funny babies and children</option><option value="funny_sports_moments">Funny sports moments</option><option value="memes_and_voiceover_comedy">Memes and voiceover comedy</option></select><select id="provider"><option value="all">All enabled sources</option><option value="commons">Wikimedia Commons</option><option value="archive">Internet Archive</option><option value="pixabay">Pixabay (API key required)</option><option value="youtube">YouTube CC references (API key required)</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button><button id="queue">Review queue</button><button onclick="location.href='/editor'">Open Advanced Video Studio</button><button onclick="location.href='/pdf'">Open PDF Studio</button></div>
-<div id="status">Loading categories…</div><div id="results" class="grid"><div class="empty">Choose a category and search to discover candidate videos.</div></div>
+<div id="status" role="status" aria-live="polite">Discovery ready · 8 categories available</div><div id="results" class="grid"><div class="empty">Choose a category and search to discover candidate videos.</div></div>
 <div id="queuePanel" class="panel hidden"><div class="top"><strong>Saved review queue</strong><button id="refreshQueue">Refresh</button></div><div id="queueItems" class="meta">Loading…</div></div>
 <section class="studio">
   <div class="studio-box">
@@ -696,6 +696,8 @@ $("search").addEventListener("click",search);$("queue").addEventListener("click"
  status.textContent="Discovery ready · "+(category.options.length-1)+" categories";
  const oldButton=$("search");if(!oldButton)return;
  const button=oldButton.cloneNode(true);oldButton.replaceWith(button);
+ button.type="button";button.style.touchAction="manipulation";button.style.minHeight="54px";button.style.cursor="pointer";
+ let busy=false,lastPointer=0;
  const showError=message=>{status.textContent=message;results.innerHTML='<div class="empty">Search failed. Check your connection and try again.</div>'};
  const draw=data=>{
   const found=data.items||[];status.textContent="Found "+found.length+" candidates · "+(data.providers_checked||[]).join(", ");
@@ -709,13 +711,16 @@ $("search").addEventListener("click",search);$("queue").addEventListener("click"
    results.append(card);
   });
  };
- button.addEventListener("click",async()=>{
-  button.disabled=true;status.textContent="Searching video sources…";results.innerHTML='<div class="empty">Searching. This may take a few seconds…</div>';
+ const runSearch=async()=>{
+  if(busy)return;busy=true;button.disabled=true;status.textContent="Searching video sources…";results.innerHTML='<div class="empty">Searching. This may take a few seconds…</div>';
   try{const params=new URLSearchParams({limit:limit.value,provider:provider.value});if(category.value)params.set("category",category.value);
    const response=await fetch("/api/discover?"+params.toString(),{headers:{"Accept":"application/json"},cache:"no-store"});
    const data=await response.json();if(!response.ok)throw new Error(data.error||"HTTP "+response.status);draw(data);
-  }catch(error){showError("Discovery error: "+error.message)}finally{button.disabled=false}
- });
+  }catch(error){showError("Discovery error: "+(error?.message||String(error)))}finally{busy=false;button.disabled=false}
+ };
+ button.addEventListener("click",runSearch);
+ button.addEventListener("pointerup",event=>{if(event.pointerType==="touch"){event.preventDefault();lastPointer=Date.now();runSearch()}});
+ button.addEventListener("touchend",event=>{if(Date.now()-lastPointer<700)return;event.preventDefault();runSearch()},{passive:false});
 })();
 </script></body></html>"""
 
@@ -728,7 +733,7 @@ class Default(WorkerEntrypoint):
         if method == "GET" and path == "/pdf":
             return Response(PDF_STUDIO_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/":
-            return Response(HOME, headers={"content-type": "text/html; charset=utf-8"})
+            return Response(HOME, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store, max-age=0"})
         if method == "GET" and path == "/api/categories":
             payload = {key: value[0] for key, value in FUNNY_CATEGORIES.items()}
             return Response(json.dumps(payload), headers={"content-type": "application/json; charset=utf-8"})
