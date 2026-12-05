@@ -745,20 +745,26 @@ class Default(WorkerEntrypoint):
                     return _json({"error": "Unknown discovery provider"}, 400)
                 results, seen, failures, active = [], set(), [], []
                 if provider in ("all", "commons"):
-                    for key in selected:
-                        label, terms = FUNNY_CATEGORIES[key]
-                        try:
-                            found = await _search_commons(terms, limit)
-                            active.append("Wikimedia Commons")
-                            for item in found:
-                                source = item.get("source_url") or item.get("media_url")
-                                if source and source not in seen:
-                                    seen.add(source)
-                                    item["category"] = key
-                                    item["category_label"] = label
-                                    results.append(item)
-                        except Exception as exc:
-                            failures.append({"provider": "Wikimedia Commons", "category": key, "error": type(exc).__name__})
+                    # Run category searches concurrently; serial requests across all
+                    # eight categories made the default mobile search feel stalled.
+                    import asyncio
+                    found_lists = await asyncio.gather(
+                        *[_search_commons(FUNNY_CATEGORIES[key][1], limit) for key in selected],
+                        return_exceptions=True,
+                    )
+                    for key, found in zip(selected, found_lists):
+                        label = FUNNY_CATEGORIES[key][0]
+                        if isinstance(found, Exception):
+                            failures.append({"provider": "Wikimedia Commons", "category": key, "error": type(found).__name__})
+                            continue
+                        active.append("Wikimedia Commons")
+                        for item in found:
+                            source = item.get("source_url") or item.get("media_url")
+                            if source and source not in seen:
+                                seen.add(source)
+                                item["category"] = key
+                                item["category_label"] = label
+                                results.append(item)
                 search_label = FUNNY_CATEGORIES[category][0] if category else "funny comedy animals fails"
                 ia_terms = search_label.replace(" ", " OR ") if category else "funny OR comedy OR fails OR animals"
                 if provider in ("all", "archive"):
