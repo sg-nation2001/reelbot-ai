@@ -40,7 +40,7 @@ $("imageFile").onchange=async e=>{const f=e.target.files[0];if(!f)return;const d
 $("undo").onclick=()=>{if(!redo.length)return;pages[pageIndex].annotations=JSON.parse(redo.pop());drawOverlay()};
 $("prev").onclick=()=>{pageIndex=Math.max(0,pageIndex-1);renderPage()};$("next").onclick=()=>{pageIndex=Math.min(pages.length-1,pageIndex+1);renderPage()};
 function setZoom(value){zoom=Math.max(.35,Math.min(3,value));renderPage()}
-$("zoomIn").onclick=()=>setZoom(zoom+.15);$("zoomOut").onclick=()=>setZoom(zoom-.15);$("fitWidth").onclick=()=>setZoom(1);
+$("zoomIn").onclick=()=>setZoom(zoom+.15);$("zoomOut").onclick=()=>setZoom(zoom-.15);$("fitWidth").onclick=()=>setZoom(1);$("mobileZoomIn").onclick=()=>setZoom(zoom+.15);$("mobileZoomOut").onclick=()=>setZoom(zoom-.15);$("mobileFitWidth").onclick=()=>setZoom(1);
 $("stage").addEventListener("wheel",e=>{if(!e.ctrlKey)return;e.preventDefault();setZoom(zoom+(e.deltaY<0?.1:-.1))},{passive:false});
 $("rotate").onclick=()=>{if(!pages.length)return;pages[pageIndex].rotation=(pages[pageIndex].rotation+90)%360;renderAll()};
 $("up").onclick=()=>movePage(-1);$("down").onclick=()=>movePage(1);
