@@ -22,7 +22,7 @@ DEFAULT_IMPORT_DIR = os.getenv("REELBOT_IMPORT_DIR", "data/imports")
 def _validate_url(url: str) -> str:
     parsed = urlparse(url or "")
     if parsed.scheme != "https" or parsed.hostname not in ALLOWED_HOSTS:
-        raise ValueError("Only HTTPS media URLs hosted on approved Wikimedia or Internet Archive domains can be imported.")
+        raise ValueError("Only HTTPS media URLs hosted on upload.wikimedia.org or approved Internet Archive domains can be imported.")
     if parsed.username or parsed.password or parsed.port:
         raise ValueError("Media URL contains unsupported authority information.")
     suffix = Path(parsed.path).suffix.lower()
