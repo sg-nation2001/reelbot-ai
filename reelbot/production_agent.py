@@ -85,7 +85,8 @@ def init_production_db():
           day TEXT PRIMARY KEY,
           generated INTEGER NOT NULL DEFAULT 0,
           uploaded INTEGER NOT NULL DEFAULT 0,
-          failed INTEGER NOT NULL DEFAULT 0
+          failed INTEGER NOT NULL DEFAULT 0,
+          last_uploaded_at INTEGER NOT NULL DEFAULT 0
         )
         """)
 
@@ -125,8 +126,8 @@ def _probe(path: Path) -> dict[str, Any]:
 def _daily_counts():
     day = datetime.now().astimezone().date().isoformat()
     with _connect() as conn:
-        row = conn.execute("SELECT generated, uploaded, failed FROM production_daily WHERE day=?", (day,)).fetchone()
-    return dict(row) if row else {"generated": 0, "uploaded": 0, "failed": 0}
+        row = conn.execute("SELECT generated, uploaded, failed, last_uploaded_at FROM production_daily WHERE day=?", (day,)).fetchone()
+    return dict(row) if row else {"generated": 0, "uploaded": 0, "failed": 0, "last_uploaded_at": 0}
 
 
 def _bump_daily(field: str):
@@ -135,7 +136,7 @@ def _bump_daily(field: str):
     day = datetime.now().astimezone().date().isoformat()
     with _connect() as conn:
         conn.execute("INSERT OR IGNORE INTO production_daily(day) VALUES (?)", (day,))
-        conn.execute(f"UPDATE production_daily SET {field}={field}+1 WHERE day=?", (day,))
+        conn.execute("UPDATE production_daily SET uploaded=uploaded+1,last_uploaded_at=? WHERE day=?", (int(time.time()), day)) if field == "uploaded" else conn.execute(f"UPDATE production_daily SET {field}={field}+1 WHERE day=?", (day,))
 
 
 def enqueue_owner_originals() -> int:
