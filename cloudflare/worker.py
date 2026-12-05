@@ -825,13 +825,16 @@ class Default(WorkerEntrypoint):
             settings = json.loads(row["settings_json"])
         except Exception:
             return
-        if settings.get("mode") not in ("automatic", "approval") or settings.get("emergency_stop"):
-            return
         utc_now = datetime.fromtimestamp(float(scheduled_ms) / 1000, tz=dt_timezone.utc)
         offset = timedelta(hours=5, minutes=30) if settings.get("timezone") == "Asia/Kolkata" else timedelta(0)
         local_now = utc_now + offset
         local_date = local_now.date()
         local_time = local_now.strftime("%H:%M")
+        await db.prepare(
+            "UPDATE automation_custom_slots SET status = 'generation_blocked', updated_at = ? WHERE status = 'scheduled' AND (requested_date < ? OR (requested_date = ? AND requested_time <= ?))"
+        ).bind(tick_now, local_date.isoformat(), local_date.isoformat(), local_time).run()
+        if settings.get("mode") not in ("automatic", "approval") or settings.get("emergency_stop"):
+            return
         slots = calculate_daily_slots(settings, local_date)
         if local_time not in slots:
             return
@@ -843,10 +846,6 @@ class Default(WorkerEntrypoint):
             settings["mode"], int(scheduled_ms / 1000), int(scheduled_ms / 1000),
             "Time slot created. A finished video asset and server-side YouTube authorization are still required before upload."
         ).run()
-        # One-time favourites are surfaced as due, but are not falsely marked generated.
-        await db.prepare(
-            "UPDATE automation_custom_slots SET status = 'generation_blocked', updated_at = ?, custom_prompt = custom_prompt WHERE status = 'scheduled' AND (requested_date < ? OR (requested_date = ? AND requested_time <= ?))"
-        ).bind(tick_now, local_date.isoformat(), local_date.isoformat(), local_time).run()
 
     async def fetch(self, request):
         url = urlparse(request.url)
@@ -1181,7 +1180,7 @@ class Default(WorkerEntrypoint):
                         active_days = supplied.get("active_days") or list(WEEKDAYS)
                         if not isinstance(active_days, list) or not active_days or len(set(active_days)) != len(active_days) or any(day not in WEEKDAYS for day in active_days):
                             return _json({"error": "Select at least one valid weekday."}, 400)
-                        selected_categories = supplied.get("selected_categories") or list(FUNNY_CATEGORIES)
+                        selected_categories = supplied.get("selected_categories") or ["animals_and_pets", "funny_human_moments", "unexpected_fails", "comedy_and_skits", "memes_and_voiceover_comedy"]
                         if not isinstance(selected_categories, list) or not selected_categories or len(set(selected_categories)) != len(selected_categories) or any(key not in FUNNY_CATEGORIES for key in selected_categories):
                             return _json({"error": "Select at least one valid Shorts content category."}, 400)
                         settings = {
