@@ -1052,8 +1052,10 @@ class Default(WorkerEntrypoint):
                         approval_lead = int(supplied.get("approval_lead_minutes", 30))
                         interval_value = int(supplied.get("interval_value", 60))
                         discovery_interval_value = int(supplied.get("discovery_interval_value", 6))
-                        if not 1 <= daily_limit <= 20 or not 1 <= candidate_limit <= 10:
-                            return _json({"error": "Daily upload target must be 1–20 and candidate limit 1–10."}, 400)
+                        if not 1 <= daily_limit <= 20:
+                            return _json({"error": "Daily video target must be between 1 and 20."}, 400)
+                        if not 1 <= candidate_limit <= 20:
+                            return _json({"error": "Candidates per discovery run must be between 1 and 20."}, 400)
                         if not 5 <= approval_lead <= 1440 or not 1 <= interval_value <= 720 or not 1 <= discovery_interval_value <= 720:
                             return _json({"error": "Approval and interval values are outside the allowed range."}, 400)
                         timezone = str(supplied.get("timezone", "Asia/Kolkata"))
