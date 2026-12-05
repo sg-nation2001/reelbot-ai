@@ -13,6 +13,7 @@ No cloud rendering, scraping, watermark removal, or automatic licence clearance.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -20,6 +21,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -41,6 +43,7 @@ DB_PATH = Path(os.getenv("REELBOT_DB_PATH", str(DATA / "reelbot.db")))
 VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".m4v", ".mkv", ".ogv"}
 OLLAMA_URL = os.getenv("REELBOT_OLLAMA_URL", "http://127.0.0.1:11434")
 OLLAMA_MODEL = os.getenv("REELBOT_OLLAMA_MODEL", "qwen2.5:3b")
+OLLAMA_VISION_MODEL = os.getenv("REELBOT_OLLAMA_VISION_MODEL", "qwen2.5vl:3b")
 PIPER_EXE = os.getenv("REELBOT_PIPER_EXE", "piper")
 PIPER_MODEL = os.getenv("REELBOT_PIPER_MODEL", "")
 FFMPEG = os.getenv("REELBOT_FFMPEG", "ffmpeg")
@@ -202,30 +205,50 @@ def enqueue_approved_review_items() -> int:
     return added
 
 
-def _generate_script(title: str, category: str, source_type: str) -> str:
-    """Generate original commentary locally; no paid LLM or remote API."""
-    prompt = (
-        "Write a fresh, original, family-friendly YouTube Shorts voiceover in English. "
-        "It must add meaningful commentary, not merely describe or repeat the clip. "
-        "Do not invent factual claims, identities, dialogue, or context not supplied. "
-        "Use 45 to 70 words, a strong first sentence, one playful observation, and a concise ending. "
-        "No hashtags, stage directions, quotation marks, or calls to subscribe.\n"
-        f"Video title/context: {title}\nCategory: {category}\nSource type: {source_type}\n"
-        "Return only the narration."
-    )
-    response = requests.post(
-        f"{OLLAMA_URL.rstrip('/')}/api/generate",
-        json={"model": OLLAMA_MODEL, "prompt": prompt, "stream": False,
-              "options": {"temperature": 0.75, "num_predict": 180}},
-        timeout=240,
-    )
-    response.raise_for_status()
-    script = str(response.json().get("response") or "").strip()
-    words = script.split()
-    if len(words) < 30 or len(words) > 85:
-        raise ValueError(f"Local script model returned {len(words)} words; expected 35–125.")
-    return script
-
+def _generate_script(title: str, category: str, source_type: str, source_path: Path, duration: float) -> str:
+    """Use a local vision model to ground original commentary in sampled frames."""
+    with tempfile.TemporaryDirectory(prefix="reelbot-frames-") as temp_dir:
+        images = []
+        for index, fraction in enumerate((0.15, 0.5, 0.85)):
+            frame = Path(temp_dir) / f"frame_{index}.jpg"
+            timestamp = max(0.5, duration * fraction)
+            _run([FFMPEG, "-y", "-ss", str(timestamp), "-i", str(source_path),
+                  "-frames:v", "1", "-vf", "scale=512:-1", "-q:v", "5", str(frame)], 90)
+            if not frame.is_file() or frame.stat().st_size < 1000:
+                raise RuntimeError("Could not inspect source video frames; refusing to auto-publish.")
+            images.append(base64.b64encode(frame.read_bytes()).decode("ascii"))
+        prompt = (
+            "You are the visual quality and rights-safety gate for a comedy Shorts channel. "
+            "Analyze only what is visible in these sampled frames; do not guess identities, events, dialogue or facts. "
+            "If a child/minor is identifiable or central, if the clip shows dangerous imitation, injury, humiliation, "
+            "sexual content, hate, graphic violence, private information, a TV/movie/cartoon/game broadcast, "
+            "a watermark that suggests another platform/creator, or if the context cannot be understood safely, "
+            "set safe_to_publish to false. This is a conservative triage, not legal clearance. "
+            "If safe, write fresh commentary that adds an original observation about the visible action. "
+            "Return ONLY valid JSON with keys safe_to_publish (boolean), reason (string), visual_summary (string), "
+            "voiceover (string of 45-70 English words). Do not include hashtags. "
+            f"Metadata title: {title}. Category: {category}. Source type: {source_type}."
+        )
+        response = requests.post(
+            f"{OLLAMA_URL.rstrip('/')}/api/chat",
+            json={"model": OLLAMA_VISION_MODEL, "stream": False, "format": "json",
+                  "messages": [{"role": "user", "content": prompt, "images": images}],
+                  "options": {"temperature": 0.2, "num_predict": 350}},
+            timeout=600,
+        )
+        response.raise_for_status()
+        raw = str((response.json().get("message") or {}).get("content") or "").strip()
+        try:
+            result = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError("Local vision model did not return valid safety JSON; job blocked.") from exc
+        if result.get("safe_to_publish") is not True:
+            raise ValueError("Local visual safety gate blocked this video: " + str(result.get("reason") or "review required")[:300])
+        script = str(result.get("voiceover") or "").strip()
+        words = script.split()
+        if len(words) < 30 or len(words) > 85:
+            raise ValueError(f"Local vision model returned {len(words)} narration words; expected 30–85.")
+        return script
 
 def _make_voice(script: str, destination: Path):
     if not PIPER_MODEL:
@@ -245,7 +268,7 @@ def render_job(job: dict) -> Path:
     if not source.is_file():
         raise FileNotFoundError(f"Source file missing: {source}")
     info = _probe(source)
-    script = _generate_script(job["title"], job["category"], job["source_type"])
+    script = _generate_script(job["title"], job["category"], job["source_type"], source, info["duration"])
     voice = OUTPUT / f"{job['id']}_voice.wav"
     rendered = OUTPUT / f"{job['id']}_{_safe_stem(job['title'])}.mp4"
     OUTPUT.mkdir(parents=True, exist_ok=True)
