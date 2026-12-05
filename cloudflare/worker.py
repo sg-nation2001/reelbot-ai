@@ -352,6 +352,74 @@ footer{max-width:1160px;margin:32px auto;padding:0 20px 34px;color:#858b8b;font-
  .top>.row{flex-wrap:wrap}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
+/* REELBOT mobile product redesign — dashboard */
+:root{--orange:#ff914d;--orange-soft:#39271c;--bg:#0b0d10;--surface:#14181d;--surface-2:#1b2127;--line:#2b343d;--muted:#a6b0b8}
+body{background:radial-gradient(ellipse at 85% -15%,#392719 0%,#11161b 38%,#0b0d10 75%)}
+header{padding-top:26px;padding-bottom:26px;background:linear-gradient(120deg,#171d23 0%,#11161b 65%,#2b1d14 100%)}
+main{max-width:1240px}
+.controls{align-items:stretch;padding:14px;background:#12171c;border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 32px #0003}
+.controls select{min-width:150px;flex:1}
+.controls button{min-height:44px}
+.card{border-radius:17px;background:linear-gradient(160deg,#1a2026,#12171c);box-shadow:0 12px 28px #0003}
+.card .preview{background:#080b0e;aspect-ratio:16/9}
+.body{padding:17px}
+.title{font-size:15px;line-height:1.45;min-height:2.8em}
+.risk-note{border-radius:9px;padding:9px;background:#0e1216}
+.save{width:100%;min-height:46px;margin-top:8px}
+#queuePanel{background:linear-gradient(145deg,#1a2026,#12171c);border-color:#48515a}
+.item{padding:16px 0}
+.item .row{gap:8px}
+.item button{min-height:43px}
+#status{padding:10px 12px;border-radius:10px;background:#141a20;border:1px solid #27313a}
+.studio{align-items:start}
+.studio-box{background:linear-gradient(150deg,#1a2026,#12171c)}
+@media(max-width:600px){
+ header{padding:22px 16px 18px}
+ header h1{font-size:25px;letter-spacing:-.7px;line-height:1.15}
+ header p{font-size:12px;line-height:1.5;margin-top:8px}
+ main{padding:0 12px;margin:14px auto}
+ .top{align-items:center;gap:10px}
+ .top>strong{font-size:16px}
+ .top>.row{width:auto;justify-content:flex-end}
+ .top .badge{max-width:180px;line-height:1.35}
+ .top button{min-height:40px}
+ .notice{padding:12px 13px;margin:11px 0;border-radius:12px;font-size:11px}
+ .controls{display:grid;grid-template-columns:1fr 1fr;gap:9px;padding:11px;margin:12px 0;border-radius:14px}
+ .controls select{grid-column:1/-1;width:100%;min-height:47px;font-size:14px}
+ .controls button{width:100%;min-height:47px;font-size:13px}
+ .controls button:last-child{grid-column:1/-1}
+ #status{font-size:12px;margin:10px 0;padding:10px}
+ .grid{grid-template-columns:minmax(0,1fr);gap:13px}
+ .card{border-radius:15px}
+ .card .preview{aspect-ratio:16/9;max-height:230px}
+ .body{padding:14px}
+ .title{font-size:15px;min-height:0;margin-bottom:8px}
+ .meta{font-size:12px;line-height:1.65}
+ .pill{font-size:10px;padding:5px 9px}
+ .risk-note{font-size:11px;padding:10px}
+ .panel,.studio-box{padding:14px;border-radius:14px}
+ .studio{gap:12px;margin-top:14px}
+ .studio-box h2{font-size:17px}
+ .studio-fields{gap:12px}
+ .studio-fields label{font-size:13px}
+ .studio-fields input,.studio-fields textarea{font-size:16px;min-height:44px}
+ .studio-actions button{min-height:47px;font-size:13px}
+ .item{padding:15px 0}
+ .item .row{display:grid;grid-template-columns:1fr 1fr}
+ .item .row label,.item .row input{grid-column:1/-1}
+ .item .row button{width:100%;min-height:46px}
+ #queuePanel{scroll-margin-top:10px}
+ footer{font-size:10px;line-height:1.6}
+}
+@media(max-width:380px){
+ header h1{font-size:22px}
+ .top>.row{gap:5px}
+ .top .badge{max-width:135px}
+ .controls{grid-template-columns:1fr}
+ .controls select,.controls button,.controls button:last-child{grid-column:1}
+}
+@media(hover:none){.card:hover{transform:none}.controls button,.item button,.save{touch-action:manipulation}}
 </style></head><body>
 <header><h1>REELBOT AI <span style="color:#f07824">/ Funny Shorts Studio</span></h1><p>Discover funny clips, inspect licence evidence, and manage your review queue.</p></header>
 <main>
