@@ -812,44 +812,60 @@ $("search").addEventListener("click",search);$("queue").addEventListener("click"
 
 class Default(WorkerEntrypoint):
     async def scheduled(self, controller, env, ctx):
-        """Check the saved local timetable every minute and record its heartbeat."""
+        """Run one idempotent timetable tick and persist an observable heartbeat."""
         db = env.DB
-        scheduled_ms = getattr(controller, "scheduledTime", None) or int(time.time() * 1000)
-        tick_now = int(scheduled_ms / 1000)
-        await db.prepare(
-            "INSERT INTO automation_runtime (id, last_tick_at, last_status, last_error) VALUES (1, ?, 'running', '') ON CONFLICT(id) DO UPDATE SET last_tick_at = excluded.last_tick_at, last_status = 'running', last_error = ''"
-        ).bind(tick_now).run()
-        row = await db.prepare("SELECT settings_json FROM automation_settings WHERE id = 1").first()
-        if not row:
-            return
+        actual_tick = int(time.time())
+        scheduled_ms = getattr(controller, "scheduledTime", None) or actual_tick * 1000
         try:
+            await db.prepare(
+                "INSERT INTO automation_runtime (id, last_tick_at, last_status, last_error) VALUES (1, ?, 'running', '') ON CONFLICT(id) DO UPDATE SET last_tick_at = excluded.last_tick_at, last_status = 'running', last_error = ''"
+            ).bind(actual_tick).run()
+
+            row = await db.prepare("SELECT settings_json FROM automation_settings WHERE id = 1").first()
+            if not row:
+                await db.prepare(
+                    "UPDATE automation_runtime SET last_status = 'idle', last_error = '' WHERE id = 1"
+                ).run()
+                return
+
             settings = json.loads(row["settings_json"])
-        except Exception:
-            return
-        utc_now = datetime.fromtimestamp(float(scheduled_ms) / 1000, tz=dt_timezone.utc)
-        offset = timedelta(hours=5, minutes=30) if settings.get("timezone") == "Asia/Kolkata" else timedelta(0)
-        local_now = utc_now + offset
-        local_date = local_now.date()
-        local_time = local_now.strftime("%H:%M")
-        india_now = utc_now + timedelta(hours=5, minutes=30)
-        india_date = india_now.date().isoformat()
-        india_time = india_now.strftime("%H:%M")
-        await db.prepare(
-            "UPDATE automation_custom_slots SET status = 'generation_blocked', updated_at = ? WHERE status = 'scheduled' AND (requested_date < ? OR (requested_date = ? AND requested_time <= ?))"
-        ).bind(tick_now, india_date, india_date, india_time).run()
-        if settings.get("mode") not in ("automatic", "approval") or settings.get("emergency_stop"):
-            return
-        slots = calculate_daily_slots(settings, local_date)
-        if local_time not in slots:
-            return
-        slot_key = local_date.isoformat() + ":" + local_time + ":" + str(settings.get("timezone", "UTC"))
-        await db.prepare(
-            "INSERT OR IGNORE INTO automation_slots (slot_key, local_date, local_time, timezone, mode, status, created_at, updated_at, notes) VALUES (?, ?, ?, ?, ?, 'waiting_for_content', ?, ?, ?)"
-        ).bind(
-            slot_key, local_date.isoformat(), local_time, settings.get("timezone", "UTC"),
-            settings["mode"], int(scheduled_ms / 1000), int(scheduled_ms / 1000),
-            "Time slot created. A finished video asset and server-side YouTube authorization are still required before upload."
-        ).run()
+            utc_now = datetime.fromtimestamp(float(scheduled_ms) / 1000, tz=dt_timezone.utc)
+            offset = timedelta(hours=5, minutes=30) if settings.get("timezone") == "Asia/Kolkata" else timedelta(0)
+            local_now = utc_now + offset
+            local_date = local_now.date()
+            local_time = local_now.strftime("%H:%M")
+            india_now = utc_now + timedelta(hours=5, minutes=30)
+            india_date = india_now.date().isoformat()
+            india_time = india_now.strftime("%H:%M")
+
+            await db.prepare(
+                "UPDATE automation_custom_slots SET status = 'generation_blocked', updated_at = ? WHERE status = 'scheduled' AND (requested_date < ? OR (requested_date = ? AND requested_time <= ?))"
+            ).bind(actual_tick, india_date, india_date, india_time).run()
+
+            if settings.get("mode") in ("automatic", "approval") and not settings.get("emergency_stop"):
+                slots = calculate_daily_slots(settings, local_date)
+                if local_time in slots:
+                    slot_key = local_date.isoformat() + ":" + local_time + ":" + str(settings.get("timezone", "UTC"))
+                    await db.prepare(
+                        "INSERT OR IGNORE INTO automation_slots (slot_key, local_date, local_time, timezone, mode, status, created_at, updated_at, notes) VALUES (?, ?, ?, ?, ?, 'waiting_for_content', ?, ?, ?)"
+                    ).bind(
+                        slot_key, local_date.isoformat(), local_time, settings.get("timezone", "UTC"),
+                        settings["mode"], actual_tick, actual_tick,
+                        "Time slot created. Video rendering and server-side YouTube publishing are not connected yet."
+                    ).run()
+
+            await db.prepare(
+                "UPDATE automation_runtime SET last_status = 'ok', last_error = '' WHERE id = 1"
+            ).run()
+        except Exception as exc:
+            message = (str(exc) or type(exc).__name__)[:500]
+            try:
+                await db.prepare(
+                    "UPDATE automation_runtime SET last_status = 'error', last_error = ? WHERE id = 1"
+                ).bind(message).run()
+            except Exception:
+                pass
+            raise
 
     async def fetch(self, request):
         url = urlparse(request.url)
@@ -1090,15 +1106,19 @@ class Default(WorkerEntrypoint):
                 today = await db.prepare("SELECT COUNT(*) AS n FROM youtube_uploads WHERE uploaded_at >= ?").bind(today_start).first()
                 week = await db.prepare("SELECT COUNT(*) AS n FROM youtube_uploads WHERE uploaded_at >= ?").bind(week_start).first()
                 total = await db.prepare("SELECT COUNT(*) AS n FROM youtube_uploads").first()
-                latest = await db.prepare("SELECT title, category_key, privacy_status, uploaded_at, video_url FROM youtube_uploads ORDER BY uploaded_at DESC LIMIT 50").all()
+                latest = await db.prepare("SELECT video_id, title, category_key, privacy_status, uploaded_at, video_url FROM youtube_uploads ORDER BY uploaded_at DESC LIMIT 50").all()
                 runtime = await db.prepare("SELECT last_tick_at, last_status, last_error FROM automation_runtime WHERE id = 1").first()
                 last_tick = int(runtime["last_tick_at"]) if runtime else 0
+                tick_age = max(0, int(time.time()) - last_tick) if last_tick else None
+                tick_status = runtime["last_status"] if runtime else "not_started"
+                tick_error = runtime["last_error"] if runtime else ""
+                healthy = bool(last_tick and tick_age is not None and tick_age < 180 and tick_status in ("ok", "idle", "running"))
                 return _json({
                     "today": int(today["n"] if today else 0),
                     "last_7_days": int(week["n"] if week else 0),
                     "total": int(total["n"] if total else 0),
                     "latest": latest.results or [],
-                    "scheduler": {"healthy": bool(last_tick and int(time.time()) - last_tick < 180), "last_tick_at": last_tick, "status": runtime["last_status"] if runtime else "not_started", "last_error": runtime["last_error"] if runtime else ""},
+                    "scheduler": {"healthy": healthy, "last_tick_at": last_tick, "last_tick_age_seconds": tick_age, "status": tick_status, "last_error": tick_error},
                 }, 200, {"Cache-Control": "no-store"})
                 return _json({"error": "Method not allowed."}, 405)
 
