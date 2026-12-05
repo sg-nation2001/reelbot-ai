@@ -508,10 +508,10 @@ function youtubeVideoId(item){
  if(/^[A-Za-z0-9_-]{11}$/.test(direct))return direct;
  try{
   const u=new URL(String(item.source_url||""));
-  const host=u.hostname.toLowerCase().replace(/^www\\./,"");
+  const host=u.hostname.toLowerCase().replace(/^www\./,"");
   if(host==="youtu.be")return u.pathname.split("/").filter(Boolean)[0]||"";
   if(host==="youtube.com"||host==="m.youtube.com"||host==="youtube-nocookie.com"){
-   const id=u.searchParams.get("v")||u.pathname.match(/\\/(?:embed|shorts|live)\\/([A-Za-z0-9_-]{11})/)?.[1]||"";
+   const id=u.searchParams.get("v")||u.pathname.match(/\/(?:embed|shorts|live)\/([A-Za-z0-9_-]{11})/)?.[1]||"";
    return /^[A-Za-z0-9_-]{11}$/.test(id)?id:"";
   }
  }catch{}
@@ -522,16 +522,16 @@ function render(){
  if(!items.length){root.innerHTML='<div class="empty">No video candidates found. Try another category.</div>';return}
  items.forEach((item,index)=>{
   const c=document.createElement("article");c.className="card";
-  const playable=item.media_url&&/^https:\\/\\//i.test(item.media_url);
+  const playable=item.media_url&&/^https:\/\//i.test(item.media_url);
   const videoId=youtubeVideoId(item);
-  const isYouTube=!!videoId||String(item.provider||"").toLowerCase().includes("youtube")||/youtube\\.com|youtu\\.be/i.test(String(item.source_url||""));
+  const isYouTube=!!videoId||String(item.provider||"").toLowerCase().includes("youtube")||/youtube\.com|youtu\.be/i.test(String(item.source_url||""));
   const watchUrl=item.source_url||(videoId?"https://www.youtube.com/watch?v="+videoId:"https://www.youtube.com/");
   const thumbnail=item.thumbnail_url||(videoId?"https://img.youtube.com/vi/"+videoId+"/hqdefault.jpg":"");
   const risk=riskAssessment(item);
   let preview;
   if(isYouTube){
    preview='<a class="preview yt-preview" style="position:relative;display:block;overflow:hidden;aspect-ratio:16/9;background:#101214" href="'+safe(watchUrl)+'" target="_blank" rel="noopener noreferrer" aria-label="Open original YouTube watch page">'+
-    (thumbnail?'<img loading="lazy" referrerpolicy="no-referrer" style="display:block;width:100%;height:100%;object-fit:cover" src="'+safe(thumbnail)+'" alt="YouTube thumbnail" onerror="this.style.display=\\'none\\'">':'')+
+    (thumbnail?'<img loading="lazy" referrerpolicy="no-referrer" style="display:block;width:100%;height:100%;object-fit:cover" src="'+safe(thumbnail)+'" alt="YouTube thumbnail" onerror="this.remove()">':'')+
     '<span style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:9px 13px;border-radius:999px;background:#111d;color:#fff;font-weight:700">▶ Open YouTube watch page</span></a>';
   }else if(playable){
    preview='<video class="preview" controls preload="metadata" playsinline src="'+safe(item.media_url)+'"></video>';
