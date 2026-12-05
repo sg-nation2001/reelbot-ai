@@ -1,0 +1,148 @@
+"""One-video cloud publisher run by GitHub-hosted Actions (no owner PC required)."""
+from __future__ import annotations
+import os, sys, time, tempfile
+from pathlib import Path
+from urllib.parse import urlparse, urljoin
+
+import requests
+from google.oauth2.credentials import Credentials
+from google.auth.transport.requests import Request
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
+
+CLOUD_URL = os.environ["REELBOT_CLOUD_URL"].rstrip("/")
+TOKEN = os.environ["REELBOT_AGENT_TOKEN"]
+CLIENT_ID = os.environ["YOUTUBE_CLIENT_ID"]
+CLIENT_SECRET = os.environ["YOUTUBE_CLIENT_SECRET"]
+REFRESH_TOKEN = os.environ["YOUTUBE_REFRESH_TOKEN"]
+MAX_BYTES = 100 * 1024 * 1024
+ALLOWED = {"upload.wikimedia.org", "archive.org", "www.archive.org", "pixabay.com", "cdn.pixabay.com"}
+
+def api(path, payload=None):
+    r = requests.post(CLOUD_URL + path, json=payload or {},
+                      headers={"Authorization": "Bearer " + TOKEN}, timeout=45)
+    r.raise_for_status()
+    return r.json()
+
+def download(url: str, destination: Path):
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not (host in ALLOWED or host.endswith(".archive.org") or host.endswith(".pixabay.com")):
+        raise ValueError("Media host is not on REELBOT's approved source allowlist.")
+    total = 0
+    current = url
+    for redirect_count in range(6):
+        parsed = urlparse(current)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or not (host in ALLOWED or host.endswith(".archive.org") or host.endswith(".pixabay.com")):
+            raise ValueError("Media redirect left the approved source host allowlist.")
+        response = requests.get(current, stream=True, timeout=(20, 90), allow_redirects=False)
+        if response.status_code in (301, 302, 303, 307, 308):
+            location = response.headers.get("Location")
+            response.close()
+            if not location or redirect_count == 5:
+                raise ValueError("Media source returned an invalid or excessive redirect.")
+            current = urljoin(current, location)
+            continue
+        response.raise_for_status()
+        length = int(response.headers.get("Content-Length") or 0)
+        if length > MAX_BYTES:
+            response.close()
+            raise ValueError("Video exceeds the 100 MB cloud upload limit.")
+        try:
+            with destination.open("wb") as f:
+                for chunk in response.iter_content(1024 * 1024):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > MAX_BYTES:
+                        raise ValueError("Video exceeded the 100 MB cloud upload limit.")
+                    f.write(chunk)
+        finally:
+            response.close()
+        break
+    if not destination.exists():
+        raise ValueError("Media source could not be downloaded.")
+    if total < 1024:
+        raise ValueError("Downloaded video is empty or invalid.")
+    return total
+
+def verify_short(path: Path):
+    import json, subprocess
+    p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                        "-show_entries", "stream=codec_type,width,height",
+                        "-of", "json", str(path)], capture_output=True, text=True, timeout=45)
+    if p.returncode:
+        raise ValueError("Could not inspect downloaded video.")
+    data = json.loads(p.stdout)
+    duration = float((data.get("format") or {}).get("duration") or 0)
+    video = next((x for x in data.get("streams", []) if x.get("codec_type") == "video"), None)
+    if not video or not video.get("width") or not video.get("height"):
+        raise ValueError("Source has no readable video stream.")
+    if duration <= 0 or duration > 180:
+        raise ValueError("Shorts source must be 3 minutes or less.")
+    if float(video["height"]) / float(video["width"]) < 1.45:
+        raise ValueError("Source is not vertical or near-square; refusing to publish it as a Short.")
+
+def publish(item, path: Path):
+    creds = Credentials(
+        token=None, refresh_token=REFRESH_TOKEN,
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=CLIENT_ID, client_secret=CLIENT_SECRET,
+        scopes=["https://www.googleapis.com/auth/youtube.upload"],
+    )
+    creds.refresh(Request())
+    youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    attribution = (item.get("attribution_text") or "").strip()
+    description = " #Shorts"
+    if attribution:
+        description = attribution[:1800] + "\n\n#Shorts"
+    title = (item.get("title") or "comyMAN Short").strip()[:95]
+    body = {
+        "snippet": {"title": title, "description": description,
+                    "categoryId": "23", "tags": ["Shorts", "comedy"]},
+        "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False},
+    }
+    request = youtube.videos().insert(
+        part="snippet,status", body=body,
+        media_body=MediaFileUpload(str(path), chunksize=8 * 1024 * 1024,
+                                   resumable=True, mimetype=(item.get("mime_type") if str(item.get("mime_type") or "").startswith("video/") else "video/mp4")),
+        notifySubscribers=False,
+    )
+    response = None
+    while response is None:
+        status, response = request.next_chunk()
+        if status:
+            print(f"YouTube upload: {int(status.progress() * 100)}%")
+    return response["id"], title
+
+def main():
+    claim = api("/api/cloud-publisher/claim")
+    if not claim.get("claimed"):
+        print("No due approved video is ready:", claim.get("reason", "empty queue"))
+        return 0
+    job_id = int(claim["job_id"])
+    item = claim["item"]
+    try:
+        with tempfile.TemporaryDirectory(prefix="reelbot-cloud-") as td:
+            path = Path(td) / "source.mp4"
+            size = download(item["media_url"], path)
+            verify_short(path)
+            video_id, title = publish(item, path)
+        api("/api/cloud-publisher/complete", {
+            "job_id": job_id, "status": "uploaded", "video_id": video_id, "title": title,
+            "category_key": item.get("category") or "uncategorized",
+        })
+        print(f"Uploaded privately: https://www.youtube.com/watch?v={video_id} ({size} bytes)")
+        return 0
+    except Exception as exc:
+        message = (str(exc) or type(exc).__name__)[:500]
+        try:
+            api("/api/cloud-publisher/complete", {"job_id": job_id, "status": "failed", "error": message})
+        except Exception as report_error:
+            print("Could not report job result:", report_error, file=sys.stderr)
+        print("Cloud publish failed:", message, file=sys.stderr)
+        return 1
+
+if __name__ == "__main__":
+    raise SystemExit(main())
