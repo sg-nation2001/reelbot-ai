@@ -41,8 +41,8 @@ a{color:#e9a36e}@media(max-width:600px){main{margin:12px auto;padding:0 10px}.pa
 </section>
 <section class="panel">
 <h2>2. Select your finished video</h2>
-<p class="muted">Export MP4 from the REELBOT Video Studio, then choose that file here. The video is uploaded directly from your browser to Google; it is not uploaded to REELBOT storage.</p>
-<label for="video">Short video (MP4 recommended)</label><input id="video" type="file" accept="video/mp4,video/*">
+<p class="muted">Export a vertical Short from the REELBOT Video Studio (WebM or MP4), then choose that file here. The video is uploaded directly from your browser to Google; it is not uploaded to REELBOT storage.</p>
+<label for="video">Vertical Short (WebM or MP4)</label><input id="video" type="file" accept="video/mp4,video/*">
 <div id="fileInfo" class="muted" style="margin-top:7px">No file selected</div>
 <label for="title">YouTube title (max 100 characters)</label><input id="title" maxlength="100" placeholder="Your Short title #Shorts">
 <label for="description">Description</label><textarea id="description" maxlength="5000" placeholder="Add context, credits and any required attribution."></textarea>
