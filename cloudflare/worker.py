@@ -15,6 +15,7 @@ from workers import fetch
 from workers import WorkerEntrypoint, Response
 from studio import EDITOR_HTML
 from pdf_studio import PDF_STUDIO_HTML
+from youtube_studio import YOUTUBE_UPLOAD_HTML
 
 API = "https://commons.wikimedia.org/w/api.php"
 USER_AGENT = "REELBOT-AI/0.4 (rights-aware discovery; https://github.com/sg-nation2001/reelbot-ai)"
@@ -809,6 +810,8 @@ class Default(WorkerEntrypoint):
     async def fetch(self, request):
         url = urlparse(request.url)
         method, path = request.method, url.path
+        if method == "GET" and path == "/youtube":
+            return Response(YOUTUBE_UPLOAD_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/editor":
             return Response(EDITOR_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/pdf":
