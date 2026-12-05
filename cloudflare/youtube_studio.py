@@ -102,6 +102,13 @@ $("upload").addEventListener("click",async()=>{
  if(!title){status("Enter a YouTube title.",true);$("title").focus();return}
  if(title.length>100){status("YouTube titles must be 100 characters or fewer.",true);return}
  if(!file.type.startsWith("video/")){status("Choose a valid video file.",true);return}
+ const probe=document.createElement("video");probe.preload="metadata";const probeUrl=URL.createObjectURL(file);
+ try{
+  await new Promise((resolve,reject)=>{probe.onloadedmetadata=resolve;probe.onerror=()=>reject(new Error("Cannot read this video's format."));probe.src=probeUrl});
+  if(probe.videoHeight<=probe.videoWidth)throw new Error("REELBOT uploads Shorts only. Export a vertical 9:16 video from Video Studio.");
+  if(probe.duration>180)throw new Error("Shorts upload limit: this video is longer than 3 minutes.");
+ }catch(e){URL.revokeObjectURL(probeUrl);status(e.message,true);return}
+ URL.revokeObjectURL(probeUrl);
  busy=true;update();$("result").textContent="";$("progressBar").style.width="0%";
  try{
   const description=$("description").value;
