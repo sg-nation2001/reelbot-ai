@@ -23,6 +23,8 @@ jobs:
       - run: python -m compileall -q reelbot
       - name: Compile Cloudflare Worker Python entrypoint
         run: python -m py_compile cloudflare/worker.py
+      - name: Compile YouTube upload studio Python module
+        run: python -m py_compile cloudflare/youtube_studio.py
       - name: Compile PDF Studio Python module
         run: python -m py_compile cloudflare/pdf_studio.py
       - name: Live Wikimedia Commons smoke check
