@@ -385,7 +385,8 @@ def main():
         confirmation = ORIGINALS / "RIGHTS_CONFIRMED.txt"
         if not confirmation.exists():
             confirmation.write_text(
-                "I confirm that every video I place in this folder is mine or I have permission to use it commercially, including its audio and people shown.\n",
+                "TEMPLATE ONLY. Do not queue originals until you have checked all files. Replace this file with the exact confirmation below.\n"
+                "I CONFIRM I OWN OR HAVE COMMERCIAL PERMISSION FOR EVERY FILE IN THIS FOLDER\n",
                 encoding="utf-8"
             )
         print("Folders initialized. Add only rights-cleared originals to data/originals.")
