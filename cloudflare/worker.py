@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlencode, urlparse, quote
 from workers import fetch
 from workers import WorkerEntrypoint, Response
 from studio import EDITOR_HTML
+from pdf_studio import PDF_STUDIO_HTML
 
 API = "https://commons.wikimedia.org/w/api.php"
 USER_AGENT = "REELBOT-AI/0.4 (rights-aware discovery; https://github.com/sg-nation2001/reelbot-ai)"
@@ -427,7 +428,7 @@ main{max-width:1240px}
 <div class="notice">A search result is not copyright clearance. Verify the exact licence, attribution, audio/music, third-party and privacy rights. Only explicitly reusable material may proceed to review. REELBOT stores metadata and source links only: it does not copy video files or publish automatically.</div>
 <div class="notice">Open workspace — no password required. Anyone with the site link can access the review queue, so do not save private or sensitive material here.</div>
 <section id="app">
-<div class="controls"><select id="category"><option value="">All funny categories</option></select><select id="provider"><option value="all">All enabled sources</option><option value="commons">Wikimedia Commons</option><option value="archive">Internet Archive</option><option value="pixabay">Pixabay (API key required)</option><option value="youtube">YouTube CC references (API key required)</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button><button id="queue">Review queue</button><button onclick="location.href='/editor'">Open Advanced Video Studio</button></div>
+<div class="controls"><select id="category"><option value="">All funny categories</option></select><select id="provider"><option value="all">All enabled sources</option><option value="commons">Wikimedia Commons</option><option value="archive">Internet Archive</option><option value="pixabay">Pixabay (API key required)</option><option value="youtube">YouTube CC references (API key required)</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button><button id="queue">Review queue</button><button onclick="location.href='/editor'">Open Advanced Video Studio</button><button onclick="location.href='/pdf'">Open PDF Studio</button></div>
 <div id="status">Loading categories…</div><div id="results" class="grid"><div class="empty">Choose a category and search to discover candidate videos.</div></div>
 <div id="queuePanel" class="panel hidden"><div class="top"><strong>Saved review queue</strong><button id="refreshQueue">Refresh</button></div><div id="queueItems" class="meta">Loading…</div></div>
 <section class="studio">
@@ -684,6 +685,8 @@ class Default(WorkerEntrypoint):
         method, path = request.method, url.path
         if method == "GET" and path == "/editor":
             return Response(EDITOR_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+        if method == "GET" and path == "/pdf":
+            return Response(PDF_STUDIO_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/":
             return Response(HOME, headers={"content-type": "text/html; charset=utf-8"})
         if method == "GET" and path == "/api/categories":
