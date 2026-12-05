@@ -83,9 +83,6 @@ def init_production_db():
         )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_production_state ON production_jobs(state, created_at)")
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(production_daily)").fetchall()}
-        if "last_uploaded_at" not in columns:
-            conn.execute("ALTER TABLE production_daily ADD COLUMN last_uploaded_at INTEGER NOT NULL DEFAULT 0")
         conn.execute("""
         CREATE TABLE IF NOT EXISTS production_daily (
           day TEXT PRIMARY KEY,
@@ -95,6 +92,9 @@ def init_production_db():
           last_uploaded_at INTEGER NOT NULL DEFAULT 0
         )
         """)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(production_daily)").fetchall()}
+        if "last_uploaded_at" not in columns:
+            conn.execute("ALTER TABLE production_daily ADD COLUMN last_uploaded_at INTEGER NOT NULL DEFAULT 0")
 
 
 def _sha256(path: Path) -> str:
@@ -366,6 +366,7 @@ def process_one() -> bool:
         with _connect() as conn:
             conn.execute("UPDATE production_jobs SET state='uploading',attempts=attempts+1,updated_at=? WHERE id=?",
                          (int(time.time()), job["id"]))
+        job["state"] = "uploading"
         video_id = upload_job(job)
         with _connect() as conn:
             conn.execute("UPDATE production_jobs SET state='uploaded',video_id=?,error='',updated_at=? WHERE id=?",
