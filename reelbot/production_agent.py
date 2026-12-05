@@ -436,6 +436,24 @@ def _heartbeat_loop():
         time.sleep(60)
 
 
+def cloud_automation_enabled() -> bool:
+    """Read the owner's cloud Start/Stop switch; fail closed on every error."""
+    if not AGENT_TOKEN:
+        return False
+    try:
+        response = requests.get(
+            CLOUD_URL + "/api/agent/control",
+            headers={"Authorization": "Bearer " + AGENT_TOKEN},
+            timeout=12,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        return payload.get("enabled") is True and payload.get("mode") == "automatic"
+    except Exception as exc:
+        print(f"Cloud automation control unavailable; pausing production: {exc}", file=sys.stderr)
+        return False
+
+
 def run_forever():
     init_production_db()
     with _connect() as conn:
@@ -448,6 +466,10 @@ def run_forever():
         print("Cloud dashboard heartbeat is disabled. Configure REELBOT_AGENT_TOKEN to show the agent as LIVE.")
     while True:
         try:
+            if not cloud_automation_enabled():
+                print("Cloud Start/Stop is OFF or unavailable; production paused.")
+                time.sleep(60)
+                continue
             counts = _daily_counts()
             if counts["uploaded"] < DAILY_TARGET and counts["uploaded"] < 100:
                 process_one()
