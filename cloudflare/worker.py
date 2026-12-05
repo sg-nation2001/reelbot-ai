@@ -9,6 +9,7 @@ import hmac
 import json
 import secrets
 import time
+from datetime import datetime, timedelta, timezone as dt_timezone
 from urllib.parse import parse_qs, urlencode, urlparse, quote
 
 from workers import fetch
@@ -17,6 +18,7 @@ from studio import EDITOR_HTML
 from pdf_studio import PDF_STUDIO_HTML
 from youtube_studio import YOUTUBE_UPLOAD_HTML
 from automation_studio import AUTOMATION_HTML
+from automation_scheduler import calculate_daily_slots, WEEKDAYS
 
 API = "https://commons.wikimedia.org/w/api.php"
 USER_AGENT = "REELBOT-AI/0.4 (rights-aware discovery; https://github.com/sg-nation2001/reelbot-ai)"
@@ -808,6 +810,36 @@ $("search").addEventListener("click",search);$("queue").addEventListener("click"
 </script></body></html>"""
 
 class Default(WorkerEntrypoint):
+    async def scheduled(self, controller, env, ctx):
+        """Check the saved local timetable every minute and enqueue due slots once."""
+        db = env.DB
+        row = await db.prepare("SELECT settings_json FROM automation_settings WHERE id = 1").first()
+        if not row:
+            return
+        try:
+            settings = json.loads(row["settings_json"])
+        except Exception:
+            return
+        if settings.get("mode") not in ("automatic", "approval") or settings.get("emergency_stop"):
+            return
+        scheduled_ms = getattr(controller, "scheduledTime", None) or int(time.time() * 1000)
+        utc_now = datetime.fromtimestamp(float(scheduled_ms) / 1000, tz=dt_timezone.utc)
+        offset = timedelta(hours=5, minutes=30) if settings.get("timezone") == "Asia/Kolkata" else timedelta(0)
+        local_now = utc_now + offset
+        local_date = local_now.date()
+        local_time = local_now.strftime("%H:%M")
+        slots = calculate_daily_slots(settings, local_date)
+        if local_time not in slots:
+            return
+        slot_key = local_date.isoformat() + ":" + local_time + ":" + str(settings.get("timezone", "UTC"))
+        await db.prepare(
+            "INSERT OR IGNORE INTO automation_slots (slot_key, local_date, local_time, timezone, mode, status, created_at, updated_at, notes) VALUES (?, ?, ?, ?, ?, 'waiting_for_content', ?, ?, ?)"
+        ).bind(
+            slot_key, local_date.isoformat(), local_time, settings.get("timezone", "UTC"),
+            settings["mode"], int(scheduled_ms / 1000), int(scheduled_ms / 1000),
+            "Time slot created. A finished video asset and server-side YouTube authorization are still required before upload."
+        ).run()
+
     async def fetch(self, request):
         url = urlparse(request.url)
         method, path = request.method, url.path
@@ -980,6 +1012,18 @@ class Default(WorkerEntrypoint):
                     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
                     await db.prepare("DELETE FROM owner_sessions WHERE token_hash = ?").bind(digest).run()
                 return _json({"authenticated": False}, 200, {"Set-Cookie": _session_cookie("", 0), "Cache-Control": "no-store"})
+            if path == "/api/automation/queue":
+                if not _same_origin(request):
+                    return _json({"error": "Invalid request origin"}, 403)
+                if not (getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "") or not await _owner_session(request, db):
+                    return _json({"error": "Please sign in with the REELBOT owner password."}, 401)
+                if method != "GET":
+                    return _json({"error": "Method not allowed."}, 405)
+                result = await db.prepare(
+                    "SELECT local_date, local_time, timezone, mode, status, notes FROM automation_slots ORDER BY local_date DESC, local_time DESC LIMIT 100"
+                ).all()
+                return _json({"items": result.results or []}, 200, {"Cache-Control": "no-store"})
+
             if path == "/api/automation/settings":
                 if not _same_origin(request):
                     return _json({"error": "Invalid request origin"}, 403)
@@ -1003,32 +1047,55 @@ class Default(WorkerEntrypoint):
                         mode = str(supplied.get("mode", "manual"))
                         if mode not in ("automatic", "approval", "manual"):
                             return _json({"error": "Invalid operating mode."}, 400)
-                        daily_limit = int(supplied.get("daily_limit", 2))
+                        daily_limit = int(supplied.get("daily_limit", 4))
                         candidate_limit = int(supplied.get("candidate_limit", 5))
                         approval_lead = int(supplied.get("approval_lead_minutes", 30))
-                        discovery_interval = int(supplied.get("discovery_interval_hours", 6))
+                        interval_value = int(supplied.get("interval_value", 60))
+                        discovery_interval_value = int(supplied.get("discovery_interval_value", 6))
                         if not 1 <= daily_limit <= 20 or not 1 <= candidate_limit <= 10:
-                            return _json({"error": "Upload and candidate limits are outside the allowed range."}, 400)
-                        if not 5 <= approval_lead <= 1440 or discovery_interval not in (6, 12, 24):
-                            return _json({"error": "Approval timing or discovery interval is invalid."}, 400)
+                            return _json({"error": "Daily upload target must be 1–20 and candidate limit 1–10."}, 400)
+                        if not 5 <= approval_lead <= 1440 or not 1 <= interval_value <= 720 or not 1 <= discovery_interval_value <= 720:
+                            return _json({"error": "Approval and interval values are outside the allowed range."}, 400)
                         timezone = str(supplied.get("timezone", "Asia/Kolkata"))
                         if timezone not in ("Asia/Kolkata", "UTC"):
                             return _json({"error": "Unsupported timezone."}, 400)
-                        times = supplied.get("times") or ["10:00", "18:00"]
-                        if not isinstance(times, list) or not 1 <= len(times) <= 8 or any(not isinstance(t, str) or len(t) != 5 or t[2] != ":" or not t[:2].isdigit() or not t[3:].isdigit() or not 0 <= int(t[:2]) <= 23 or not 0 <= int(t[3:]) <= 59 for t in times):
-                            return _json({"error": "Schedule times must use HH:MM in 24-hour format."}, 400)
+                        window_start = str(supplied.get("window_start", "09:00"))
+                        window_end = str(supplied.get("window_end", "21:00"))
+                        def valid_clock(value):
+                            return isinstance(value, str) and len(value) == 5 and value[2] == ":" and value[:2].isdigit() and value[3:].isdigit() and 0 <= int(value[:2]) <= 23 and 0 <= int(value[3:]) <= 59
+                        if not valid_clock(window_start) or not valid_clock(window_end) or window_end <= window_start:
+                            return _json({"error": "Choose a valid publishing window; the end must be later than the start."}, 400)
+                        schedule_style = str(supplied.get("schedule_style", "evenly"))
+                        interval_unit = str(supplied.get("interval_unit", "minutes"))
+                        discovery_interval_unit = str(supplied.get("discovery_interval_unit", "hours"))
+                        if schedule_style not in ("evenly", "interval") or interval_unit not in ("minutes", "hours") or discovery_interval_unit not in ("minutes", "hours"):
+                            return _json({"error": "Invalid schedule or discovery interval unit."}, 400)
+                        active_days = supplied.get("active_days") or list(WEEKDAYS)
+                        if not isinstance(active_days, list) or not active_days or len(set(active_days)) != len(active_days) or any(day not in WEEKDAYS for day in active_days):
+                            return _json({"error": "Select at least one valid weekday."}, 400)
                         settings = {
                             "mode": mode,
                             "daily_limit": daily_limit,
                             "timezone": timezone,
-                            "times": times,
+                            "window_start": window_start,
+                            "window_end": window_end,
+                            "schedule_style": schedule_style,
+                            "interval_value": interval_value,
+                            "interval_unit": interval_unit,
+                            "active_days": active_days,
                             "approval_lead_minutes": approval_lead,
                             "candidate_limit": candidate_limit,
-                            "discovery_interval_hours": discovery_interval,
+                            "discovery_interval_value": discovery_interval_value,
+                            "discovery_interval_unit": discovery_interval_unit,
                             "pause_on_error": bool(supplied.get("pause_on_error", True)),
                             "notify_admin": bool(supplied.get("notify_admin", True)),
                             "emergency_stop": bool(supplied.get("emergency_stop", False)),
                         }
+                        from datetime import date
+                        preview_day = date(2026, 12, 7) + timedelta(days=WEEKDAYS.index(active_days[0]))
+                        preview_slots = calculate_daily_slots(settings, preview_day)
+                        if not preview_slots:
+                            return _json({"error": "The selected schedule produces no publishing times. Check the daily target and time window."}, 400)
                         now = int(time.time())
                         await db.prepare(
                             "INSERT INTO automation_settings (id, settings_json, updated_at, updated_by) VALUES (1, ?, ?, 'owner') ON CONFLICT(id) DO UPDATE SET settings_json = excluded.settings_json, updated_at = excluded.updated_at, updated_by = 'owner'"
