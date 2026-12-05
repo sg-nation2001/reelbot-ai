@@ -387,14 +387,19 @@ def process_one() -> bool:
 
 def run_forever():
     init_production_db()
+    with _connect() as conn:
+        conn.execute("UPDATE production_jobs SET state='upload_unknown',error='Agent restarted while upload was in progress. Check YouTube Studio before any manual retry.' WHERE state='uploading'")
     print(f"REELBOT production agent online · channel={CHANNEL_NAME} · target={DAILY_TARGET}/day")
     print("This PC must stay awake and online. Ctrl+C stops the agent.")
     while True:
-        counts = _daily_counts()
-        if counts["uploaded"] < DAILY_TARGET and counts["uploaded"] < 100:
-            process_one()
-        else:
-            print("Daily upload cap reached; waiting for local midnight.")
+        try:
+            counts = _daily_counts()
+            if counts["uploaded"] < DAILY_TARGET and counts["uploaded"] < 100:
+                process_one()
+            else:
+                print("Daily upload cap reached; waiting for local midnight.")
+        except Exception as exc:
+            print(f"Agent loop error: {exc}", file=sys.stderr)
         time.sleep(60)
 
 
