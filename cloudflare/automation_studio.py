@@ -85,7 +85,7 @@ document.querySelectorAll('input[name="day"]').forEach(x=>x.addEventListener("ch
 $("save").addEventListener("click",async()=>{try{const next=read();const d=await api("/api/automation/settings",{method:"PUT",body:JSON.stringify({settings:next})});settings={...settings,...d.settings};paint();status("saveStatus","Timetable saved. Cloudflare checks it every minute.");await Promise.all([loadQueue(),loadOneTimes(),loadMonitoring()])}catch(e){status("saveStatus",e.message,true)}});
 $("reload").addEventListener("click",load);$("refreshQueue").addEventListener("click",loadQueue);
 $("addOneTime").addEventListener("click",async()=>{try{const requested_date=$("oneDate").value,requested_time=$("oneTime").value,category_key=$("oneCategory").value,custom_prompt=$("onePrompt").value.trim();if(!requested_date||!requested_time||!custom_prompt)throw Error("Enter a date, time and video idea.");const d=await api("/api/automation/custom-slots",{method:"POST",body:JSON.stringify({requested_date,requested_time,category_key,custom_prompt})});status("oneTimeStatus",d.message||"One-time brief added to your schedule.");$("onePrompt").value="";await loadOneTimes()}catch(e){status("oneTimeStatus",e.message,true)}});
-$("refreshMonitor").addEventListener("click",loadMonitoring);
+$("refreshMonitor").addEventListener("click",()=>{loadMonitoring();if(analyticsAccessToken)fetchAnalytics().catch(e=>status("analyticsStatus",e.message,true))});
 let analyticsTokenClient=null,analyticsAccessToken="";
 function indiaDate(d=new Date()){return new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(d)}
 async function fetchAnalytics(){
@@ -121,6 +121,6 @@ $("emergency").addEventListener("click",async()=>{try{settings.emergency_stop=tr
 $("resume").addEventListener("click",async()=>{try{settings.emergency_stop=false;const d=await api("/api/automation/settings",{method:"PUT",body:JSON.stringify({settings})});settings={...settings,...d.settings};paint();status("safetyStatus","Emergency stop cleared. Minute scheduler is enabled.")}catch(e){status("safetyStatus",e.message,true)}});
 $("openManual").addEventListener("click",()=>location.href="/youtube");
 $("scheduleStyle").addEventListener("change",()=>{$("intervalFields").classList.toggle("hidden",$("scheduleStyle").value!=="interval");try{preview()}catch(e){}});
-const today=new Date();$("oneDate").min=new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);load();
+const today=new Date();$("oneDate").min=new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);load();setInterval(()=>{if(!$("app").classList.contains("hidden")){loadMonitoring();loadQueue();loadOneTimes()}},30000);
 })();
 </script></body></html>'''
