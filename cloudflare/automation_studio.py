@@ -10,11 +10,11 @@ AUTOMATION_HTML = r'''<!doctype html>
 <section id="login" class="panel"><h2>Admin sign-in</h2><p class="muted">Sign in with the REELBOT owner password configured as the Cloudflare Worker secret REELBOT_OWNER_PASSWORD.</p><label for="password">Owner password</label><div class="row"><input id="password" type="password" autocomplete="current-password" placeholder="Enter owner password"><button id="loginBtn" class="primary" style="flex:0 0 auto">Sign in</button></div><div id="loginStatus" class="status" role="status"></div></section>
 <div id="app" class="hidden">
 <div class="notice red"><b>Publishing engine status:</b> Cloudflare records the timetable; the Windows production agent performs local AI narration, FFmpeg rendering and official YouTube uploads. The agent must be installed, authorized and running on an awake PC. A scheduled slot is never counted as a generated video or a published upload.</div>
-<section class="panel"><div class="top"><h2 style="margin:0">Select operating mode</h2><span id="modeBadge" class="tag off">Manual mode</span></div>
+<section class="panel"><div class="top"><h2 style="margin:0">Select operating mode</h2><span id="modeBadge" class="tag warn">Automatic target · setup required</span></div>
 <div class="grid" style="margin-top:13px">
-<article class="mode" id="card-auto"><span class="tag warn">Automatic target</span><h2>1. Fully Automated</h2><p>When the publishing engine is connected, REELBOT will process eligible videos and publish at your calculated times.</p><button data-mode="automatic">Select mode</button></article>
+<article class="mode selected" id="card-auto"><span class="tag warn">Automatic target</span><h2>1. Fully Automated</h2><p>When the publishing engine is connected, REELBOT will process eligible videos and publish at your calculated times.</p><button data-mode="automatic">Select mode</button></article>
 <article class="mode" id="card-approval"><span class="tag warn">Approval required</span><h2>2. Approval-Based</h2><p>REELBOT prepares the scheduled slot. Publishing must wait for your explicit approval of the finished video.</p><button data-mode="approval">Select mode</button></article>
-<article class="mode selected" id="card-manual"><span class="tag">Admin-controlled</span><h2>3. Complete Manual</h2><p>You handle discovery, editing, file selection and upload yourself using the existing YouTube uploader.</p><button data-mode="manual">Select mode</button></article>
+<article class="mode" id="card-manual"><span class="tag">Admin-controlled</span><h2>3. Complete Manual</h2><p>You handle discovery, editing, file selection and upload yourself using the existing YouTube uploader.</p><button data-mode="manual">Select mode</button></article>
 </div></section>
 <section class="panel"><h2>1. Daily upload target</h2><div class="fields">
 <div><label for="dailyLimit">How many videos per day?</label><input id="dailyLimit" type="number" min="1" max="100" value="100"></div>
@@ -66,7 +66,7 @@ AUTOMATION_HTML = r'''<!doctype html>
 <script>
 (()=>{
 const $=id=>document.getElementById(id);const weekdays=["mon","tue","wed","thu","fri","sat","sun"];
-let settings={mode:"manual",daily_limit:4,timezone:"Asia/Kolkata",window_start:"09:00",window_end:"21:00",schedule_style:"evenly",interval_value:60,interval_unit:"minutes",active_days:weekdays,approval_lead_minutes:30,candidate_limit:5,discovery_interval_value:6,discovery_interval_unit:"hours",pause_on_error:true,notify_admin:true,emergency_stop:false,selected_categories:["animals_and_pets","funny_human_moments","unexpected_fails","comedy_and_skits","memes_and_voiceover_comedy"]};
+let settings={mode:"automatic",daily_limit:100,timezone:"Asia/Kolkata",window_start:"00:00",window_end:"23:59",schedule_style:"evenly",interval_value:60,interval_unit:"minutes",active_days:weekdays,approval_lead_minutes:30,candidate_limit:5,discovery_interval_value:6,discovery_interval_unit:"hours",pause_on_error:true,notify_admin:true,emergency_stop:false,selected_categories:["animals_and_pets","funny_human_moments","unexpected_fails","comedy_and_skits","memes_and_voiceover_comedy"]};
 const status=(id,msg,bad=false)=>{$(id).textContent=msg;$(id).style.color=bad?"#ff9c91":""};
 async function api(path,options={}){const r=await fetch(path,{credentials:"same-origin",cache:"no-store",...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request failed ("+r.status+")");return d}
 function clockMins(v){const [h,m]=v.split(":").map(Number);return h*60+m}
