@@ -115,8 +115,8 @@ def _probe(path: Path) -> dict[str, Any]:
     data = json.loads(raw)
     duration = float((data.get("format") or {}).get("duration") or 0)
     size = int((data.get("format") or {}).get("size") or path.stat().st_size)
-    if duration < 3:
-        raise ValueError("Source video is shorter than 3 seconds.")
+    if duration < 25:
+        raise ValueError("Source video is shorter than 25 seconds; original narration needs sufficient footage.")
     if size > 300 * 1024 * 1024:
         raise ValueError("Source video exceeds the 300 MB local processing limit.")
     return {"duration": duration, "size": size}
@@ -146,7 +146,7 @@ def enqueue_owner_originals() -> int:
     """
     ORIGINALS.mkdir(parents=True, exist_ok=True)
     confirmation = ORIGINALS / "RIGHTS_CONFIRMED.txt"
-    if not confirmation.exists() or len(confirmation.read_text(encoding="utf-8").strip()) < 20:
+    if not confirmation.exists() or "I CONFIRM I OWN OR HAVE COMMERCIAL PERMISSION FOR EVERY FILE IN THIS FOLDER" not in confirmation.read_text(encoding="utf-8").upper():
         return 0
     added = 0
     for path in ORIGINALS.iterdir():
@@ -194,7 +194,7 @@ def _generate_script(title: str, category: str, source_type: str) -> str:
         "Write a fresh, original, family-friendly YouTube Shorts voiceover in English. "
         "It must add meaningful commentary, not merely describe or repeat the clip. "
         "Do not invent factual claims, identities, dialogue, or context not supplied. "
-        "Use 65 to 95 words, a strong first sentence, one playful observation, and a concise ending. "
+        "Use 45 to 70 words, a strong first sentence, one playful observation, and a concise ending. "
         "No hashtags, stage directions, quotation marks, or calls to subscribe.\n"
         f"Video title/context: {title}\nCategory: {category}\nSource type: {source_type}\n"
         "Return only the narration."
@@ -208,7 +208,7 @@ def _generate_script(title: str, category: str, source_type: str) -> str:
     response.raise_for_status()
     script = str(response.json().get("response") or "").strip()
     words = script.split()
-    if len(words) < 35 or len(words) > 125:
+    if len(words) < 30 or len(words) > 85:
         raise ValueError(f"Local script model returned {len(words)} words; expected 35–125.")
     return script
 
