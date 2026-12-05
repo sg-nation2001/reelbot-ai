@@ -1096,6 +1096,111 @@ class Default(WorkerEntrypoint):
                         return _json({"error": "Could not save the one-time brief."}, 400)
                 return _json({"error": "Method not allowed."}, 405)
 
+            if path == "/api/cloud-publisher/claim":
+                if method != "POST":
+                    return _json({"error": "Method not allowed."}, 405)
+                expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+                supplied = request.headers.get("Authorization", "")
+                supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+                if not expected or not hmac.compare_digest(supplied, expected):
+                    return _json({"error": "Invalid cloud publisher token."}, 401)
+                settings_row = await db.prepare("SELECT settings_json FROM automation_settings WHERE id = 1").first()
+                try:
+                    settings = json.loads(settings_row["settings_json"]) if settings_row else {}
+                except Exception:
+                    settings = {}
+                if not settings.get("automation_enabled") or settings.get("emergency_stop") or settings.get("mode") != "automatic":
+                    return _json({"claimed": False, "reason": "automation_stopped"})
+                now = int(time.time())
+                india_now = datetime.fromtimestamp(now, tz=dt_timezone.utc) + timedelta(hours=5, minutes=30)
+                local_date, local_time = india_now.date().isoformat(), india_now.strftime("%H:%M")
+                slot = await db.prepare(
+                    """SELECT id FROM automation_slots
+                       WHERE mode = 'automatic' AND status = 'waiting_for_content'
+                         AND (local_date < ? OR (local_date = ? AND local_time <= ?))
+                       ORDER BY local_date ASC, local_time ASC LIMIT 1"""
+                ).bind(local_date, local_date, local_time).first()
+                if not slot:
+                    return _json({"claimed": False, "reason": "no_due_slot"})
+                item = await db.prepare(
+                    """SELECT r.id, r.title, r.category, r.source_url, r.media_url, r.mime_type,
+                              r.creator, r.license_name, r.license_url, r.attribution_text
+                       FROM review_items r
+                       WHERE r.review_status = 'approved'
+                         AND r.rights_status = 'eligible_for_human_review'
+                         AND r.audio_rights_verified = 1
+                         AND r.third_party_rights_verified = 1
+                         AND r.license_url IS NOT NULL AND r.license_url != ''
+                         AND r.media_url IS NOT NULL AND r.media_url != ''
+                         AND r.source_url NOT LIKE '%youtube.com/%'
+                         AND r.source_url NOT LIKE '%youtu.be/%'
+                         AND NOT EXISTS (SELECT 1 FROM cloud_publish_jobs j WHERE j.review_item_id = r.id)
+                       ORDER BY r.reviewed_at ASC LIMIT 1"""
+                ).first()
+                if not item:
+                    return _json({"claimed": False, "reason": "no_approved_video"})
+                media = urlparse(str(item["media_url"]))
+                allowed_hosts = ("upload.wikimedia.org", "archive.org", "www.archive.org", "pixabay.com", "cdn.pixabay.com")
+                if media.scheme != "https" or not (media.hostname in allowed_hosts or (media.hostname or "").endswith(".archive.org") or (media.hostname or "").endswith(".pixabay.com")):
+                    return _json({"claimed": False, "reason": "media_host_not_allowed"})
+                try:
+                    await db.batch([
+                        db.prepare("INSERT INTO cloud_publish_jobs (review_item_id, slot_id, status, claimed_at) VALUES (?, ?, 'uploading', ?)").bind(item["id"], slot["id"], now),
+                        db.prepare("UPDATE automation_slots SET status = 'ready', updated_at = ?, notes = 'Claimed by cloud YouTube publisher.' WHERE id = ? AND status = 'waiting_for_content'").bind(now, slot["id"]),
+                    ])
+                except Exception:
+                    return _json({"claimed": False, "reason": "already_claimed"})
+                job = await db.prepare("SELECT id FROM cloud_publish_jobs WHERE review_item_id = ?").bind(item["id"]).first()
+                return _json({"claimed": True, "job_id": job["id"], "item": item}, 200, {"Cache-Control": "no-store"})
+
+            if path == "/api/cloud-publisher/complete":
+                if method != "POST":
+                    return _json({"error": "Method not allowed."}, 405)
+                expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+                supplied = request.headers.get("Authorization", "")
+                supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+                if not expected or not hmac.compare_digest(supplied, expected):
+                    return _json({"error": "Invalid cloud publisher token."}, 401)
+                try:
+                    body = await request.json()
+                    job_id = int(body.get("job_id", 0))
+                    status = str(body.get("status", ""))
+                    if job_id < 1 or status not in ("uploaded", "failed"):
+                        return _json({"error": "Invalid publish result."}, 400)
+                    job = await db.prepare(
+                        """SELECT j.id, j.slot_id, j.review_item_id, j.status, r.title, r.category
+                           FROM cloud_publish_jobs j JOIN review_items r ON r.id = j.review_item_id
+                           WHERE j.id = ?"""
+                    ).bind(job_id).first()
+                    if not job or job["status"] != "uploading":
+                        return _json({"error": "Publish job not found or already completed."}, 409)
+                    now = int(time.time())
+                    if status == "uploaded":
+                        video_id = str(body.get("video_id", "")).strip()
+                        if not video_id or len(video_id) > 80:
+                            return _json({"error": "A valid YouTube video ID is required."}, 400)
+                        title = str(body.get("title") or job["title"] or "Untitled Short")[:100]
+                        category = str(body.get("category_key") or job["category"] or "uncategorized")[:80]
+                        video_url = "https://www.youtube.com/watch?v=" + quote(video_id, safe="")
+                        await db.batch([
+                            db.prepare("UPDATE cloud_publish_jobs SET status = 'uploaded', video_id = ?, completed_at = ?, error = '' WHERE id = ? AND status = 'uploading'").bind(video_id, now, job_id),
+                            db.prepare("UPDATE automation_slots SET status = 'published', updated_at = ?, notes = ? WHERE id = ?").bind(now, "Uploaded privately to YouTube: " + video_url, job["slot_id"]),
+                            db.prepare("INSERT OR IGNORE INTO youtube_uploads (video_id, title, category_key, privacy_status, uploaded_at, video_url) VALUES (?, ?, ?, 'private', ?, ?)").bind(video_id, title, category, now, video_url),
+                            db.prepare("INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('cloud_video_uploaded', ?, 'cloud_publisher', ?)").bind(job["review_item_id"], json.dumps({"video_id": video_id, "privacy_status": "private"})),
+                        ])
+                        return _json({"completed": True, "status": "uploaded", "video_id": video_id})
+                    error = str(body.get("error") or "Cloud upload failed.")[:500]
+                    await db.batch([
+                        db.prepare("UPDATE cloud_publish_jobs SET status = 'failed', error = ?, completed_at = ? WHERE id = ? AND status = 'uploading'").bind(error, now, job_id),
+                        db.prepare("UPDATE automation_slots SET status = 'failed', updated_at = ?, notes = ? WHERE id = ?").bind(now, error, job["slot_id"]),
+                        db.prepare("INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('cloud_video_upload_failed', ?, 'cloud_publisher', ?)").bind(job["review_item_id"], json.dumps({"error": error})),
+                    ])
+                    return _json({"completed": True, "status": "failed"})
+                except (TypeError, ValueError):
+                    return _json({"error": "Invalid publish result payload."}, 400)
+                except Exception:
+                    return _json({"error": "Could not save cloud publish result."}, 500)
+
             if path == "/api/agent/approved":
                 if method != "GET":
                     return _json({"error": "Method not allowed."}, 405)
