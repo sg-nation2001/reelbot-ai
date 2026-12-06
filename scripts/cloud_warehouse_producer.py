@@ -15,6 +15,11 @@ from cloud_youtube_publisher import CLOUD_URL, TOKEN, download
 
 HEADERS = {"Authorization": "Bearer " + TOKEN}
 
+class TooLongVideo(ValueError):
+    def __init__(self, duration: float):
+        self.duration = duration
+        super().__init__(f"Video is {duration:.2f}s; warehouse limit is strictly under 60s.")
+
 def probe(path: Path):
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -26,7 +31,9 @@ def probe(path: Path):
     data = json.loads(result.stdout)
     duration = float((data.get("format") or {}).get("duration") or 0)
     video = next((x for x in data.get("streams", []) if x.get("codec_type") == "video"), None)
-    if not video or duration <= 0 or duration >= 60:
+    if duration >= 60:
+        raise TooLongVideo(duration)
+    if not video or duration <= 0:
         raise ValueError("Downloaded source is not a valid video under 60 seconds.")
     return duration, int(video.get("width") or 0), int(video.get("height") or 0)
 
@@ -80,77 +87,100 @@ def replenish_review_queue():
     return saved_count
 
 def main():
-    response = requests.get(CLOUD_URL + "/api/warehouse/candidates", headers=HEADERS, timeout=(10, 45))
-    response.raise_for_status()
-    payload = response.json()
-    candidates = payload.get("items") or []
-    ready = int(payload.get("ready_count") or 0)
-    diagnostics = payload.get("diagnostics") or {}
-    print(f"R2 warehouse: {ready}/100 stored; {len(candidates)} storage candidate(s) returned.")
+    count_response = requests.get(CLOUD_URL + "/api/warehouse/candidates", headers=HEADERS, timeout=(10, 45))
+    count_response.raise_for_status()
+    initial = count_response.json()
+    ready = int(initial.get("ready_count") or 0)
+    diagnostics = initial.get("diagnostics") or {}
+    print(f"R2 warehouse: {ready}/100 stored. Strict rule: actual media duration must be <60.000 seconds.")
     print("Eligibility diagnostics: " + json.dumps(diagnostics, sort_keys=True))
-    stored = 0
-    attempted = 0
-    failed = 0
-    for item in candidates:
-        if ready + stored >= 100:
+    stored = attempted = failed = rejected_long = 0
+    processed_ids = set()
+
+    # Re-query after rejecting an overlength source so the next approved candidate
+    # takes its place in the same run. Never trust catalogue duration alone.
+    while ready + stored < 100:
+        response = requests.get(CLOUD_URL + "/api/warehouse/candidates", headers=HEADERS, timeout=(10, 45))
+        response.raise_for_status()
+        payload = response.json()
+        batch = [x for x in (payload.get("items") or []) if int(x.get("id") or 0) not in processed_ids]
+        if not batch:
             break
-        attempted += 1
-        item_id = int(item["id"])
-        try:
-            media_url = str(item["media_url"])
-            suffix = Path(urlparse(media_url).path).suffix.lower()
-            if suffix not in (".mp4", ".webm", ".ogv", ".ogg", ".mov", ".m4v"):
-                raise ValueError("Unsupported source video file extension.")
-            with tempfile.TemporaryDirectory(prefix="reelbot-storage-test-") as td:
-                source = Path(td) / ("original" + suffix)
-                size = download(media_url, source)
-                if size <= 1024 or size > 90 * 1024 * 1024:
-                    raise ValueError("Original video must be between 1 KB and 90 MB.")
-                duration, width, height = probe(source)
-                digest = hashlib.sha256(source.read_bytes()).hexdigest()
-                mime = item.get("mime_type") or mimetypes.guess_type(source.name)[0] or "application/octet-stream"
-                headers = {
-                    **HEADERS, "Content-Type": mime, "Content-Length": str(size),
-                    "X-Review-Item-ID": str(item_id),
-                    "X-Video-Title": str(item.get("title") or "REELBOT storage test")[:200],
-                    "X-Video-Category": str(item.get("category") or "uncategorized")[:80],
-                    "X-Content-SHA256": digest, "X-Duration-Seconds": str(duration),
-                    "X-Video-Width": str(width), "X-Video-Height": str(height),
-                    "X-Video-Extension": suffix.lstrip("."),
-                }
-                with source.open("rb") as stream:
-                    saved = requests.post(CLOUD_URL + "/api/warehouse/store", data=stream,
-                                          headers=headers, timeout=(20, 300))
-                saved.raise_for_status()
-                result = saved.json()
-                if not result.get("stored"):
-                    raise RuntimeError("R2 did not confirm storage.")
-                print(f"R2 STORED original item {item_id}: {size} bytes, {duration:.2f}s, sha256={digest}")
-                stored += 1
-        except Exception as exc:
-            failed += 1
-            print(f"STORAGE_FAILURE item={item_id}: {type(exc).__name__}: {str(exc)[:300]}")
+        for item in batch:
+            if ready + stored >= 100:
+                break
+            item_id = int(item["id"])
+            processed_ids.add(item_id)
+            attempted += 1
+            try:
+                media_url = str(item["media_url"])
+                suffix = Path(urlparse(media_url).path).suffix.lower()
+                if suffix not in (".mp4", ".webm", ".ogv", ".ogg", ".mov", ".m4v"):
+                    raise ValueError("Unsupported source video file extension.")
+                with tempfile.TemporaryDirectory(prefix="reelbot-storage-test-") as td:
+                    source = Path(td) / ("original" + suffix)
+                    size = download(media_url, source)
+                    if size <= 1024 or size > 90 * 1024 * 1024:
+                        raise ValueError("Original video must be between 1 KB and 90 MB.")
+                    duration, width, height = probe(source)
+                    # Final guard immediately before any R2 write.
+                    if not (0 < duration < 60):
+                        raise ValueError(f"Strict duration check failed: {duration:.3f}s")
+                    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+                    mime = item.get("mime_type") or mimetypes.guess_type(source.name)[0] or "application/octet-stream"
+                    headers = {
+                        **HEADERS, "Content-Type": mime, "Content-Length": str(size),
+                        "X-Review-Item-ID": str(item_id),
+                        "X-Video-Title": str(item.get("title") or "REELBOT storage test")[:200],
+                        "X-Video-Category": str(item.get("category") or "uncategorized")[:80],
+                        "X-Content-SHA256": digest, "X-Duration-Seconds": str(duration),
+                        "X-Video-Width": str(width), "X-Video-Height": str(height),
+                        "X-Video-Extension": suffix.lstrip("."),
+                    }
+                    with source.open("rb") as stream:
+                        saved = requests.post(CLOUD_URL + "/api/warehouse/store", data=stream,
+                                              headers=headers, timeout=(20, 300))
+                    saved.raise_for_status()
+                    result = saved.json()
+                    if not result.get("stored"):
+                        raise RuntimeError("R2 did not confirm storage.")
+                    print(f"R2 STORED original item {item_id}: {size} bytes, {duration:.2f}s, sha256={digest}")
+                    stored += 1
+            except TooLongVideo as exc:
+                rejected = requests.post(CLOUD_URL + "/api/warehouse/reject-too-long",
+                                         json={"item_id": item_id, "duration_seconds": exc.duration},
+                                         headers={**HEADERS, "Content-Type": "application/json"},
+                                         timeout=(10, 30))
+                rejected.raise_for_status()
+                if not rejected.json().get("rejected"):
+                    raise RuntimeError("Overlength source was not confirmed rejected.")
+                rejected_long += 1
+                print(f"DURATION_REJECTED item={item_id}: {exc.duration:.2f}s; removed from approved storage queue; fetching replacement.")
+            except Exception as exc:
+                failed += 1
+                print(f"STORAGE_FAILURE item={item_id}: {type(exc).__name__}: {str(exc)[:300]}")
+
     final_count = ready + stored
-    print(f"WAREHOUSE_RUN_SUMMARY stored_before={ready} stored_now={stored} stored_total={final_count}/100 attempted={attempted} failed={failed}")
+    print(f"WAREHOUSE_RUN_SUMMARY stored_before={ready} stored_now={stored} stored_total={final_count}/100 attempted={attempted} overlength_rejected={rejected_long} failed={failed}")
     if final_count >= 100:
-        print("WAREHOUSE_TARGET_REACHED: 100 original videos are confirmed in R2.")
+        print("WAREHOUSE_TARGET_REACHED: 100 verified original videos under 60 seconds are confirmed in R2.")
         return 0
-    if not candidates:
+    if attempted == 0:
         print("WAREHOUSE_WAITING: no eligible approved candidates in the queue.")
         try:
             added = replenish_review_queue()
             if added:
-                print(f"WAREHOUSE_NEEDS_REVIEW: {added} new CC0/Public Domain candidates were added as PENDING. Approve eligible items in the review queue; they will then be stored automatically.")
+                print(f"WAREHOUSE_NEEDS_REVIEW: {added} new short CC0/Public Domain candidates were added as PENDING. Approve eligible items before storage.")
             else:
-                print("WAREHOUSE_NEEDS_REVIEW: discovery found no new qualifying CC0/Public Domain candidates. Check provider availability and review queue.")
+                print("WAREHOUSE_NEEDS_REVIEW: no new qualifying short candidates found. Check discovery providers and review queue.")
         except Exception as exc:
             print(f"DISCOVERY_REPLENISHMENT_FAILED: {type(exc).__name__}: {str(exc)[:240]}")
         return 0
     if failed:
-        print(f"WAREHOUSE_INCOMPLETE: {100-final_count} slot(s) remain; {failed} candidate(s) failed storage. The next scheduled run will retry candidates not yet stored.")
+        print(f"WAREHOUSE_INCOMPLETE: {100-final_count} slots remain; {failed} candidate(s) failed. The next scheduled run will retry.")
         return 3
-    print(f"WAREHOUSE_INCOMPLETE: {100-final_count} slot(s) remain; only {attempted} eligible candidate(s) were available in this run.")
-    return 2
+    print(f"WAREHOUSE_INCOMPLETE: {100-final_count} slots remain. Rejected overlength files: {rejected_long}.")
+    return 0
 
 if __name__ == "__main__":
     raise SystemExit(main())
