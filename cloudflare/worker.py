@@ -1124,7 +1124,10 @@ class Default(WorkerEntrypoint):
                 daily_uploads = await db.prepare(
                     "SELECT COUNT(*) AS total FROM youtube_uploads WHERE uploaded_at >= ?"
                 ).bind(india_midnight_utc).first()
-                if int((daily_uploads or {}).get("total", 0)) >= 5:
+                # Keep one upload below YouTube's documented default 100/day
+                # videos.insert bucket; respect the owner's configured daily target.
+                daily_target = max(1, min(int(settings.get("daily_limit", 99) or 99), 99))
+                if int((daily_uploads or {}).get("total", 0)) >= daily_target:
                     return _json({"claimed": False, "reason": "daily_youtube_api_safety_cap"})
                 slot = await db.prepare(
                     """SELECT id FROM automation_slots
@@ -1321,7 +1324,7 @@ class Default(WorkerEntrypoint):
                     "total": int(total["n"] if total else 0),
                     "latest": latest.results or [],
                     "scheduler": {"healthy": healthy, "last_tick_at": last_tick, "last_tick_age_seconds": tick_age, "status": tick_status, "last_error": tick_error},
-                    "publisher": {"enabled": publisher_token_configured, "runtime": "github_actions", "poll_interval_minutes": 60, "daily_safety_cap": 5, "jobs": cloud_job_counts},
+                    "publisher": {"enabled": publisher_token_configured, "runtime": "github_actions", "poll_interval_minutes": 15, "daily_safety_cap": 99, "jobs": cloud_job_counts},
                     "agent": {"connected": agent_connected, "last_seen_at": agent_seen, "last_seen_age_seconds": agent_age, "state": agent["state"] if agent else "not_connected", "version": agent["version"] if agent else "", "queued_count": int(agent["queued_count"]) if agent else 0, "rendered_count": int(agent["rendered_count"]) if agent else 0, "generated_today": int(agent["generated_today"]) if agent else 0, "uploaded_today": int(agent["uploaded_today"]) if agent else 0, "failed_today": int(agent["failed_today"]) if agent else 0, "last_error": agent["last_error"] if agent else ""},
                 }, 200, {"Cache-Control": "no-store"})
                 return _json({"error": "Method not allowed."}, 405)
