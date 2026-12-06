@@ -47,6 +47,36 @@ def api(path, payload=None):
             time.sleep(delay)
     raise RuntimeError("Queue API failed after bounded retries: " + str(last_error)[:300])
 
+def download_warehouse_asset(asset_id: int, destination: Path, expected_sha256: str):
+    """Retrieve an already-rendered private R2 object and verify its checksum."""
+    digest = __import__("hashlib").sha256()
+    total = 0
+    response = requests.get(
+        CLOUD_URL + "/api/warehouse/download",
+        params={"id": int(asset_id)},
+        headers={"Authorization": "Bearer " + TOKEN},
+        stream=True, timeout=(20, 180),
+    )
+    response.raise_for_status()
+    try:
+        with destination.open("wb") as output:
+            for chunk in response.iter_content(1024 * 1024):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > 90 * 1024 * 1024:
+                    raise ValueError("Warehouse object exceeds the configured 90 MB limit.")
+                digest.update(chunk)
+                output.write(chunk)
+    finally:
+        response.close()
+    actual = digest.hexdigest()
+    if total < 1024 or actual != str(expected_sha256 or ""):
+        destination.unlink(missing_ok=True)
+        raise ValueError("Warehouse object checksum/size verification failed.")
+    verify_short(destination)
+    return total
+
 def download(url: str, destination: Path):
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
@@ -215,12 +245,12 @@ def main():
         item = claim["item"]
         try:
             with tempfile.TemporaryDirectory(prefix="reelbot-cloud-") as td:
-                path = Path(td) / "source.mp4"
-                rendered = Path(td) / "comyman-short.mp4"
-                size = download(item["media_url"], path)
-                verify_short(path)
-                print("Rendering approved source into 9:16 H.264/AAC Short…")
-                render_short(path, rendered)
+                rendered = Path(td) / "warehouse-short.mp4"
+                asset_id = int(item.get("asset_id") or 0)
+                if asset_id < 1:
+                    raise RuntimeError("Publisher claim did not include a prepared warehouse asset.")
+                size = download_warehouse_asset(asset_id, rendered, item.get("asset_sha256"))
+                print(f"Retrieved and checksum-verified prepared R2 asset {asset_id} ({size} bytes).")
                 video_id, title = publish(item, rendered)
             api("/api/cloud-publisher/complete", {
                 "job_id": job_id, "status": "uploaded", "video_id": video_id, "title": title, "privacy_status": "public",
