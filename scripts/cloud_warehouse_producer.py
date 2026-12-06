@@ -145,7 +145,18 @@ def main():
                         print(f"INVALID_MEDIA_QUARANTINED item={item_id}: {size} bytes; moving to next candidate.")
                         continue
                     if size > 90 * 1024 * 1024:
-                        raise ValueError("Original video exceeds the 90 MB warehouse limit.")
+                        quarantined = requests.post(
+                            CLOUD_URL + "/api/warehouse/reject-invalid",
+                            json={"item_id": item_id, "reason": f"Downloaded video was {size} bytes, above the 90 MB warehouse limit."},
+                            headers={**HEADERS, "Content-Type": "application/json"},
+                            timeout=(10, 30),
+                        )
+                        quarantined.raise_for_status()
+                        if not quarantined.json().get("rejected"):
+                            raise RuntimeError("Oversize media candidate was not confirmed quarantined.")
+                        failed += 1
+                        print(f"OVERSIZE_MEDIA_QUARANTINED item={item_id}: {size} bytes; moving to next candidate.")
+                        continue
                     duration, width, height = probe(source)
                     # Final guard immediately before any R2 write.
                     if not (0 < duration < 60):
