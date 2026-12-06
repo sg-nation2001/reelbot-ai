@@ -1197,8 +1197,12 @@ class Default(WorkerEntrypoint):
                     settings = json.loads(settings_row["settings_json"]) if settings_row else {}
                 except Exception:
                     settings = {}
-                if not settings.get("automation_enabled") or settings.get("emergency_stop") or settings.get("mode") != "automatic":
-                    return _json({"claimed": False, "reason": "automation_stopped"})
+                if not settings.get("automation_enabled"):
+                    return _json({"claimed": False, "reason": "automation_disabled", "message": "Turn on Start Automation in the Automation Center."})
+                if settings.get("emergency_stop"):
+                    return _json({"claimed": False, "reason": "emergency_stop_active", "message": "Resume Automation to clear the emergency stop."})
+                if settings.get("mode") != "automatic":
+                    return _json({"claimed": False, "reason": "automatic_mode_not_selected", "message": "Select Fully Automated mode and save the timetable."})
                 now = int(time.time())
                 # Use the timetable's configured timezone consistently. The
                 # scheduler and publisher previously disagreed when UTC was
