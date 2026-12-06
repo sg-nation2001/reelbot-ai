@@ -80,6 +80,13 @@ def main():
         except Exception as exc:
             print(f"Warehouse preparation failed for review item {item_id}: {str(exc)[:300]}")
     print(f"Warehouse producer finished: {stored} newly stored; target capacity 20.")
+    if ready + stored < 20 and not candidates:
+        print("WAREHOUSE_WAITING_FOR_ELIGIBLE_SOURCE: no source currently satisfies owner approval, licence, audio-rights, third-party-rights, media URL and under-60-second checks.")
+        print("This is not a successful fill. The scheduled five-minute run will retry after discovery/review data changes.")
+        return 2
+    if stored == 0 and candidates:
+        print("WAREHOUSE_RETRY_REQUIRED: candidates existed but none could be rendered and stored; inspect per-item errors above.")
+        return 3
     return 0
 
 if __name__ == "__main__":
