@@ -38,8 +38,8 @@ def probe(path: Path):
     return duration, int(video.get("width") or 0), int(video.get("height") or 0)
 
 def replenish_review_queue():
-    """Find additional short CC0/Public Domain source candidates and save them as pending review.
-    This never auto-approves or stores newly discovered media.
+    """Find funny, short CC0/Public Domain candidates for automatic warehouse storage.
+    The Worker auto-admits only explicit reusable licences; FFprobe rechecks actual duration.
     """
     params = {"provider": "all", "limit": "10"}
     response = requests.get(CLOUD_URL + "/api/discover", params=params,
@@ -83,7 +83,7 @@ def replenish_review_queue():
             skipped += 1
         else:
             print("DISCOVERY_QUEUE_SAVE_WARNING: HTTP " + str(saved.status_code) + " " + saved.text[:180])
-    print(f"DISCOVERY_REPLENISHMENT found={len(found)} pending_candidates_saved={saved_count} skipped={skipped}")
+    print(f"DISCOVERY_REPLENISHMENT found={len(found)} eligible_candidates_saved={saved_count} skipped={skipped}")
     return saved_count
 
 def main():
@@ -170,9 +170,9 @@ def main():
         try:
             added = replenish_review_queue()
             if added:
-                print(f"WAREHOUSE_NEEDS_REVIEW: {added} new short CC0/Public Domain candidates were added as PENDING. Approve eligible items before storage.")
+                print(f"WAREHOUSE_AUTO_QUEUE_READY: {added} short funny CC0/Public Domain candidates were admitted automatically; the next producer run will store them after FFprobe confirms actual duration under 60 seconds.")
             else:
-                print("WAREHOUSE_NEEDS_REVIEW: no new qualifying short candidates found. Check discovery providers and review queue.")
+                print("WAREHOUSE_WAITING_FOR_SOURCE: no new qualifying short funny CC0/Public Domain candidates found.")
         except Exception as exc:
             print(f"DISCOVERY_REPLENISHMENT_FAILED: {type(exc).__name__}: {str(exc)[:240]}")
         return 0
