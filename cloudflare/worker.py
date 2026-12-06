@@ -1536,12 +1536,23 @@ class Default(WorkerEntrypoint):
                     if job_id < 1 or status not in ("uploaded", "failed"):
                         return _json({"error": "Invalid publish result."}, 400)
                     job = await db.prepare(
-                        """SELECT j.id, j.slot_id, j.review_item_id, j.status, r.title, r.category
+                        """SELECT j.id, j.slot_id, j.review_item_id, j.status, j.video_id,
+                                  r.title, r.category
                            FROM cloud_publish_jobs j JOIN review_items r ON r.id = j.review_item_id
                            WHERE j.id = ?"""
                     ).bind(job_id).first()
-                    if not job or job["status"] != "uploading":
-                        return _json({"error": "Publish job not found or already completed."}, 409)
+                    if not job:
+                        return _json({"error": "Publish job was not found."}, 404)
+                    # Make completion idempotent: if YouTube accepted the upload but
+                    # the client lost the response, retrying the same completion must
+                    # not turn a successful publish into a false failure.
+                    if job["status"] == "uploaded":
+                        supplied_video_id = str(body.get("video_id", "")).strip()
+                        if status == "uploaded" and supplied_video_id and supplied_video_id == str(job.get("video_id") or ""):
+                            return _json({"completed": True, "status": "uploaded", "video_id": supplied_video_id, "already_completed": True})
+                        return _json({"error": "Publish job is already completed with a different result."}, 409)
+                    if job["status"] != "uploading":
+                        return _json({"error": "Publish job is not in an uploadable state."}, 409)
                     now = int(time.time())
                     if status == "uploaded":
                         video_id = str(body.get("video_id", "")).strip()
