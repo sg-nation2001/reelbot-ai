@@ -1399,6 +1399,16 @@ class Default(WorkerEntrypoint):
                     return _json({"claimed": False, "reason": "automation_disabled", "message": "Turn on Start Automation in the Automation Center."})
                 if settings.get("emergency_stop"):
                     return _json({"claimed": False, "reason": "emergency_stop_active", "message": "Resume Automation to clear the emergency stop."})
+                # YouTube enforces a channel-level daily upload ceiling. Honour
+                # the stored cooldown globally so every scheduled runner stops
+                # instead of burning through the remaining queue.
+                upload_pause_until = int(settings.get("youtube_upload_pause_until") or 0)
+                now = int(time.time())
+                if upload_pause_until > now:
+                    return _json({"claimed": False, "reason": "youtube_channel_upload_limit", "retry_at": upload_pause_until, "message": "YouTube channel upload limit reached; publisher is paused until cooldown expires."})
+                if upload_pause_until:
+                    settings.pop("youtube_upload_pause_until", None)
+                    await db.prepare("UPDATE automation_settings SET settings_json = ? WHERE id = 1").bind(json.dumps(settings)).run()
                 if settings.get("mode") != "automatic":
                     return _json({"claimed": False, "reason": "automatic_mode_not_selected", "message": "Select Fully Automated mode and save the timetable."})
                 now = int(time.time())
@@ -1494,6 +1504,7 @@ class Default(WorkerEntrypoint):
                              SELECT 1 FROM cloud_publish_jobs failed
                              WHERE failed.review_item_id = r.id
                                AND failed.status = 'failed'
+                               AND failed.error NOT LIKE 'youtube_channel_upload_limit:%'
                          )
                        ORDER BY r.reviewed_at ASC LIMIT 1"""
                 ).first()
@@ -1572,6 +1583,24 @@ class Default(WorkerEntrypoint):
                         ])
                         return _json({"completed": True, "status": "uploaded", "video_id": video_id})
                     error = str(body.get("error") or "Cloud upload failed.")[:500]
+                    channel_limit = error.startswith("youtube_channel_upload_limit:")
+                    if channel_limit:
+                        settings_row = await db.prepare("SELECT settings_json FROM automation_settings WHERE id = 1").first()
+                        try:
+                            current_settings = json.loads(settings_row["settings_json"]) if settings_row else {}
+                        except Exception:
+                            current_settings = {}
+                        # Conservative 24-hour cooldown; YouTube does not expose
+                        # a reliable exact reset timestamp for this channel limit.
+                        pause_until = now + 86400
+                        current_settings["youtube_upload_pause_until"] = pause_until
+                        await db.prepare("UPDATE automation_settings SET settings_json = ? WHERE id = 1").bind(json.dumps(current_settings)).run()
+                        await db.batch([
+                            db.prepare("UPDATE cloud_publish_jobs SET status = 'failed', error = ?, completed_at = ? WHERE id = ? AND status = 'uploading'").bind(error, now, job_id),
+                            db.prepare("UPDATE automation_slots SET status = 'waiting_for_content', updated_at = ?, notes = ? WHERE id = ?").bind(now, "YouTube channel upload limit reached; queued source retained for retry after cooldown.", job["slot_id"]),
+                            db.prepare("INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('youtube_channel_upload_limit', ?, 'cloud_publisher', ?)").bind(job["review_item_id"], json.dumps({"error": error, "retry_at": pause_until})),
+                        ])
+                        return _json({"completed": True, "status": "deferred", "reason": "youtube_channel_upload_limit", "retry_at": pause_until})
                     await db.batch([
                         db.prepare("UPDATE cloud_publish_jobs SET status = 'failed', error = ?, completed_at = ? WHERE id = ? AND status = 'uploading'").bind(error, now, job_id),
                         db.prepare("UPDATE automation_slots SET status = 'failed', updated_at = ?, notes = ? WHERE id = ?").bind(now, error, job["slot_id"]),
