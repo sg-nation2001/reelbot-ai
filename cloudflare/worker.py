@@ -1295,7 +1295,15 @@ class Default(WorkerEntrypoint):
                     return _json({"claimed": False, "reason": "media_host_not_allowed"})
                 try:
                     await db.batch([
-                        db.prepare("INSERT INTO cloud_publish_jobs (review_item_id, slot_id, status, claimed_at) VALUES (?, ?, 'uploading', ?)").bind(item["id"], slot["id"], now),
+                        db.prepare("""INSERT INTO cloud_publish_jobs (review_item_id, slot_id, status, claimed_at)
+                                      VALUES (?, ?, 'uploading', ?)
+                                      ON CONFLICT(review_item_id) DO UPDATE SET
+                                        slot_id = excluded.slot_id,
+                                        status = 'uploading',
+                                        claimed_at = excluded.claimed_at,
+                                        completed_at = NULL,
+                                        error = ''
+                                      WHERE cloud_publish_jobs.status = 'failed'""").bind(item["id"], slot["id"], now),
                         db.prepare("UPDATE automation_slots SET status = 'ready', updated_at = ?, notes = 'Claimed by cloud YouTube publisher.' WHERE id = ? AND status = 'waiting_for_content'").bind(now, slot["id"]),
                     ])
                 except Exception:
