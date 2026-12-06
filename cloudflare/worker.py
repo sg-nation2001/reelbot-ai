@@ -1506,6 +1506,21 @@ class Default(WorkerEntrypoint):
                     "SELECT status, COUNT(*) AS n FROM cloud_publish_jobs GROUP BY status"
                 ).all()
                 cloud_job_counts = {str(row["status"]): int(row["n"]) for row in (cloud_jobs.results or [])}
+                recent_cloud_jobs = await db.prepare(
+                    """SELECT j.id, j.status, j.error, j.claimed_at, j.completed_at,
+                              j.video_id, r.title, s.local_date, s.local_time
+                       FROM cloud_publish_jobs j
+                       LEFT JOIN review_items r ON r.id = j.review_item_id
+                       LEFT JOIN automation_slots s ON s.id = j.slot_id
+                       ORDER BY j.claimed_at DESC LIMIT 12"""
+                ).all()
+                recent_jobs = []
+                for job in (recent_cloud_jobs.results or []):
+                    item = dict(job)
+                    age = max(0, int(time.time()) - int(item.get("claimed_at") or 0))
+                    item["age_seconds"] = age
+                    item["stuck"] = item.get("status") == "uploading" and age > 1200
+                    recent_jobs.append(item)
                 publisher_token_configured = bool(str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "").strip())
                 return _json({
                     "today": int(today["n"] if today else 0),
@@ -1513,7 +1528,7 @@ class Default(WorkerEntrypoint):
                     "total": int(total["n"] if total else 0),
                     "latest": latest.results or [],
                     "scheduler": {"healthy": healthy, "last_tick_at": last_tick, "last_tick_age_seconds": tick_age, "status": tick_status, "last_error": tick_error},
-                    "publisher": {"enabled": publisher_token_configured, "runtime": "github_actions", "poll_interval_minutes": 15, "daily_safety_cap": 99, "jobs": cloud_job_counts},
+                    "publisher": {"enabled": publisher_token_configured, "runtime": "github_actions", "poll_interval_minutes": 15, "daily_safety_cap": 99, "jobs": cloud_job_counts, "recent_jobs": recent_jobs},
                     "agent": {"connected": agent_connected, "last_seen_at": agent_seen, "last_seen_age_seconds": agent_age, "state": agent["state"] if agent else "not_connected", "version": agent["version"] if agent else "", "queued_count": int(agent["queued_count"]) if agent else 0, "rendered_count": int(agent["rendered_count"]) if agent else 0, "generated_today": int(agent["generated_today"]) if agent else 0, "uploaded_today": int(agent["uploaded_today"]) if agent else 0, "failed_today": int(agent["failed_today"]) if agent else 0, "last_error": agent["last_error"] if agent else ""},
                 }, 200, {"Cache-Control": "no-store"})
                 return _json({"error": "Method not allowed."}, 405)
