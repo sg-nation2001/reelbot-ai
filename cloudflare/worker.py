@@ -960,6 +960,8 @@ class Default(WorkerEntrypoint):
                             selected = [key for key in configured if key in FUNNY_CATEGORIES]
                     except Exception:
                         pass
+                if custom_terms and not category:
+                    selected = ["funny_human_moments"]
                 if any(key not in FUNNY_CATEGORIES for key in selected):
                     return _json({"error": "Unknown category"}, 400)
                 if provider not in ("all", "commons", "archive", "pixabay", "youtube"):
