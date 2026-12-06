@@ -2180,22 +2180,43 @@ class Default(WorkerEntrypoint):
                         parsed_license = urlparse(license_url)
                         if parsed_license.scheme != "https" or parsed_license.hostname not in ("creativecommons.org", "www.creativecommons.org", "commons.wikimedia.org", "en.wikipedia.org", "archive.org", "www.archive.org", "pixabay.com", "www.pixabay.com"):
                             return _json({"error": "Licence URL must point to an approved licence/source domain"}, 400)
+                    duration = _duration_seconds(item.get("duration_seconds"))
+                    rights_text = (license_name + " " + license_url).lower()
+                    explicit_reuse = (
+                        license_status == "eligible_for_human_review"
+                        and ("cc0" in rights_text or "public domain" in rights_text
+                             or "creativecommons.org/publicdomain/zero" in rights_text
+                             or "creativecommons.org/publicdomain/mark" in rights_text)
+                    )
+                    auto_store_eligible = (
+                        explicit_reuse and 0 < duration < 60 and category in FUNNY_CATEGORIES
+                    )
+                    review_status = "approved" if auto_store_eligible else "pending"
+                    reviewer = "automatic_reuse_screen" if auto_store_eligible else ""
+                    reviewer_notes = (
+                        "Automatically admitted: funny-category source, explicit CC0/Public Domain label, "
+                        "and discovery duration under 60 seconds. Producer must independently probe actual media duration."
+                        if auto_store_eligible else ""
+                    )
                     fields = [
                         title, category, source_url, media_url,
                         str(item.get("mime_type", ""))[:100], str(item.get("creator", ""))[:1000],
-                        license_name, license_url, license_status,
-                        license_reason + " Human verification of audio, third-party, privacy and publicity rights is still required.",
+                        license_name, license_url, duration, license_status,
+                        license_reason + " Automatic admission is limited to explicit CC0/Public Domain labels; actual media duration is independently checked before R2 storage.",
+                        review_status, reviewer, reviewer_notes,
                     ]
                     await db.prepare(
                         """INSERT OR IGNORE INTO review_items
-                        (title, category, source_url, media_url, mime_type, creator, license_name, license_url, rights_status, rights_notes)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
-                    ).bind(*fields).run()
-                    saved = await db.prepare("SELECT id FROM review_items WHERE source_url = ?").bind(source_url).first()
+                        (title, category, source_url, media_url, mime_type, creator, license_name, license_url,
+                         duration_seconds, rights_status, rights_notes, review_status, reviewer, reviewer_notes, reviewed_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'approved' THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE NULL END)"""
+                    ).bind(*fields, review_status).run()
+                    saved = await db.prepare("SELECT id, review_status FROM review_items WHERE source_url = ?").bind(source_url).first()
                     await db.prepare(
-                        "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('candidate_saved', ?, 'owner', ?)"
-                    ).bind(saved["id"], json.dumps({"source_url": source_url})).run()
-                    return _json({"saved": True, "id": saved["id"]})
+                        "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES (?, ?, ?, ?)"
+                    ).bind("candidate_auto_approved" if auto_store_eligible else "candidate_saved_pending",
+                           saved["id"], reviewer or "discovery", json.dumps({"source_url": source_url, "duration_seconds": duration})).run()
+                    return _json({"saved": True, "id": saved["id"], "review_status": saved["review_status"]})
                 except Exception:
                     return _json({"error": "Could not save this candidate"}, 400)
 
