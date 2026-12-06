@@ -1702,6 +1702,12 @@ class Default(WorkerEntrypoint):
                 week = await db.prepare("SELECT COUNT(*) AS n FROM youtube_uploads WHERE uploaded_at >= ?").bind(week_start).first()
                 total = await db.prepare("SELECT COUNT(*) AS n FROM youtube_uploads").first()
                 latest = await db.prepare("SELECT video_id, title, category_key, privacy_status, uploaded_at, video_url FROM youtube_uploads ORDER BY uploaded_at DESC LIMIT 50").all()
+                await db.prepare("CREATE TABLE IF NOT EXISTS automation_discovery_runtime (id INTEGER PRIMARY KEY, last_discovery_at INTEGER NOT NULL DEFAULT 0)").run()
+                discovery_runtime = await db.prepare("SELECT last_discovery_at FROM automation_discovery_runtime WHERE id = 1").first()
+                discovered_total = await db.prepare("SELECT COUNT(*) AS n FROM review_items").first()
+                approved_total = await db.prepare("SELECT COUNT(*) AS n FROM review_items WHERE review_status = 'approved'").first()
+                pending_total = await db.prepare("SELECT COUNT(*) AS n FROM review_items WHERE review_status = 'pending'").first()
+                rejected_total = await db.prepare("SELECT COUNT(*) AS n FROM review_items WHERE review_status = 'rejected'").first()
                 runtime = await db.prepare("SELECT last_tick_at, last_status, last_error FROM automation_runtime WHERE id = 1").first()
                 agent = await db.prepare("SELECT last_seen_at,state,version,queued_count,rendered_count,generated_today,uploaded_today,failed_today,last_error FROM production_agent_runtime WHERE id = 1").first()
                 agent_seen = int(agent["last_seen_at"]) if agent else 0
@@ -1737,6 +1743,8 @@ class Default(WorkerEntrypoint):
                     "last_7_days": int(week["n"] if week else 0),
                     "total": int(total["n"] if total else 0),
                     "latest": latest.results or [],
+                    "discovery": {"last_discovery_at": int((discovery_runtime or {}).get("last_discovery_at", 0)), "total_candidates": int((discovered_total or {}).get("n", 0)), "approved_candidates": int((approved_total or {}).get("n", 0)), "pending_candidates": int((pending_total or {}).get("n", 0)), "rejected_candidates": int((rejected_total or {}).get("n", 0))},
+                    "warehouse": {"implemented": False, "capacity": 20, "ready_count": 0, "storage": "not_configured"},
                     "scheduler": {"healthy": healthy, "last_tick_at": last_tick, "last_tick_age_seconds": tick_age, "status": tick_status, "last_error": tick_error},
                     "publisher": {"enabled": publisher_token_configured, "runtime": "github_actions", "poll_interval_minutes": 15, "daily_safety_cap": 99, "jobs": cloud_job_counts, "recent_jobs": recent_jobs},
                     "agent": {"connected": agent_connected, "last_seen_at": agent_seen, "last_seen_age_seconds": agent_age, "state": agent["state"] if agent else "not_connected", "version": agent["version"] if agent else "", "queued_count": int(agent["queued_count"]) if agent else 0, "rendered_count": int(agent["rendered_count"]) if agent else 0, "generated_today": int(agent["generated_today"]) if agent else 0, "uploaded_today": int(agent["uploaded_today"]) if agent else 0, "failed_today": int(agent["failed_today"]) if agent else 0, "last_error": agent["last_error"] if agent else ""},
