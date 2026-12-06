@@ -60,6 +60,10 @@ jobs:
         run: npx --yes wrangler@4 d1 execute reelbot-ai-db --remote --file=migrations/0008_cloud_publish_jobs.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply one-time automation briefs schema
+        run: npx --yes wrangler@4 d1 execute reelbot-ai-db --remote --file=migrations/0009_automation_custom_slots.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
