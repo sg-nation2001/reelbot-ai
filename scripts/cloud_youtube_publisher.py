@@ -142,23 +142,11 @@ def publish(item, path: Path):
             print(f"YouTube upload: {int(status.progress() * 100)}%")
 
     video_id = response["id"]
-    # Verify visibility from YouTube itself; never trust the insert response alone.
-    def read_privacy():
-        result = youtube.videos().list(part="status", id=video_id).execute()
-        entries = result.get("items") or []
-        if not entries:
-            raise RuntimeError("YouTube accepted the upload but visibility is not yet readable.")
-        return (entries[0].get("status") or {}).get("privacyStatus", "")
-
-    privacy = read_privacy()
+    # videos.insert requested the status part, so verify YouTube's returned
+    # authoritative status without requiring broader OAuth scopes.
+    privacy = (response.get("status") or {}).get("privacyStatus", "")
     if privacy != "public":
-        youtube.videos().update(
-            part="status",
-            body={"id": video_id, "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False}},
-        ).execute()
-        privacy = read_privacy()
-    if privacy != "public":
-        raise RuntimeError("YouTube public visibility could not be verified; refusing to mark this upload published.")
+        raise RuntimeError("YouTube accepted the upload but did not confirm public visibility; refusing to mark it published.")
     print(f"Verified YouTube visibility: {privacy} ({video_id})")
     return video_id, title
 
