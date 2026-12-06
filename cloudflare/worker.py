@@ -169,7 +169,7 @@ async def _search_commons(terms, limit):
         "action": "query", "format": "json", "generator": "search",
         "gsrsearch": "filetype:video " + terms, "gsrnamespace": 6,
         "gsrlimit": max(1, min(limit, 10)), "prop": "imageinfo",
-        "iiprop": "url|mime|extmetadata",
+        "iiprop": "url|mime|size|extmetadata",
     }
     # Cloudflare Python Workers fetch accepts request options as keyword
     # arguments. Passing a JS-style init dictionary as a positional argument
@@ -189,6 +189,12 @@ async def _search_commons(terms, limit):
         media_url = info.get("url") or ""
         clean_url = media_url.lower().split("?", 1)[0]
         if not (mime.startswith("video/") or clean_url.endswith((".webm", ".ogv", ".ogg", ".mp4", ".m4v", ".mov"))):
+            continue
+        # Keep automatic cloud publishing within the publisher's 100 MiB
+        # source-download ceiling. Wikimedia exposes original byte size in
+        # imageinfo; reject oversized sources before they enter the queue.
+        source_size = int(info.get("size") or 0)
+        if source_size <= 0 or source_size > 100 * 1024 * 1024:
             continue
         metadata = info.get("extmetadata") or {}
         source_url = info.get("descriptionurl") or ""
