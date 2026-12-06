@@ -90,8 +90,8 @@ def verify_short(path: Path):
     video = next((x for x in data.get("streams", []) if x.get("codec_type") == "video"), None)
     if not video or not video.get("width") or not video.get("height"):
         raise ValueError("Source has no readable video stream.")
-    if duration <= 0 or duration > 180:
-        raise ValueError("Shorts source must be 3 minutes or less.")
+    if duration <= 0 or duration >= 60:
+        raise ValueError("Source rejected: REELBOT only accepts videos shorter than 60 seconds.")
     # Landscape sources continue to the cloud editor for safe 9:16 reframing.
 
 def render_short(source: Path, output: Path):
