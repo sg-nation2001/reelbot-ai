@@ -37,13 +37,13 @@ def main():
     candidates = payload.get("items") or []
     ready = int(payload.get("ready_count") or 0)
     diagnostics = payload.get("diagnostics") or {}
-    print(f"R2 warehouse: {ready}/20 stored; {len(candidates)} storage candidate(s) returned.")
+    print(f"R2 warehouse: {ready}/100 stored; {len(candidates)} storage candidate(s) returned.")
     print("Eligibility diagnostics: " + json.dumps(diagnostics, sort_keys=True))
     stored = 0
     attempted = 0
     failed = 0
     for item in candidates:
-        if ready + stored >= 20:
+        if ready + stored >= 100:
             break
         attempted += 1
         item_id = int(item["id"])
@@ -82,15 +82,15 @@ def main():
             failed += 1
             print(f"STORAGE_FAILURE item={item_id}: {type(exc).__name__}: {str(exc)[:300]}")
     final_count = ready + stored
-    print(f"WAREHOUSE_RUN_SUMMARY stored_before={ready} stored_now={stored} stored_total={final_count}/20 attempted={attempted} failed={failed}")
-    if final_count >= 20:
-        print("WAREHOUSE_TARGET_REACHED: 20 original videos are confirmed in R2.")
+    print(f"WAREHOUSE_RUN_SUMMARY stored_before={ready} stored_now={stored} stored_total={final_count}/100 attempted={attempted} failed={failed}")
+    if final_count >= 100:
+        print("WAREHOUSE_TARGET_REACHED: 100 original videos are confirmed in R2.")
         return 0
     if not candidates:
         print("WAREHOUSE_WAITING: no eligible candidates returned. See eligibility diagnostics for the blocking filters.")
         return 2
     if failed:
-        print(f"WAREHOUSE_INCOMPLETE: {20-final_count} slot(s) remain; {failed} candidate(s) failed storage. The next scheduled run will retry candidates not yet stored.")
+        print(f"WAREHOUSE_INCOMPLETE: {100-final_count} slot(s) remain; {failed} candidate(s) failed storage. The next scheduled run will retry candidates not yet stored.")
         return 3
     print(f"WAREHOUSE_INCOMPLETE: {20-final_count} slot(s) remain; only {attempted} eligible candidate(s) were available in this run.")
     return 2
