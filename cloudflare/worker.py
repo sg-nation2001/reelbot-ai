@@ -1915,7 +1915,7 @@ class Default(WorkerEntrypoint):
                     "latest": latest.results or [],
                     "discovery": {"last_discovery_at": int((discovery_runtime or {}).get("last_discovery_at", 0)), "total_candidates": int((discovered_total or {}).get("n", 0)), "approved_candidates": int((approved_total or {}).get("n", 0)), "pending_candidates": int((pending_total or {}).get("n", 0)), "rejected_candidates": int((rejected_total or {}).get("n", 0))},
                     "warehouse": {"implemented": bool(getattr(self.env, "VIDEO_BUCKET", None)), "capacity": 20,
-                                  "ready_count": int(((await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status = 'ready'").first()) or {}).get("n", 0)),
+                                  "ready_count": int(((await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing','uploaded')").first()) or {}).get("n", 0)),
                                   "stored_count": int(((await db.prepare("SELECT COUNT(*) AS n FROM video_assets").first()) or {}).get("n", 0)),
                                   "storage": "cloudflare_r2" if getattr(self.env, "VIDEO_BUCKET", None) else "not_configured", "assets": warehouse_assets.results or []},
                     "scheduler": {"healthy": healthy, "last_tick_at": last_tick, "last_tick_age_seconds": tick_age, "status": tick_status, "last_error": tick_error},
