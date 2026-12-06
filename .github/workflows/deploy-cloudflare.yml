@@ -17,6 +17,7 @@ permissions:
   contents: read
 
 concurrency:
+  # Keep only the newest main-branch deployment; a fresh push cancels stale queued/running attempts.
   group: reelbot-cloudflare-${{ github.ref }}
   cancel-in-progress: true
 
