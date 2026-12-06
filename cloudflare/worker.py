@@ -137,25 +137,44 @@ async def _search_pixabay(query, limit, api_key):
     return items
 
 async def _search_youtube(query, limit, api_key):
+    """Return only exact sub-60-second Creative Commons references from YouTube."""
     if not api_key:
         return []
-    params = {"key": api_key, "part": "snippet", "type": "video", "videoLicense": "creativeCommon", "maxResults": max(1, min(limit, 10)), "q": query}
+    params = {"key": api_key, "part": "snippet", "type": "video", "videoLicense": "creativeCommon", "videoDuration": "short", "maxResults": max(1, min(limit, 10)), "q": query}
     response = await fetch("https://www.googleapis.com/youtube/v3/search?" + urlencode(params), headers={"Accept": "application/json"})
     if not response.ok:
         raise RuntimeError("YouTube Data API returned HTTP " + str(response.status))
     payload = await response.json()
+    hits = [hit for hit in (payload.get("items") or []) if (hit.get("id") or {}).get("videoId")]
+    ids = [str((hit.get("id") or {}).get("videoId")) for hit in hits]
+    if not ids:
+        return []
+    details_url = "https://www.googleapis.com/youtube/v3/videos?" + urlencode({"key": api_key, "part": "contentDetails", "id": ",".join(ids)})
+    details_response = await fetch(details_url, headers={"Accept": "application/json"})
+    if not details_response.ok:
+        raise RuntimeError("YouTube duration lookup returned HTTP " + str(details_response.status))
+    details = await details_response.json()
+    durations = {}
+    import re
+    for video in details.get("items") or []:
+        raw = str(((video.get("contentDetails") or {}).get("duration")) or "")
+        match = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", raw)
+        if match:
+            hours, minutes, seconds = (int(x or 0) for x in match.groups())
+            durations[str(video.get("id"))] = hours * 3600 + minutes * 60 + seconds
     items = []
-    for hit in payload.get("items") or []:
-        video_id = (hit.get("id") or {}).get("videoId")
-        snippet = hit.get("snippet") or {}
-        if not video_id:
+    for hit in hits:
+        video_id = str((hit.get("id") or {}).get("videoId"))
+        duration = durations.get(video_id)
+        if duration is None or duration >= 60 or duration <= 0:
             continue
+        snippet = hit.get("snippet") or {}
         thumbnails = snippet.get("thumbnails") or {}
         thumbnail = (thumbnails.get("high") or thumbnails.get("medium") or thumbnails.get("default") or {}).get("url") or ""
         items.append({
             "title": str(snippet.get("title") or "YouTube video")[:500],
             "source_url": "https://www.youtube.com/watch?v=" + video_id,
-            "video_id": video_id,
+            "video_id": video_id, "duration_seconds": duration,
             "thumbnail_url": thumbnail,
             "description": str(snippet.get("description") or "")[:1000],
             "published_at": str(snippet.get("publishedAt") or ""),
@@ -165,7 +184,7 @@ async def _search_youtube(query, limit, api_key):
             "license_name": "YouTube Creative Commons indication (verify on watch page)",
             "license_url": "https://www.youtube.com/t/creative_commons",
             "rights_status": "trend_reference_only",
-            "rights_notes": "YouTube metadata and embed only. No video download is provided. Verify the current licence, attribution, audio and third-party rights on the original watch page.",
+            "rights_notes": "Under-60-second YouTube metadata reference only; this is not a downloadable publishing source. Verify exact licence, audio and third-party rights before any reuse.",
             "review_required": True, "download_enabled": False, "publish_enabled": False,
             "provider": "YouTube",
         })
