@@ -1314,6 +1314,31 @@ class Default(WorkerEntrypoint):
             if not expected or not hmac.compare_digest(supplied, expected):
                 return _json({"error": "Invalid production agent token."}, 401)
             try:
+                # Auto-admit pending candidates only when they are in a funny category,
+                # explicitly marked CC0/Public Domain, have a direct media URL and
+                # source duration strictly below 60 seconds. The producer still probes
+                # the downloaded bytes before any R2 write.
+                category_keys = list(FUNNY_CATEGORIES.keys())
+                category_slots = ",".join(["?"] * len(category_keys))
+                promoted = await db.prepare(
+                    f"""UPDATE review_items
+                        SET review_status = 'approved', reviewer = 'automatic_reuse_screen',
+                            reviewer_notes = 'Automatically admitted: funny category, explicit CC0/Public Domain metadata, source duration under 60 seconds; actual media duration is independently probed before R2 storage.',
+                            reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                        WHERE review_status = 'pending'
+                          AND category IN ({category_slots})
+                          AND duration_seconds > 0 AND duration_seconds < 60
+                          AND media_url IS NOT NULL AND media_url != ''
+                          AND source_url NOT LIKE '%youtube.com/%'
+                          AND source_url NOT LIKE '%youtu.be/%'
+                          AND license_url IS NOT NULL AND license_url != ''
+                          AND (lower(coalesce(license_name,'')) LIKE '%cc0%'
+                            OR lower(coalesce(license_name,'')) LIKE '%public domain%'
+                            OR lower(coalesce(license_url,'')) LIKE '%creativecommons.org/publicdomain/zero%'
+                            OR lower(coalesce(license_url,'')) LIKE '%creativecommons.org/publicdomain/mark%')"""
+                ).bind(*category_keys).run()
+                if getattr(promoted, "meta", None):
+                    print("warehouse_auto_admission_changes", promoted.meta.get("changes", 0))
                 count = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing','uploaded')").first()
                 ready_count = int((count or {}).get("n", 0))
                 capacity = max(0, 100 - ready_count)
