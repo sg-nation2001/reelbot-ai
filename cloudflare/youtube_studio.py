@@ -30,7 +30,7 @@ a{color:#e9a36e}@media(max-width:600px){main{margin:12px auto;padding:0 10px}.pa
 </head>
 <body>
 <header><h1><b>REELBOT AI</b> · YouTube Shorts Upload</h1><p>Publish a locally exported Short to your own YouTube channel</p></header>
-<nav class="rb-topnav" aria-label="Main navigation"><a href="/">Home</a><a href="/discovery">Discover</a><a href="/editor">Video Studio</a><a href="/pdf">PDF Studio</a><a href="/automation">Automation</a><a href="/pipeline">4 Stages</a><a href="/monitor">Monitor</a><a href="/youtube">YouTube</a></nav>
+<nav class="rb-topnav" aria-label="Main navigation"><a href="/">Home</a><a href="/">Discover</a><a href="/editor">Video Studio</a><a href="/pdf">PDF Studio</a><a href="/automation">Automation</a><a href="/pipeline">4 Stages</a><a href="/monitor">Monitor</a><a href="/youtube">YouTube</a></nav>
 <main>
 <section class="panel">
 <h2>1. Connect your YouTube channel</h2>
