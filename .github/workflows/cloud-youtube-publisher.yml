@@ -3,6 +3,13 @@ on:
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
+  # Run once immediately when publisher logic/workflow changes so fixes can be
+  # verified without waiting for the next quarter-hour schedule.
+  push:
+    branches: [main]
+    paths:
+      - "scripts/cloud_youtube_publisher.py"
+      - ".github/workflows/cloud-youtube-publisher.yml"
 permissions:
   contents: read
 concurrency:
