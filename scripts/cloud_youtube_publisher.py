@@ -183,7 +183,7 @@ def main():
             print("Cloud publish failed:", message, file=sys.stderr)
             return 1
 
-    print(f"Run complete: {uploaded} private upload(s).")
+    print(f"Run complete: {uploaded} public upload(s).")
     return 0
 
 if __name__ == "__main__":
