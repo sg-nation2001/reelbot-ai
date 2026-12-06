@@ -19,6 +19,7 @@ from pdf_studio import PDF_STUDIO_HTML
 from youtube_studio import YOUTUBE_UPLOAD_HTML
 from automation_studio import AUTOMATION_HTML
 from system_monitor import MONITOR_HTML
+from pipeline_dashboard import PIPELINE_HTML
 from automation_scheduler import calculate_daily_slots, WEEKDAYS
 from brand import LOGO_SVG
 
@@ -1157,6 +1158,8 @@ class Default(WorkerEntrypoint):
             return Response(AUTOMATION_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/monitor":
             return Response(MONITOR_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+        if method == "GET" and path == "/pipeline":
+            return Response(PIPELINE_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/editor":
             return Response(EDITOR_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/pdf":
