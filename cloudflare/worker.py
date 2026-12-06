@@ -275,16 +275,17 @@ async def _search_youtube(query, limit, api_key):
     return items
 
 async def _search_commons(terms, limit):
+    """Search Wikimedia video files and read duration from the video metadata API."""
     params = {
         "action": "query", "format": "json", "generator": "search",
         "gsrsearch": "filetype:video " + terms, "gsrnamespace": 6,
-        "gsrlimit": max(1, min(limit, 20)), "prop": "imageinfo",
-        # MediaWiki returns video duration in imageinfo when dimensions is requested.
-        "iiprop": "url|mime|size|dimensions|extmetadata",
+        "gsrlimit": max(1, min(int(limit or 20), 50)),
+        # imageinfo often omits duration for video files. videoinfo is the
+        # authoritative MediaWiki module for video duration and metadata.
+        "prop": "imageinfo|videoinfo",
+        "iiprop": "url|mime|size|extmetadata",
+        "viprop": "url|mime|size|duration|extmetadata",
     }
-    # Cloudflare Python Workers fetch accepts request options as keyword
-    # arguments. Passing a JS-style init dictionary as a positional argument
-    # raises TypeError for every category and silently empties discovery.
     payload = await _fetch_json_retry(
         API + "?" + urlencode(params),
         headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
@@ -292,41 +293,44 @@ async def _search_commons(terms, limit):
     pages = (payload.get("query") or {}).get("pages") or {}
     items = []
     for page in pages.values():
-        info = (page.get("imageinfo") or [{}])[0]
+        info = (page.get("videoinfo") or page.get("imageinfo") or [{}])[0]
         mime = (info.get("mime") or "").lower()
         media_url = info.get("url") or ""
         clean_url = media_url.lower().split("?", 1)[0]
         if not (mime.startswith("video/") or clean_url.endswith((".webm", ".ogv", ".ogg", ".mp4", ".m4v", ".mov"))):
             continue
-        # Keep automatic cloud publishing within the publisher's 100 MiB
-        # source-download ceiling. Wikimedia exposes original byte size in
-        # imageinfo; reject oversized sources before they enter the queue.
-        source_size = int(info.get("size") or 0)
+        try:
+            source_size = int(info.get("size") or 0)
+        except (TypeError, ValueError):
+            continue
         if source_size <= 0 or source_size > 500 * 1024 * 1024:
             continue
         duration_seconds = _duration_seconds(info.get("duration"))
-        # Never guess from file size or title: missing duration is not eligible.
+        # Exact metadata only: do not infer duration from title or file size.
         if duration_seconds <= 0 or duration_seconds >= 60:
             continue
         metadata = info.get("extmetadata") or {}
-        source_url = info.get("descriptionurl") or ""
+        source_url = info.get("descriptionurl") or ("https://commons.wikimedia.org/wiki/" + quote(str(page.get("title") or "").replace(" ", "_"), safe=""))
         license_name = _value(metadata, "LicenseShortName")
         license_url = _value(metadata, "LicenseUrl")
         status, reason = _license(license_name)
+        creator = _value(metadata, "Artist") or _value(metadata, "Credit")
         items.append({
             "title": page.get("title") or "Untitled video",
             "source_url": source_url,
             "media_url": media_url,
-            "mime_type": info.get("mime"),
+            "mime_type": info.get("mime") or mime,
             "duration_seconds": duration_seconds,
-            "creator": _value(metadata, "Artist"),
+            "source_size_bytes": source_size,
+            "creator": creator,
             "license_name": license_name,
             "license_url": license_url,
             "rights_status": status,
-            "rights_notes": reason + " Audio, embedded third-party material, privacy/publicity and trademark rights are not verified. Human review is mandatory.",
+            "rights_notes": reason + " Duration is read from Wikimedia video metadata. Audio, embedded third-party material, privacy/publicity and trademark rights still require review.",
             "review_required": True,
             "download_enabled": False,
             "publish_enabled": False,
+            "provider": "Wikimedia Commons",
         })
     return items
 
