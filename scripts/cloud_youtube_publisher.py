@@ -140,7 +140,27 @@ def publish(item, path: Path):
         status, response = request.next_chunk()
         if status:
             print(f"YouTube upload: {int(status.progress() * 100)}%")
-    return response["id"], title
+
+    video_id = response["id"]
+    # Verify visibility from YouTube itself; never trust the insert response alone.
+    def read_privacy():
+        result = youtube.videos().list(part="status", id=video_id).execute()
+        entries = result.get("items") or []
+        if not entries:
+            raise RuntimeError("YouTube accepted the upload but visibility is not yet readable.")
+        return (entries[0].get("status") or {}).get("privacyStatus", "")
+
+    privacy = read_privacy()
+    if privacy != "public":
+        youtube.videos().update(
+            part="status",
+            body={"id": video_id, "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False}},
+        ).execute()
+        privacy = read_privacy()
+    if privacy != "public":
+        raise RuntimeError("YouTube public visibility could not be verified; refusing to mark this upload published.")
+    print(f"Verified YouTube visibility: {privacy} ({video_id})")
+    return video_id, title
 
 def main():
     # Three uploads per run pairs with the 15-minute workflow schedule and
@@ -169,7 +189,7 @@ def main():
                 render_short(path, rendered)
                 video_id, title = publish(item, rendered)
             api("/api/cloud-publisher/complete", {
-                "job_id": job_id, "status": "uploaded", "video_id": video_id, "title": title,
+                "job_id": job_id, "status": "uploaded", "video_id": video_id, "title": title, "privacy_status": "public",
                 "category_key": item.get("category") or "uncategorized",
             })
             uploaded += 1
