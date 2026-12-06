@@ -163,11 +163,15 @@ def main():
                         raise ValueError(f"Strict duration check failed: {duration:.3f}s")
                     digest = hashlib.sha256(source.read_bytes()).hexdigest()
                     mime = item.get("mime_type") or mimetypes.guess_type(source.name)[0] or "application/octet-stream"
+                    # HTTP header values must be Latin-1 encodable. Keep source text
+                    # intact in the review database; use a safe ASCII fallback in metadata headers.
+                    safe_title = str(item.get("title") or "REELBOT storage test")[:200].encode("ascii", "replace").decode("ascii")
+                    safe_category = str(item.get("category") or "uncategorized")[:80].encode("ascii", "replace").decode("ascii")
                     headers = {
                         **HEADERS, "Content-Type": mime, "Content-Length": str(size),
                         "X-Review-Item-ID": str(item_id),
-                        "X-Video-Title": str(item.get("title") or "REELBOT storage test")[:200],
-                        "X-Video-Category": str(item.get("category") or "uncategorized")[:80],
+                        "X-Video-Title": safe_title,
+                        "X-Video-Category": safe_category,
                         "X-Content-SHA256": digest, "X-Duration-Seconds": str(duration),
                         "X-Video-Width": str(width), "X-Video-Height": str(height),
                         "X-Video-Extension": suffix.lstrip("."),
