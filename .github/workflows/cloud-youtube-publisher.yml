@@ -10,6 +10,8 @@ on:
     paths:
       - "scripts/cloud_youtube_publisher.py"
       - ".github/workflows/cloud-youtube-publisher.yml"
+      - "cloudflare/worker.py"
+      - "cloudflare/automation_studio.py"
 permissions:
   contents: read
 concurrency:
