@@ -864,19 +864,74 @@ class Default(WorkerEntrypoint):
                 "UPDATE automation_custom_slots SET status = 'generation_blocked', updated_at = ? WHERE status = 'scheduled' AND (requested_date < ? OR (requested_date = ? AND requested_time <= ?))"
             ).bind(actual_tick, india_date, india_date, india_time).run()
 
-            if settings.get("automation_enabled", False) and settings.get("mode") in ("automatic", "approval") and not settings.get("emergency_stop"):
-                # Catch up any slots whose minute-level Cron invocation was delayed or missed.
-                # INSERT OR IGNORE keeps this safe across retries and duplicate invocations.
+            if settings.get("automation_enabled", False) and settings.get("mode") == "automatic" and not settings.get("emergency_stop"):
+                # Fully Automated: discover and queue only conservative CC0/Public Domain
+                # candidates. Unknown, restrictive and attribution-dependent licences remain
+                # outside the automatic publishing path.
+                await db.prepare(
+                    "CREATE TABLE IF NOT EXISTS automation_discovery_runtime (id INTEGER PRIMARY KEY, last_discovery_at INTEGER NOT NULL DEFAULT 0)"
+                ).run()
+                discovery_row = await db.prepare(
+                    "SELECT last_discovery_at FROM automation_discovery_runtime WHERE id = 1"
+                ).first()
+                last_discovery = int((discovery_row or {}).get("last_discovery_at", 0))
+                if actual_tick - last_discovery >= 900:
+                    selected = [key for key in (settings.get("selected_categories") or list(FUNNY_CATEGORIES)) if key in FUNNY_CATEGORIES]
+                    if not selected:
+                        selected = list(FUNNY_CATEGORIES)
+                    import asyncio
+                    batches = await asyncio.gather(
+                        *[_search_commons(FUNNY_CATEGORIES[key][1], 5) for key in selected[:4]],
+                        return_exceptions=True,
+                    )
+                    for key, batch in zip(selected[:4], batches):
+                        if isinstance(batch, Exception):
+                            continue
+                        for candidate in batch:
+                            licence = str(candidate.get("license_name") or "").strip().lower()
+                            licence_url = str(candidate.get("license_url") or "").strip()
+                            is_public_domain = (
+                                licence in ("cc0", "cc0 1.0", "public domain", "public domain mark")
+                                or "creativecommons.org/publicdomain/zero" in licence_url.lower()
+                                or "creativecommons.org/publicdomain/mark" in licence_url.lower()
+                            )
+                            if not is_public_domain or not licence_url or not candidate.get("creator"):
+                                continue
+                            source_url = str(candidate.get("source_url") or "")
+                            media_url = str(candidate.get("media_url") or "")
+                            if not source_url or not media_url:
+                                continue
+                            await db.prepare(
+                                """INSERT OR IGNORE INTO review_items
+                                   (title, category, source_url, media_url, mime_type, creator,
+                                    license_name, license_url, rights_status, rights_notes,
+                                    audio_rights_verified, third_party_rights_verified,
+                                    review_status, reviewer, reviewer_notes, reviewed_at)
+                                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'eligible_for_human_review', ?,
+                                           0, 0, 'auto_approved', 'automatic_screen',
+                                           ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"""
+                            ).bind(
+                                str(candidate.get("title") or "Public-domain Short")[:500], key,
+                                source_url, media_url, str(candidate.get("mime_type") or "video/mp4")[:100],
+                                str(candidate.get("creator") or "")[:1000], str(candidate.get("license_name") or "")[:200],
+                                licence_url,
+                                "Automatic source screening: CC0/Public Domain label and creator metadata found. Audio, privacy and embedded third-party rights are not independently verified.",
+                                "Automatically admitted by Fully Automated mode after conservative source-licence screening."
+                            ).run()
+                    await db.prepare(
+                        "INSERT INTO automation_discovery_runtime (id, last_discovery_at) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET last_discovery_at = excluded.last_discovery_at"
+                    ).bind(actual_tick).run()
+
                 slots = calculate_daily_slots(settings, local_date)
                 due_slots = [slot_time for slot_time in slots if slot_time <= local_time]
                 for slot_time in due_slots:
                     slot_key = local_date.isoformat() + ":" + slot_time + ":" + str(settings.get("timezone", "UTC"))
                     await db.prepare(
-                        "INSERT OR IGNORE INTO automation_slots (slot_key, local_date, local_time, timezone, mode, status, created_at, updated_at, notes) VALUES (?, ?, ?, ?, ?, 'waiting_for_content', ?, ?, ?)"
+                        "INSERT OR IGNORE INTO automation_slots (slot_key, local_date, local_time, timezone, mode, status, created_at, updated_at, notes) VALUES (?, ?, ?, ?, 'automatic', 'waiting_for_content', ?, ?, ?)"
                     ).bind(
                         slot_key, local_date.isoformat(), slot_time, settings.get("timezone", "UTC"),
-                        settings["mode"], actual_tick, actual_tick,
-                        "Scheduled slot created by the cloud timetable. Waiting for an approved eligible video."
+                        actual_tick, actual_tick,
+                        "Fully Automated slot created by cloud timetable; eligible auto-screened content is assigned by the publisher."
                     ).run()
 
             await db.prepare(
@@ -1205,10 +1260,18 @@ class Default(WorkerEntrypoint):
                     """SELECT r.id, r.title, r.category, r.source_url, r.media_url, r.mime_type,
                               r.creator, r.license_name, r.license_url, r.attribution_text
                        FROM review_items r
-                       WHERE r.review_status = 'approved'
+                       WHERE r.review_status IN ('approved', 'auto_approved')
                          AND r.rights_status = 'eligible_for_human_review'
-                         AND r.audio_rights_verified = 1
-                         AND r.third_party_rights_verified = 1
+                         AND (
+                              (r.review_status = 'approved' AND r.audio_rights_verified = 1 AND r.third_party_rights_verified = 1)
+                              OR
+                              (r.review_status = 'auto_approved' AND (
+                                  lower(r.license_name) LIKE '%cc0%'
+                                  OR lower(r.license_name) LIKE '%public domain%'
+                                  OR lower(r.license_url) LIKE '%creativecommons.org/publicdomain/zero%'
+                                  OR lower(r.license_url) LIKE '%creativecommons.org/publicdomain/mark%'
+                              ))
+                         )
                          AND r.license_url IS NOT NULL AND r.license_url != ''
                          AND r.media_url IS NOT NULL AND r.media_url != ''
                          AND r.source_url NOT LIKE '%youtube.com/%'
