@@ -930,6 +930,10 @@ class Default(WorkerEntrypoint):
                 query = parse_qs(url.query)
                 category = (query.get("category") or [""])[0]
                 provider = (query.get("provider") or ["all"])[0]
+                custom_query = " ".join(str((query.get("q") or [""])[0]).split())[:120]
+                import re
+                custom_terms = re.sub(r"[^A-Za-z0-9 ]", " ", custom_query)
+                custom_terms = " ".join(custom_terms.split())
                 try:
                     limit = max(1, min(int((query.get("limit") or ["5"])[0]), 10))
                 except ValueError:
@@ -956,7 +960,7 @@ class Default(WorkerEntrypoint):
                     # eight categories made the default mobile search feel stalled.
                     import asyncio
                     found_lists = await asyncio.gather(
-                        *[_search_commons(FUNNY_CATEGORIES[key][1], limit) for key in selected],
+                        *[_search_commons(custom_terms or FUNNY_CATEGORIES[key][1], limit) for key in selected],
                         return_exceptions=True,
                     )
                     for key, found in zip(selected, found_lists):
@@ -972,8 +976,8 @@ class Default(WorkerEntrypoint):
                                 item["category"] = key
                                 item["category_label"] = label
                                 results.append(item)
-                search_label = FUNNY_CATEGORIES[category][0] if category else "funny comedy animals fails"
-                ia_terms = search_label.replace(" ", " OR ") if category else "funny OR comedy OR fails OR animals"
+                search_label = custom_terms or (FUNNY_CATEGORIES[category][0] if category else "funny comedy animals fails")
+                ia_terms = custom_terms.replace(" ", " OR ") if custom_terms else (search_label.replace(" ", " OR ") if category else "funny OR comedy OR fails OR animals")
                 if provider in ("all", "archive"):
                     try:
                         found = await _search_archive('mediatype:movies AND (title:(' + ia_terms + ') OR subject:(' + ia_terms + '))', min(limit, 5))
