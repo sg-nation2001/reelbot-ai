@@ -1376,11 +1376,21 @@ class Default(WorkerEntrypoint):
                              WHERE j.review_item_id = r.id
                                AND j.status IN ('uploading', 'uploaded')
                          )
+                         -- Never retry a source already proven to violate the strict
+                         -- under-60-second requirement. Keep its failed job as history,
+                         -- but skip it so it cannot block newer eligible Shorts.
+                         AND NOT EXISTS (
+                             SELECT 1 FROM cloud_publish_jobs rejected
+                             WHERE rejected.review_item_id = r.id
+                               AND rejected.status = 'failed'
+                               AND (
+                                   lower(COALESCE(rejected.error, '')) LIKE '%shorter than 60 seconds%'
+                                   OR lower(COALESCE(rejected.error, '')) LIKE '%3 minutes or less%'
+                                   OR lower(COALESCE(rejected.error, '')) LIKE '%3 minutes%'
+                               )
+                         )
                          AND (SELECT COUNT(*) FROM cloud_publish_jobs failed
                               WHERE failed.review_item_id = r.id AND failed.status = 'failed') < 3
-                         -- Older jobs may have failed only because the former 100 MB
-                         -- ceiling was too small. Re-evaluate them against the current
-                         -- publisher limit instead of permanently blacklisting the source.
                        ORDER BY r.reviewed_at ASC LIMIT 1"""
                 ).first()
                 if not item:
