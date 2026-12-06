@@ -1,6 +1,6 @@
 # REELBOT cloud YouTube publisher
 
-This publisher runs on GitHub-hosted cloud runners hourly to conserve included runner minutes. It does not require the owner's Windows PC to stay on. It processes at most one due slot per run, only for an item explicitly approved in Review Studio with the existing audio, third-party/privacy and licence checks satisfied. YouTube references are excluded.
+This publisher runs on GitHub-hosted cloud runners every 15 minutes (up to three due uploads per run). It does not require the owner's Windows PC to stay on. It processes only items explicitly approved in Review Studio with licence, audio/music and third-party/privacy checks satisfied. YouTube references are excluded.
 
 ## Required repository secrets
 
@@ -30,14 +30,14 @@ If Google's OAuth consent screen is left in Testing, refresh tokens for external
 - The GitHub workflow is the cloud compute runner; the local PC is not involved.
 - Cloudflare D1 remains the source of truth for approvals, schedule slots and idempotency.
 - Only approved HTTPS media hosts are downloaded; YouTube watch URLs are never downloaded.
-- Files are limited to 100 MB, 3 minutes, and vertical/near-square aspect ratio.
-- Upload visibility is hard-coded to Private. Public publishing is deliberately not enabled.
-- The Worker caps publishing at five uploads per India calendar day as a conservative guard against the standard YouTube Data API daily quota; actual quota availability can vary.
+- Source files are limited to 100 MB and 3 minutes. The cloud editor renders each accepted source to 1080×1920 H.264/AAC with a blurred background fill, centered foreground and normalized audio; rendered files are limited to 180 MB.
+- Upload visibility is hard-coded to Private. Public publishing is deliberately not enabled; inspect rendered output quality before any future public-publishing change.
+- The Worker caps publishing at the configured target, with a hard application ceiling of 99/day. This is a safety ceiling, not a guarantee of 99 uploads; actual YouTube project quota, all other project uploads, account restrictions and approved content determine availability.
 - The worker emergency stop blocks new claims. An upload already accepted by YouTube may finish.
 - Each review item and schedule slot can be claimed only once. Failed jobs are recorded for owner review; do not blindly retry a job that may already have been accepted by YouTube.
-- GitHub Actions checks once per hour to conserve included runner minutes. Scheduled events can be delayed; a due upload may wait until the next run.
+- GitHub Actions checks every 15 minutes and can process up to three due jobs per run. Scheduled events can be delayed; a due upload may wait until the next run.
 - This uses GitHub-hosted runner minutes and YouTube API quota. It is not guaranteed to remain free at unlimited volume.
 
 ## First-time test
 
-After all secrets are configured and the migration has deployed, approve one suitable vertical video with the required rights confirmations, set automation mode to Automatic and enable the schedule. Trigger the workflow manually once from GitHub Actions. Confirm the returned video is Private in YouTube Studio before considering public publishing.
+After all secrets are configured and the migration has deployed, approve one suitable video with the required rights confirmations, set automation mode to Automatic and enable the schedule. Trigger the workflow manually once from GitHub Actions. Confirm the returned video is Private in YouTube Studio before considering public publishing.
