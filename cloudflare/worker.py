@@ -83,9 +83,16 @@ async def _search_archive(query, limit):
         license_url = str(meta.get("licenseurl") or doc.get("licenseurl") or "")
         status, reason = _license(rights + " " + license_url)
         files = metadata.get("files") or []
-        video = next((x for x in files if str(x.get("name", "")).lower().endswith((".mp4", ".webm", ".ogv", ".mov", ".m4v"))), None)
-        if not video:
+        # Prefer a directly downloadable video that fits the hosted publisher's
+        # source limit. Archive items often list oversized archival masters first.
+        video_files = [
+            x for x in files
+            if str(x.get("name", "")).lower().endswith((".mp4", ".webm", ".ogv", ".mov", ".m4v"))
+            and 0 < int(x.get("size") or 0) <= 100 * 1024 * 1024
+        ]
+        if not video_files:
             continue
+        video = min(video_files, key=lambda x: int(x.get("size") or 0))
         filename = str(video.get("name") or "")
         media_url = "https://archive.org/download/" + quote(identifier, safe="") + "/" + quote(filename, safe="/")
         items.append({
@@ -886,13 +893,34 @@ class Default(WorkerEntrypoint):
                     if not selected:
                         selected = list(FUNNY_CATEGORIES)
                     import asyncio
+                    # Search Commons and Internet Archive; Commons-only discovery
+                    # was leaving the recurring publisher with an empty queue.
+                    async def discover_category(key):
+                        terms = FUNNY_CATEGORIES[key][1]
+                        archive_terms = terms.replace('"', '')
+                        commons_result, archive_result = await asyncio.gather(
+                            _search_commons(terms, 10),
+                            _search_archive(
+                                'mediatype:movies AND (title:(' + archive_terms + ') OR subject:(' + archive_terms + '))',
+                                5,
+                            ),
+                            return_exceptions=True,
+                        )
+                        candidates = []
+                        for result in (commons_result, archive_result):
+                            if not isinstance(result, Exception):
+                                candidates.extend(result)
+                        return candidates
+
                     batches = await asyncio.gather(
-                        *[_search_commons(FUNNY_CATEGORIES[key][1], 10) for key in selected[:4]],
+                        *[discover_category(key) for key in selected[:4]],
                         return_exceptions=True,
                     )
+                    successful_searches = 0
                     for key, batch in zip(selected[:4], batches):
                         if isinstance(batch, Exception):
                             continue
+                        successful_searches += 1
                         for candidate in batch:
                             licence = str(candidate.get("license_name") or "").strip().lower()
                             licence_url = str(candidate.get("license_url") or "").strip()
@@ -924,9 +952,11 @@ class Default(WorkerEntrypoint):
                                 "Automatic source screening: CC0/Public Domain label and creator metadata found. Audio, privacy and embedded third-party rights are not independently verified.",
                                 "Automatically admitted by Fully Automated mode after conservative source-licence screening."
                             ).run()
-                    await db.prepare(
-                        "INSERT INTO automation_discovery_runtime (id, last_discovery_at) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET last_discovery_at = excluded.last_discovery_at"
-                    ).bind(actual_tick).run()
+                    # Retry on the next scheduler tick if all providers failed.
+                    if successful_searches:
+                        await db.prepare(
+                            "INSERT INTO automation_discovery_runtime (id, last_discovery_at) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET last_discovery_at = excluded.last_discovery_at"
+                        ).bind(actual_tick).run()
 
                 slots = calculate_daily_slots(settings, local_date)
                 due_slots = [slot_time for slot_time in slots if slot_time <= local_time]
