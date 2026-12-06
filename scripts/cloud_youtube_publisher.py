@@ -81,8 +81,34 @@ def verify_short(path: Path):
         raise ValueError("Source has no readable video stream.")
     if duration <= 0 or duration > 180:
         raise ValueError("Shorts source must be 3 minutes or less.")
-    if float(video["height"]) / float(video["width"]) < 1.45:
-        raise ValueError("Source is not vertical or near-square; refusing to publish it as a Short.")
+    # Landscape sources continue to the cloud editor for safe 9:16 reframing.
+
+def render_short(source: Path, output: Path):
+    """Create a consistent 1080x1920 H.264 Short on the hosted runner."""
+    import subprocess
+    video_filter = (
+        "[0:v]split=2[bgsrc][fgsrc];"
+        "[bgsrc]scale=1080:1920:force_original_aspect_ratio=increase,"
+        "crop=1080:1920,boxblur=20:10[bg];"
+        "[fgsrc]scale=1080:1600:force_original_aspect_ratio=decrease[fg];"
+        "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,"
+        "format=yuv420p[v]"
+    )
+    command = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(source), "-filter_complex", video_filter,
+        "-map", "[v]", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-c:a", "aac", "-b:a", "128k", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+        "-movflags", "+faststart", "-t", "180", str(output),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=600)
+    if result.returncode != 0 or not output.exists() or output.stat().st_size < 1024:
+        detail = (result.stderr or "FFmpeg produced no output.")[-1200:]
+        raise ValueError("Automatic cloud edit failed: " + detail)
+    if output.stat().st_size > 180 * 1024 * 1024:
+        raise ValueError("Rendered Short exceeds the 180 MB upload safety limit.")
+    verify_short(output)
 
 def publish(item, path: Path):
     creds = Credentials(
@@ -136,15 +162,18 @@ def main():
         try:
             with tempfile.TemporaryDirectory(prefix="reelbot-cloud-") as td:
                 path = Path(td) / "source.mp4"
+                rendered = Path(td) / "comyman-short.mp4"
                 size = download(item["media_url"], path)
                 verify_short(path)
-                video_id, title = publish(item, path)
+                print("Rendering approved source into 9:16 H.264/AAC Short…")
+                render_short(path, rendered)
+                video_id, title = publish(item, rendered)
             api("/api/cloud-publisher/complete", {
                 "job_id": job_id, "status": "uploaded", "video_id": video_id, "title": title,
                 "category_key": item.get("category") or "uncategorized",
             })
             uploaded += 1
-            print(f"Uploaded privately ({uploaded}/{max_uploads} this run): https://www.youtube.com/watch?v={video_id} ({size} bytes)")
+            print(f"Rendered and uploaded privately ({uploaded}/{max_uploads} this run): https://www.youtube.com/watch?v={video_id} ({size} bytes)")
         except Exception as exc:
             message = (str(exc) or type(exc).__name__)[:500]
             try:
