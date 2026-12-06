@@ -166,7 +166,13 @@ def main():
     # allows the publisher to catch up several due slots without one run per video.
     max_uploads = 3
     uploaded = 0
-    for _ in range(max_uploads):
+    # Allow failed candidates to be skipped/retried without discarding a
+    # successful upload earlier in the same run. The cloud claim API caps
+    # retries per job; a 3x attempt budget lets bad/oversized media be exhausted
+    # while still finding the next eligible candidate.
+    for _ in range(max_uploads * 3):
+        if uploaded >= max_uploads:
+            break
         claim = api("/api/cloud-publisher/claim")
         if not claim.get("claimed"):
             reason = claim.get("reason", "empty queue")
@@ -199,10 +205,10 @@ def main():
                 api("/api/cloud-publisher/complete", {"job_id": job_id, "status": "failed", "error": message})
             except Exception as report_error:
                 print("Could not report job result:", report_error, file=sys.stderr)
-            print("Cloud publish failed:", message, file=sys.stderr)
-            return 1
+            print("Cloud publish failed; moving to the next eligible candidate:", message, file=sys.stderr)
+            continue
 
-    print(f"Run complete: {uploaded} public upload(s).")
+    print(f"Run complete: {uploaded} public upload(s); failed candidates were skipped after retry limits.")
     return 0
 
 if __name__ == "__main__":
