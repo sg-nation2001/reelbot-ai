@@ -828,7 +828,9 @@ $("search").addEventListener("click",search);$("queue").addEventListener("click"
 class Default(WorkerEntrypoint):
     async def scheduled(self, controller, env, ctx):
         """Run one idempotent timetable tick and persist an observable heartbeat."""
-        db = env.DB
+        # In Python WorkerEntrypoint, bindings are exposed on self.env.
+        # The scheduled callback's env positional argument can be None.
+        db = self.env.DB
         actual_tick = int(time.time())
         scheduled_value = getattr(controller, "scheduledTime", None) or actual_tick
         scheduled_epoch = float(scheduled_value)
