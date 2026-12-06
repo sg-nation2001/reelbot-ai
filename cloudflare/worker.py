@@ -1227,54 +1227,54 @@ class Default(WorkerEntrypoint):
                 duration = float(request.headers.get("X-Duration-Seconds", "0"))
                 width = int(request.headers.get("X-Video-Width", "0"))
                 height = int(request.headers.get("X-Video-Height", "0"))
-                title = str(request.headers.get("X-Video-Title", "Prepared Short"))[:200]
+                extension = str(request.headers.get("X-Video-Extension", "mp4")).lower()
+                mime_type = str(request.headers.get("Content-Type", "video/mp4")).split(";")[0][:100]
+                title = str(request.headers.get("X-Video-Title", "Stored source video"))[:200]
                 category = str(request.headers.get("X-Video-Category", "uncategorized"))[:80]
                 if item_id < 1 or size < 1024 or size > 90 * 1024 * 1024:
-                    return _json({"error": "Video must be between 1 KB and 90 MB."}, 400)
+                    return _json({"error": "Original video must be between 1 KB and 90 MB."}, 400)
                 if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
                     return _json({"error": "A valid SHA-256 digest is required."}, 400)
-                if duration <= 0 or duration >= 60 or width != 1080 or height != 1920:
-                    return _json({"error": "Only verified 1080x1920 Shorts under 60 seconds can enter the warehouse."}, 400)
+                if duration <= 0 or duration >= 60 or width <= 0 or height <= 0:
+                    return _json({"error": "Only readable source videos under 60 seconds can be stored."}, 400)
+                if extension not in ("mp4", "webm", "ogv", "ogg", "mov", "m4v"):
+                    return _json({"error": "Unsupported source video format."}, 400)
                 approved = await db.prepare(
                     """SELECT id, title, category FROM review_items
                        WHERE id = ? AND review_status = 'approved'
                          AND rights_status = 'eligible_for_human_review'
                          AND license_url IS NOT NULL AND license_url != ''
-                         AND ((reviewer = 'automatic_screen' AND (
-                           lower(license_name) LIKE '%cc0%' OR lower(license_name) LIKE '%public domain%'
+                         AND (lower(license_name) LIKE '%cc0%'
+                           OR lower(license_name) LIKE '%public domain%'
                            OR lower(license_url) LIKE '%creativecommons.org/publicdomain/zero%'
-                           OR lower(license_url) LIKE '%creativecommons.org/publicdomain/mark%'))
-                           OR (COALESCE(reviewer, '') != 'automatic_screen'
-                             AND audio_rights_verified = 1 AND third_party_rights_verified = 1))
-                    """
+                           OR lower(license_url) LIKE '%creativecommons.org/publicdomain/mark%')"""
                 ).bind(item_id).first()
                 if not approved:
-                    return _json({"error": "Source is not approved for production under REELBOT rights checks."}, 403)
+                    return _json({"error": "Storage test accepts approved CC0/Public Domain sources only."}, 403)
                 existing = await db.prepare("SELECT id, object_key, file_size, sha256, status FROM video_assets WHERE review_item_id = ?").bind(item_id).first()
-                if existing and existing.get("status") in ("ready", "publishing", "uploaded"):
-                    return _json({"stored": True, "already_stored": True, "asset": existing})
+                if existing and existing.get("status") in ("stored_only", "ready", "publishing", "uploaded"):
+                    return _json({"stored": True, "already_stored": True, "storage_only": True, "asset": existing})
                 now = int(time.time())
-                object_key = "shorts/" + str(item_id) + "/" + digest + ".mp4"
+                object_key = "storage-test/" + str(item_id) + "/" + digest + "." + extension
                 await bucket.put(object_key, request.body, {
-                    "httpMetadata": {"contentType": "video/mp4"},
-                    "customMetadata": {"review_item_id": str(item_id), "sha256": digest}
+                    "httpMetadata": {"contentType": mime_type},
+                    "customMetadata": {"review_item_id": str(item_id), "sha256": digest, "storage_only": "true"}
                 })
                 await db.prepare(
                     """INSERT INTO video_assets
                        (review_item_id, object_key, title, category, mime_type, file_size,
                         sha256, duration_seconds, width, height, status, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, 'video/mp4', ?, ?, ?, ?, ?, 'ready', ?, ?)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'stored_only', ?, ?)
                        ON CONFLICT(review_item_id) DO UPDATE SET
                          object_key=excluded.object_key, title=excluded.title, category=excluded.category,
-                         file_size=excluded.file_size, sha256=excluded.sha256,
+                         mime_type=excluded.mime_type, file_size=excluded.file_size, sha256=excluded.sha256,
                          duration_seconds=excluded.duration_seconds, width=excluded.width,
-                         height=excluded.height, status='ready', updated_at=excluded.updated_at,
-                         last_error=''
-                    """
+                         height=excluded.height, status='stored_only', updated_at=excluded.updated_at,
+                         last_error=''"""
                 ).bind(item_id, object_key, title or approved["title"], category or approved["category"],
-                       size, digest, duration, width, height, now, now).run()
+                       mime_type, size, digest, duration, width, height, now, now).run()
                 asset = await db.prepare("SELECT id, object_key, file_size, sha256, status FROM video_assets WHERE review_item_id = ?").bind(item_id).first()
-                return _json({"stored": True, "asset": asset}, 201, {"Cache-Control": "no-store"})
+                return _json({"stored": True, "storage_only": True, "asset": asset}, 201, {"Cache-Control": "no-store"})
             except Exception as exc:
                 return _json({"error": "Warehouse store failed: " + str(exc)[:240]}, 500)
 
@@ -1287,44 +1287,41 @@ class Default(WorkerEntrypoint):
             if not expected or not hmac.compare_digest(supplied, expected):
                 return _json({"error": "Invalid production agent token."}, 401)
             try:
-                count = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('ready','publishing')").first()
+                count = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing','uploaded')").first()
                 ready_count = int((count or {}).get("n", 0))
                 capacity = max(0, 20 - ready_count)
                 if capacity <= 0:
-                    return _json({"capacity": 20, "ready_count": ready_count, "items": []})
+                    return _json({"capacity": 20, "ready_count": ready_count, "items": [], "mode": "storage_only"})
                 rows = await db.prepare(
                     """SELECT r.id, r.title, r.category, r.source_url, r.media_url, r.mime_type,
-                              r.creator, r.license_name, r.license_url, r.attribution_text,
-                              r.duration_seconds
+                              r.creator, r.license_name, r.license_url, r.duration_seconds
                        FROM review_items r
                        WHERE r.review_status = 'approved'
                          AND r.rights_status = 'eligible_for_human_review'
-                         AND r.audio_rights_verified = 1
-                         AND r.third_party_rights_verified = 1
                          AND r.license_url IS NOT NULL AND r.license_url != ''
+                         AND (lower(r.license_name) LIKE '%cc0%'
+                           OR lower(r.license_name) LIKE '%public domain%'
+                           OR lower(r.license_url) LIKE '%creativecommons.org/publicdomain/zero%'
+                           OR lower(r.license_url) LIKE '%creativecommons.org/publicdomain/mark%')
                          AND r.media_url IS NOT NULL AND r.media_url != ''
                          AND r.duration_seconds > 0 AND r.duration_seconds < 60
                          AND r.source_url NOT LIKE '%youtube.com/%'
                          AND r.source_url NOT LIKE '%youtu.be/%'
                          AND NOT EXISTS (SELECT 1 FROM video_assets a WHERE a.review_item_id = r.id)
-                         AND NOT EXISTS (SELECT 1 FROM video_production_jobs p WHERE p.review_item_id = r.id AND p.status = 'rendering')
-                       ORDER BY r.reviewed_at ASC LIMIT ?"""
+                       ORDER BY r.created_at ASC LIMIT ?"""
                 ).bind(min(capacity, 5)).all()
                 diagnostics = await db.prepare(
-                    """SELECT
-                       COUNT(*) AS total,
+                    """SELECT COUNT(*) AS total,
                        SUM(CASE WHEN review_status = 'approved' THEN 1 ELSE 0 END) AS approved,
-                       SUM(CASE WHEN review_status = 'approved' AND rights_status = 'eligible_for_human_review' THEN 1 ELSE 0 END) AS rights_eligible,
-                       SUM(CASE WHEN review_status = 'approved' AND rights_status = 'eligible_for_human_review' AND audio_rights_verified = 1 AND third_party_rights_verified = 1 THEN 1 ELSE 0 END) AS rights_verified,
-                       SUM(CASE WHEN review_status = 'approved' AND rights_status = 'eligible_for_human_review' AND audio_rights_verified = 1 AND third_party_rights_verified = 1 AND license_url IS NOT NULL AND license_url != '' THEN 1 ELSE 0 END) AS licensed_and_verified,
-                       SUM(CASE WHEN review_status = 'approved' AND rights_status = 'eligible_for_human_review' AND audio_rights_verified = 1 AND third_party_rights_verified = 1 AND license_url IS NOT NULL AND license_url != '' AND media_url IS NOT NULL AND media_url != '' THEN 1 ELSE 0 END) AS downloadable_candidates,
-                       SUM(CASE WHEN review_status = 'approved' AND rights_status = 'eligible_for_human_review' AND audio_rights_verified = 1 AND third_party_rights_verified = 1 AND license_url IS NOT NULL AND license_url != '' AND media_url IS NOT NULL AND media_url != '' AND duration_seconds > 0 AND duration_seconds < 60 THEN 1 ELSE 0 END) AS short_candidates
+                       SUM(CASE WHEN review_status = 'approved' AND duration_seconds > 0 AND duration_seconds < 60 THEN 1 ELSE 0 END) AS under_60_seconds,
+                       SUM(CASE WHEN review_status = 'approved' AND (lower(license_name) LIKE '%cc0%' OR lower(license_name) LIKE '%public domain%' OR lower(license_url) LIKE '%creativecommons.org/publicdomain/zero%' OR lower(license_url) LIKE '%creativecommons.org/publicdomain/mark%') THEN 1 ELSE 0 END) AS cc0_public_domain,
+                       SUM(CASE WHEN review_status = 'approved' AND rights_status = 'eligible_for_human_review' AND (lower(license_name) LIKE '%cc0%' OR lower(license_name) LIKE '%public domain%' OR lower(license_url) LIKE '%creativecommons.org/publicdomain/zero%' OR lower(license_url) LIKE '%creativecommons.org/publicdomain/mark%') AND media_url IS NOT NULL AND media_url != '' AND duration_seconds > 0 AND duration_seconds < 60 THEN 1 ELSE 0 END) AS storage_candidates
                        FROM review_items"""
                 ).first()
                 return _json({"capacity": 20, "ready_count": ready_count, "items": rows.results or [],
-                              "diagnostics": diagnostics or {}}, 200, {"Cache-Control": "no-store"})
+                              "diagnostics": diagnostics or {}, "mode": "storage_only"}, 200, {"Cache-Control": "no-store"})
             except Exception as exc:
-                return _json({"error": "Could not load production candidates: " + str(exc)[:200]}, 500)
+                return _json({"error": "Could not load storage candidates: " + str(exc)[:200]}, 500)
 
         if path == "/api/warehouse/list":
             if method != "GET":
