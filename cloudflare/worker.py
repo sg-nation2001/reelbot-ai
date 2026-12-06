@@ -887,7 +887,7 @@ class Default(WorkerEntrypoint):
                         selected = list(FUNNY_CATEGORIES)
                     import asyncio
                     batches = await asyncio.gather(
-                        *[_search_commons(FUNNY_CATEGORIES[key][1], 5) for key in selected[:4]],
+                        *[_search_commons(FUNNY_CATEGORIES[key][1], 10) for key in selected[:4]],
                         return_exceptions=True,
                     )
                     for key, batch in zip(selected[:4], batches):
@@ -1295,6 +1295,12 @@ class Default(WorkerEntrypoint):
                          )
                          AND (SELECT COUNT(*) FROM cloud_publish_jobs failed
                               WHERE failed.review_item_id = r.id AND failed.status = 'failed') < 3
+                         AND NOT EXISTS (
+                             SELECT 1 FROM cloud_publish_jobs oversized
+                             WHERE oversized.review_item_id = r.id
+                               AND oversized.status = 'failed'
+                               AND lower(oversized.error) LIKE '%100 mb%'
+                         )
                        ORDER BY r.reviewed_at ASC LIMIT 1"""
                 ).first()
                 if not item:
