@@ -280,12 +280,11 @@ async def _search_commons(terms, limit):
         "action": "query", "format": "json", "generator": "search",
         "gsrsearch": "filetype:video " + terms, "gsrnamespace": 6,
         "gsrlimit": max(1, min(int(limit or 20), 50)),
-        # TimedMediaHandler documents that imageinfo and videoinfo cannot be
-        # requested together. Request videoinfo alone; its "size" property
-        # includes duration for timed media (there is no separate "duration"
-        # viprop value).
+        # TimedMediaHandler exposes technical duration inside the file's
+        # metadata (commonly playtime_seconds for WebM and length for Ogg).
+        # Duration is NOT returned by viprop=size; request metadata explicitly.
         "prop": "videoinfo",
-        "viprop": "url|mime|size|extmetadata",
+        "viprop": "url|mime|size|metadata|extmetadata",
     }
     payload = await _fetch_json_retry(
         API + "?" + urlencode(params),
@@ -306,8 +305,26 @@ async def _search_commons(terms, limit):
             continue
         if source_size <= 0 or source_size > 500 * 1024 * 1024:
             continue
-        duration_seconds = _duration_seconds(info.get("duration"))
-        # Exact metadata only: do not infer duration from title or file size.
+        raw_metadata = info.get("metadata") or []
+        metadata_values = {}
+        if isinstance(raw_metadata, list):
+            for entry in raw_metadata:
+                if not isinstance(entry, dict):
+                    continue
+                key = str(entry.get("name") or entry.get("key") or "").strip().lower()
+                value = entry.get("value")
+                if key and value not in (None, ""):
+                    metadata_values[key] = value
+        elif isinstance(raw_metadata, dict):
+            metadata_values = {str(key).strip().lower(): value for key, value in raw_metadata.items()}
+        raw_duration = (
+            metadata_values.get("playtime_seconds")
+            or metadata_values.get("length")
+            or metadata_values.get("duration")
+            or info.get("duration")
+        )
+        duration_seconds = _duration_seconds(raw_duration)
+        # Exact technical metadata only: do not infer duration from title or file size.
         if duration_seconds <= 0 or duration_seconds >= 60:
             continue
         metadata = info.get("extmetadata") or {}
