@@ -203,6 +203,9 @@ def main():
                 print(f"Run complete: {uploaded} public upload(s); stopping: {reason}")
                 return 0
             print("No due approved video is ready:", reason)
+            if reason == "youtube_channel_upload_limit":
+                print("YouTube channel upload limit reached. Publisher is safely paused for the cooldown; queued candidates are preserved.")
+                return 0
             if reason == "no_approved_video":
                 print("ERROR: Due schedule slot exists, but no publishable source is queued.", file=sys.stderr)
                 return 2
@@ -227,6 +230,25 @@ def main():
             print(f"Rendered and published publicly ({uploaded}/{max_uploads} this run): https://www.youtube.com/watch?v={video_id} ({size} bytes)")
         except Exception as exc:
             message = (str(exc) or type(exc).__name__)[:500]
+            lowered = message.casefold()
+            # YouTube's channel daily-upload ceiling is global, not a bad-source
+            # error. Stop this entire batch immediately and preserve the item for
+            # retry after the channel cooldown instead of failing every queued clip.
+            channel_limit = (
+                "exceeded the number of videos they may upload" in lowered
+                or "uploadlimitexceeded" in lowered
+                or "upload limit" in lowered and "video" in lowered
+            )
+            if channel_limit:
+                deferred_error = "youtube_channel_upload_limit: " + message
+                try:
+                    result = api("/api/cloud-publisher/complete", {
+                        "job_id": job_id, "status": "failed", "error": deferred_error
+                    })
+                    print("YouTube channel upload cap detected. Queue preserved; automatic publishing paused for 24 hours. " + str(result))
+                except Exception as report_error:
+                    print("Could not record YouTube upload cooldown:", report_error, file=sys.stderr)
+                return 0
             try:
                 api("/api/cloud-publisher/complete", {"job_id": job_id, "status": "failed", "error": message})
             except Exception as report_error:
