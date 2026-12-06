@@ -1004,21 +1004,46 @@ class Default(WorkerEntrypoint):
                     async def discover_category(key):
                         terms = FUNNY_CATEGORIES[key][1]
                         archive_terms = terms.replace('"', '')
-                        commons_result, archive_result = await asyncio.gather(
-                            _search_commons(terms, 10),
+                        # Search topical clips plus explicit open-license terms.
+                        # The previous loop searched only a small topical sample,
+                        # so public-domain clips were rarely surfaced.
+                        commons_queries = await asyncio.gather(
+                            _search_commons(terms, 20),
+                            _search_commons(terms + ' CC0', 20),
+                            _search_commons(terms + ' "public domain"', 20),
+                            return_exceptions=True,
+                        )
+                        archive_queries = await asyncio.gather(
                             _search_archive(
                                 'mediatype:movies AND (title:(' + archive_terms + ') OR subject:(' + archive_terms + '))',
-                                12,
+                                20,
+                            ),
+                            _search_archive(
+                                'mediatype:movies AND licenseurl:"https://creativecommons.org/publicdomain/zero/1.0/"',
+                                20,
+                            ),
+                            _search_archive(
+                                'mediatype:movies AND licenseurl:"https://creativecommons.org/publicdomain/mark/1.0/"',
+                                20,
                             ),
                             return_exceptions=True,
                         )
                         provider_successes = 0
                         candidates = []
                         errors = []
-                        for provider_name, result in (
-                            ("Wikimedia Commons", commons_result),
-                            ("Internet Archive", archive_result),
+                        for provider_name, results in (
+                            ("Wikimedia Commons", commons_queries),
+                            ("Internet Archive", archive_queries),
                         ):
+                            provider_ok = False
+                            for result in results:
+                                if isinstance(result, Exception):
+                                    errors.append(provider_name + ": " + str(result)[:180])
+                                    continue
+                                provider_ok = True
+                                candidates.extend(result)
+                            if provider_ok:
+                                provider_successes += 1
                             if isinstance(result, Exception):
                                 errors.append(provider_name + ": " + str(result)[:180])
                                 continue
