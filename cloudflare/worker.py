@@ -1351,7 +1351,14 @@ class Default(WorkerEntrypoint):
                        SUM(CASE WHEN review_status = 'rejected' THEN 1 ELSE 0 END) AS rejected,
                        SUM(CASE WHEN review_status = 'approved' AND (rights_status IS NULL OR rights_status != 'eligible_for_human_review') THEN 1 ELSE 0 END) AS rights_not_eligible,
                        SUM(CASE WHEN review_status = 'approved' AND (license_url IS NULL OR license_url = '') THEN 1 ELSE 0 END) AS missing_license_url,
-                       SUM(CASE WHEN review_status = 'approved' AND NOT (lower(coalesce(license_name,'')) LIKE '%cc0%' OR lower(coalesce(license_name,'')) LIKE '%public domain%' OR lower(coalesce(license_url,'')) LIKE '%creativecommons.org/publicdomain/zero%' OR lower(coalesce(license_url,'')) LIKE '%creativecommons.org/publicdomain/mark%') THEN 1 ELSE 0 END) AS not_cc0_public_domain,
+                       SUM(CASE WHEN review_status = 'approved' AND NOT (
+                           lower(coalesce(license_name,'')) LIKE '%cc0%'
+                           OR lower(coalesce(license_name,'')) LIKE '%public domain%'
+                           OR lower(coalesce(license_name,'')) LIKE '%creative commons%'
+                           OR lower(coalesce(license_url,'')) LIKE '%creativecommons.org/licenses/by%'
+                           OR lower(coalesce(license_url,'')) LIKE '%creativecommons.org/publicdomain/%'
+                           OR lower(coalesce(license_name,'')) LIKE '%pixabay content license%'
+                       ) THEN 1 ELSE 0 END) AS not_reuse_licence,
                        SUM(CASE WHEN review_status = 'approved' AND (media_url IS NULL OR media_url = '') THEN 1 ELSE 0 END) AS missing_media_url,
                        SUM(CASE WHEN review_status = 'approved' AND (duration_seconds IS NULL OR duration_seconds <= 0 OR duration_seconds >= 60) THEN 1 ELSE 0 END) AS duration_out_of_range,
                        SUM(CASE WHEN review_status = 'approved' AND (source_url LIKE '%youtube.com/%' OR source_url LIKE '%youtu.be/%') THEN 1 ELSE 0 END) AS youtube_reference_only,
@@ -2197,7 +2204,15 @@ class Default(WorkerEntrypoint):
                     parsed_source = urlparse(source_url)
                     if parsed_source.scheme != "https" or parsed_source.hostname not in ("commons.wikimedia.org", "archive.org", "www.archive.org", "pixabay.com", "www.pixabay.com"):
                         return _json({"error": "Only supported licensed media source pages can be saved"}, 400)
-                    category = str(item.get("category", "uncategorized"))[:80]
+                    category_raw = str(item.get("category", "") or "").strip()[:80]
+                    category_lower = category_raw.lower()
+                    category = next(
+                        (key for key, (label, _) in FUNNY_CATEGORIES.items()
+                         if category_lower == key.lower() or category_lower == label.lower()),
+                        category_raw
+                    )
+                    if category not in FUNNY_CATEGORIES and ("funny" in category_lower or "comedy" in category_lower or not category):
+                        category = "funny_human_moments"
                     media_url = str(item.get("media_url", ""))[:2000]
                     parsed_media = urlparse(media_url)
                     if parsed_media.scheme != "https" or not (parsed_media.hostname in ("upload.wikimedia.org", "commons.wikimedia.org") or parsed_media.hostname in ("archive.org", "pixabay.com") or parsed_media.hostname.endswith(".archive.org") or parsed_media.hostname.endswith(".pixabay.com")):
