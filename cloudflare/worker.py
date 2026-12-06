@@ -1278,6 +1278,61 @@ class Default(WorkerEntrypoint):
             except Exception as exc:
                 return _json({"error": "Warehouse store failed: " + str(exc)[:240]}, 500)
 
+        if path == "/api/warehouse/candidates":
+            if method != "GET":
+                return _json({"error": "Method not allowed."}, 405)
+            expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+            supplied = request.headers.get("Authorization", "")
+            supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+            if not expected or not hmac.compare_digest(supplied, expected):
+                return _json({"error": "Invalid production agent token."}, 401)
+            try:
+                count = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('ready','publishing')").first()
+                ready_count = int((count or {}).get("n", 0))
+                capacity = max(0, 20 - ready_count)
+                if capacity <= 0:
+                    return _json({"capacity": 20, "ready_count": ready_count, "items": []})
+                rows = await db.prepare(
+                    """SELECT r.id, r.title, r.category, r.source_url, r.media_url, r.mime_type,
+                              r.creator, r.license_name, r.license_url, r.attribution_text,
+                              r.duration_seconds, a.id AS asset_id, a.file_size AS asset_file_size,
+                              a.sha256 AS asset_sha256, a.object_key AS asset_object_key
+                       FROM review_items r
+                       JOIN video_assets a ON a.review_item_id = r.id AND a.status = 'ready'
+                       WHERE r.review_status = 'approved'
+                         AND r.rights_status = 'eligible_for_human_review'
+                         AND r.audio_rights_verified = 1
+                         AND r.third_party_rights_verified = 1
+                         AND r.license_url IS NOT NULL AND r.license_url != ''
+                         AND r.media_url IS NOT NULL AND r.media_url != ''
+                         AND r.duration_seconds > 0 AND r.duration_seconds < 60
+                         AND r.source_url NOT LIKE '%youtube.com/%'
+                         AND r.source_url NOT LIKE '%youtu.be/%'
+                         AND NOT EXISTS (SELECT 1 FROM video_assets a WHERE a.review_item_id = r.id)
+                         AND NOT EXISTS (SELECT 1 FROM video_production_jobs p WHERE p.review_item_id = r.id AND p.status = 'rendering')
+                       ORDER BY r.reviewed_at ASC LIMIT ?"""
+                ).bind(min(capacity, 5)).all()
+                return _json({"capacity": 20, "ready_count": ready_count, "items": rows.results or []}, 200, {"Cache-Control": "no-store"})
+            except Exception as exc:
+                return _json({"error": "Could not load production candidates: " + str(exc)[:200]}, 500)
+
+        if path == "/api/warehouse/list":
+            if method != "GET":
+                return _json({"error": "Method not allowed."}, 405)
+            expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+            supplied = request.headers.get("Authorization", "")
+            supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+            if not expected or not hmac.compare_digest(supplied, expected):
+                return _json({"error": "Invalid warehouse token."}, 401)
+            rows = await db.prepare(
+                """SELECT id, review_item_id, object_key, title, category, file_size,
+                          sha256, duration_seconds, width, height, status, created_at,
+                          youtube_video_id, published_at, last_error
+                   FROM video_assets ORDER BY created_at DESC LIMIT 100"""
+            ).all()
+            counts = await db.prepare("SELECT status, COUNT(*) AS n FROM video_assets GROUP BY status").all()
+            return _json({"items": rows.results or [], "counts": {str(x["status"]): int(x["n"]) for x in (counts.results or [])}}, 200, {"Cache-Control": "no-store"})
+
         if path == "/api/warehouse/download":
             if method != "GET":
                 return _json({"error": "Method not allowed."}, 405)
@@ -1845,7 +1900,10 @@ class Default(WorkerEntrypoint):
                     "total": int(total["n"] if total else 0),
                     "latest": latest.results or [],
                     "discovery": {"last_discovery_at": int((discovery_runtime or {}).get("last_discovery_at", 0)), "total_candidates": int((discovered_total or {}).get("n", 0)), "approved_candidates": int((approved_total or {}).get("n", 0)), "pending_candidates": int((pending_total or {}).get("n", 0)), "rejected_candidates": int((rejected_total or {}).get("n", 0))},
-                    "warehouse": {"implemented": False, "capacity": 20, "ready_count": 0, "storage": "not_configured"},
+                    "warehouse": {"implemented": bool(getattr(self.env, "VIDEO_BUCKET", None)), "capacity": 20,
+                                  "ready_count": int(((await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status = 'ready'").first()) or {}).get("n", 0)),
+                                  "stored_count": int(((await db.prepare("SELECT COUNT(*) AS n FROM video_assets").first()) or {}).get("n", 0)),
+                                  "storage": "cloudflare_r2" if getattr(self.env, "VIDEO_BUCKET", None) else "not_configured"},
                     "scheduler": {"healthy": healthy, "last_tick_at": last_tick, "last_tick_age_seconds": tick_age, "status": tick_status, "last_error": tick_error},
                     "publisher": {"enabled": publisher_token_configured, "runtime": "github_actions", "poll_interval_minutes": 15, "daily_safety_cap": 99, "jobs": cloud_job_counts, "recent_jobs": recent_jobs},
                     "agent": {"connected": agent_connected, "last_seen_at": agent_seen, "last_seen_age_seconds": agent_age, "state": agent["state"] if agent else "not_connected", "version": agent["version"] if agent else "", "queued_count": int(agent["queued_count"]) if agent else 0, "rendered_count": int(agent["rendered_count"]) if agent else 0, "generated_today": int(agent["generated_today"]) if agent else 0, "uploaded_today": int(agent["uploaded_today"]) if agent else 0, "failed_today": int(agent["failed_today"]) if agent else 0, "last_error": agent["last_error"] if agent else ""},
