@@ -36,12 +36,16 @@ def main():
     payload = response.json()
     candidates = payload.get("items") or []
     ready = int(payload.get("ready_count") or 0)
-    print(f"R2 warehouse: {ready}/20 stored; {len(candidates)} storage candidate(s).")
-    print("Eligibility diagnostics: " + json.dumps(payload.get("diagnostics") or {}, sort_keys=True))
+    diagnostics = payload.get("diagnostics") or {}
+    print(f"R2 warehouse: {ready}/20 stored; {len(candidates)} storage candidate(s) returned.")
+    print("Eligibility diagnostics: " + json.dumps(diagnostics, sort_keys=True))
     stored = 0
+    attempted = 0
+    failed = 0
     for item in candidates:
         if ready + stored >= 20:
             break
+        attempted += 1
         item_id = int(item["id"])
         try:
             media_url = str(item["media_url"])
@@ -75,15 +79,21 @@ def main():
                 print(f"R2 STORED original item {item_id}: {size} bytes, {duration:.2f}s, sha256={digest}")
                 stored += 1
         except Exception as exc:
-            print(f"Storage test failed for item {item_id}: {str(exc)[:300]}")
-    print(f"Storage test complete: {stored} new original file(s); target 20.")
-    if ready + stored < 20 and not candidates:
-        print("WAITING_FOR_CC0_PUBLIC_DOMAIN_SOURCE: no approved, under-60-second CC0/Public Domain source is currently available.")
+            failed += 1
+            print(f"STORAGE_FAILURE item={item_id}: {type(exc).__name__}: {str(exc)[:300]}")
+    final_count = ready + stored
+    print(f"WAREHOUSE_RUN_SUMMARY stored_before={ready} stored_now={stored} stored_total={final_count}/20 attempted={attempted} failed={failed}")
+    if final_count >= 20:
+        print("WAREHOUSE_TARGET_REACHED: 20 original videos are confirmed in R2.")
+        return 0
+    if not candidates:
+        print("WAREHOUSE_WAITING: no eligible candidates returned. See eligibility diagnostics for the blocking filters.")
         return 2
-    if stored == 0 and candidates:
-        print("STORAGE_RETRY_REQUIRED: candidates were found but no original file was confirmed in R2.")
+    if failed:
+        print(f"WAREHOUSE_INCOMPLETE: {20-final_count} slot(s) remain; {failed} candidate(s) failed storage. The next scheduled run will retry candidates not yet stored.")
         return 3
-    return 0
+    print(f"WAREHOUSE_INCOMPLETE: {20-final_count} slot(s) remain; only {attempted} eligible candidate(s) were available in this run.")
+    return 2
 
 if __name__ == "__main__":
     raise SystemExit(main())
