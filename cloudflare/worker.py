@@ -830,7 +830,12 @@ class Default(WorkerEntrypoint):
         """Run one idempotent timetable tick and persist an observable heartbeat."""
         db = env.DB
         actual_tick = int(time.time())
-        scheduled_ms = getattr(controller, "scheduledTime", None) or actual_tick * 1000
+        scheduled_value = getattr(controller, "scheduledTime", None) or actual_tick
+        scheduled_epoch = float(scheduled_value)
+        # Cloudflare scheduledTime is epoch milliseconds in some runtimes and
+        # epoch seconds in the Python scheduled-event payload. Normalize both.
+        if scheduled_epoch > 10_000_000_000:
+            scheduled_epoch /= 1000
         try:
             await db.prepare(
                 "INSERT INTO automation_runtime (id, last_tick_at, last_status, last_error) VALUES (1, ?, 'running', '') ON CONFLICT(id) DO UPDATE SET last_tick_at = excluded.last_tick_at, last_status = 'running', last_error = ''"
@@ -844,7 +849,7 @@ class Default(WorkerEntrypoint):
                 return
 
             settings = json.loads(row["settings_json"])
-            utc_now = datetime.fromtimestamp(float(scheduled_ms) / 1000, tz=dt_timezone.utc)
+            utc_now = datetime.fromtimestamp(scheduled_epoch, tz=dt_timezone.utc)
             offset = timedelta(hours=5, minutes=30) if settings.get("timezone") == "Asia/Kolkata" else timedelta(0)
             local_now = utc_now + offset
             local_date = local_now.date()
