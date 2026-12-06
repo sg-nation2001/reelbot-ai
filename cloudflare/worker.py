@@ -1295,10 +1295,8 @@ class Default(WorkerEntrypoint):
                 rows = await db.prepare(
                     """SELECT r.id, r.title, r.category, r.source_url, r.media_url, r.mime_type,
                               r.creator, r.license_name, r.license_url, r.attribution_text,
-                              r.duration_seconds, a.id AS asset_id, a.file_size AS asset_file_size,
-                              a.sha256 AS asset_sha256, a.object_key AS asset_object_key
+                              r.duration_seconds
                        FROM review_items r
-                       JOIN video_assets a ON a.review_item_id = r.id AND a.status = 'ready'
                        WHERE r.review_status = 'approved'
                          AND r.rights_status = 'eligible_for_human_review'
                          AND r.audio_rights_verified = 1
@@ -1312,7 +1310,19 @@ class Default(WorkerEntrypoint):
                          AND NOT EXISTS (SELECT 1 FROM video_production_jobs p WHERE p.review_item_id = r.id AND p.status = 'rendering')
                        ORDER BY r.reviewed_at ASC LIMIT ?"""
                 ).bind(min(capacity, 5)).all()
-                return _json({"capacity": 20, "ready_count": ready_count, "items": rows.results or []}, 200, {"Cache-Control": "no-store"})
+                diagnostics = await db.prepare(
+                    """SELECT
+                       COUNT(*) AS total,
+                       SUM(CASE WHEN review_status = 'approved' THEN 1 ELSE 0 END) AS approved,
+                       SUM(CASE WHEN review_status = 'approved' AND rights_status = 'eligible_for_human_review' THEN 1 ELSE 0 END) AS rights_eligible,
+                       SUM(CASE WHEN review_status = 'approved' AND rights_status = 'eligible_for_human_review' AND audio_rights_verified = 1 AND third_party_rights_verified = 1 THEN 1 ELSE 0 END) AS rights_verified,
+                       SUM(CASE WHEN review_status = 'approved' AND rights_status = 'eligible_for_human_review' AND audio_rights_verified = 1 AND third_party_rights_verified = 1 AND license_url IS NOT NULL AND license_url != '' THEN 1 ELSE 0 END) AS licensed_and_verified,
+                       SUM(CASE WHEN review_status = 'approved' AND rights_status = 'eligible_for_human_review' AND audio_rights_verified = 1 AND third_party_rights_verified = 1 AND license_url IS NOT NULL AND license_url != '' AND media_url IS NOT NULL AND media_url != '' THEN 1 ELSE 0 END) AS downloadable_candidates,
+                       SUM(CASE WHEN review_status = 'approved' AND rights_status = 'eligible_for_human_review' AND audio_rights_verified = 1 AND third_party_rights_verified = 1 AND license_url IS NOT NULL AND license_url != '' AND media_url IS NOT NULL AND media_url != '' AND duration_seconds > 0 AND duration_seconds < 60 THEN 1 ELSE 0 END) AS short_candidates
+                       FROM review_items"""
+                ).first()
+                return _json({"capacity": 20, "ready_count": ready_count, "items": rows.results or [],
+                              "diagnostics": diagnostics or {}}, 200, {"Cache-Control": "no-store"})
             except Exception as exc:
                 return _json({"error": "Could not load production candidates: " + str(exc)[:200]}, 500)
 
