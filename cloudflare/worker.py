@@ -1278,6 +1278,33 @@ class Default(WorkerEntrypoint):
             except Exception as exc:
                 return _json({"error": "Warehouse store failed: " + str(exc)[:240]}, 500)
 
+        if path == "/api/warehouse/reject-too-long":
+            if method != "POST":
+                return _json({"error": "Method not allowed."}, 405)
+            expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+            supplied = request.headers.get("Authorization", "")
+            supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+            if not expected or not hmac.compare_digest(supplied, expected):
+                return _json({"error": "Invalid production agent token."}, 401)
+            try:
+                body = await request.json()
+                item_id = int(body.get("item_id") or 0)
+                duration = float(body.get("duration_seconds") or 0)
+                if item_id < 1 or duration < 60:
+                    return _json({"error": "Only a verified source of 60 seconds or longer can be rejected by this endpoint."}, 400)
+                existing = await db.prepare("SELECT id FROM review_items WHERE id = ? AND review_status = 'approved'").bind(item_id).first()
+                if not existing:
+                    return _json({"rejected": False, "reason": "not_an_approved_candidate"}, 404)
+                await db.prepare(
+                    "UPDATE review_items SET review_status = 'rejected', reviewer = 'automated_duration_guard', reviewer_notes = ?, reviewed_at = ? WHERE id = ?"
+                ).bind("Automatically rejected: verified media duration was " + str(round(duration, 3)) + " seconds; warehouse accepts strictly under 60 seconds only.", int(time.time()), item_id).run()
+                await db.prepare(
+                    "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('duration_guard_rejected', ?, 'automated_duration_guard', ?)"
+                ).bind(item_id, json.dumps({"duration_seconds": duration, "maximum_exclusive": 60})).run()
+                return _json({"rejected": True, "item_id": item_id, "duration_seconds": duration})
+            except Exception as exc:
+                return _json({"error": "Duration rejection failed: " + str(exc)[:180]}, 500)
+
         if path == "/api/warehouse/candidates":
             if method != "GET":
                 return _json({"error": "Method not allowed."}, 405)
