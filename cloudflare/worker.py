@@ -1158,6 +1158,22 @@ class Default(WorkerEntrypoint):
                             slot_key, local_date, due_time, timezone, now, now,
                             "Due slot recovered by the cloud publisher after a delayed scheduler tick."
                         ).run()
+                # A slot key is unique by date/time/timezone, not by mode. If a
+                # previous Approval-mode slot already exists for the same time
+                # and the owner later switches to Fully Automated, INSERT OR
+                # IGNORE preserves the stale mode and the publisher cannot see it.
+                # Reclassify only still-waiting due slots after the owner has
+                # explicitly selected automatic mode; never touch approval/manual
+                # slots or anything already claimed/processed.
+                if settings.get("mode") == "automatic":
+                    await db.prepare(
+                        """UPDATE automation_slots
+                           SET mode = 'automatic', updated_at = ?,
+                               notes = 'Recovered for Fully Automated mode after timetable mode change.'
+                           WHERE mode = 'approval' AND status = 'waiting_for_content'
+                             AND (local_date < ? OR (local_date = ? AND local_time <= ?))
+                             AND timezone = ?"""
+                    ).bind(now, local_date, local_date, local_time, timezone).run()
                 local_midnight_utc = int(datetime.combine(
                     local_date_obj, datetime.min.time(),
                     tzinfo=dt_timezone(offset)
