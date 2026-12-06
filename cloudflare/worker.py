@@ -800,6 +800,15 @@ $("search").addEventListener("click",search);$("queue").addEventListener("click"
    const sourceLink=item.source_url?'<a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(item.source_url)+'">Open original source ↗</a>':'Source link unavailable';
    const licenceLink=item.license_url?'<br><a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(item.license_url)+'">Inspect licence terms ↗</a>':'';
    card.innerHTML=preview+'<div class="body"><div class="title">'+escapeHtml(item.title||"Untitled video")+'</div><span class="pill">'+escapeHtml(licence)+'</span><span class="pill '+riskClass+'">'+escapeHtml(riskLabel)+'</span><div class="risk-note">'+escapeHtml(rightsNote)+'</div><div class="meta">Creator: '+escapeHtml(item.creator||"Not listed")+'<br>Source: '+escapeHtml(item.provider||"Discovery provider")+'<br>'+sourceLink+licenceLink+'</div><div class="meta warn">Candidate only. This is not copyright clearance. Human verification of video, audio, people, logos and embedded material is required.</div>'+(restricted?'<button class="primary" disabled>Reference only — not importable</button>':'')+'</div>';
+   if(!restricted&&playable&&statusText==="eligible_for_human_review"){
+    const save=document.createElement("button");save.type="button";save.className="primary";save.style.width="100%";save.style.marginTop="10px";save.textContent="Save candidate to review queue";
+    save.addEventListener("click",async()=>{
+     save.disabled=true;save.textContent="Saving…";
+     try{const response=await fetch("/api/review",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(item)});const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(payload.error||"Could not save candidate");save.textContent="Saved to review queue";status.textContent="Candidate saved. Open Review queue to verify rights and approve it manually."}
+     catch(error){save.disabled=false;save.textContent="Save candidate to review queue";status.textContent="Save failed: "+(error?.message||String(error))}
+    });
+    card.querySelector(".body").append(save);
+   }
    results.append(card);
   });
  };
@@ -811,6 +820,7 @@ $("search").addEventListener("click",search);$("queue").addEventListener("click"
   }catch(error){showError("Discovery error: "+(error?.message||String(error)))}finally{busy=false;button.disabled=false}
  };
  button.addEventListener("click",runSearch);
+ const queryInput=$("searchQuery");if(queryInput)queryInput.addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();runSearch()}});
  // Native click works on mouse, touch and keyboard; avoid duplicate mobile searches.
 })();
 </script></body></html>"""
