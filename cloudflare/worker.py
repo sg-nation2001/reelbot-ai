@@ -88,7 +88,7 @@ async def _search_archive(query, limit):
         video_files = [
             x for x in files
             if str(x.get("name", "")).lower().endswith((".mp4", ".webm", ".ogv", ".mov", ".m4v"))
-            and 0 < int(x.get("size") or 0) <= 100 * 1024 * 1024
+            and 0 < int(x.get("size") or 0) <= 500 * 1024 * 1024
         ]
         if not video_files:
             continue
@@ -201,7 +201,7 @@ async def _search_commons(terms, limit):
         # source-download ceiling. Wikimedia exposes original byte size in
         # imageinfo; reject oversized sources before they enter the queue.
         source_size = int(info.get("size") or 0)
-        if source_size <= 0 or source_size > 100 * 1024 * 1024:
+        if source_size <= 0 or source_size > 500 * 1024 * 1024:
             continue
         metadata = info.get("extmetadata") or {}
         source_url = info.get("descriptionurl") or ""
