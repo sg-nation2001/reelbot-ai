@@ -1,7 +1,7 @@
 name: REELBOT Cloud YouTube Publisher
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "0,15,30,45 * * * *"
   workflow_dispatch:
   # Run once immediately when publisher logic/workflow changes so fixes can be
   # verified without waiting for the next quarter-hour schedule.
