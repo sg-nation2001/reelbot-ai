@@ -1707,8 +1707,9 @@ class Default(WorkerEntrypoint):
                         return _json({"error": "Invalid publish result."}, 400)
                     job = await db.prepare(
                         """SELECT j.id, j.slot_id, j.review_item_id, j.status, j.video_id,
-                                  r.title, r.category
+                                  r.title, r.category, a.id AS asset_id
                            FROM cloud_publish_jobs j JOIN review_items r ON r.id = j.review_item_id
+                           LEFT JOIN video_assets a ON a.review_item_id = r.id
                            WHERE j.id = ?"""
                     ).bind(job_id).first()
                     if not job:
@@ -1736,6 +1737,7 @@ class Default(WorkerEntrypoint):
                         video_url = "https://www.youtube.com/watch?v=" + quote(video_id, safe="")
                         await db.batch([
                             db.prepare("UPDATE cloud_publish_jobs SET status = 'uploaded', video_id = ?, completed_at = ?, error = '' WHERE id = ? AND status = 'uploading'").bind(video_id, now, job_id),
+                            db.prepare("UPDATE video_assets SET status = 'uploaded', youtube_video_id = ?, published_at = ?, updated_at = ?, last_error = '' WHERE id = ?").bind(video_id, now, now, job["asset_id"]),
                             db.prepare("UPDATE automation_slots SET status = 'published', updated_at = ?, notes = ? WHERE id = ?").bind(now, "Published publicly to YouTube: " + video_url, job["slot_id"]),
                             db.prepare("INSERT OR IGNORE INTO youtube_uploads (video_id, title, category_key, privacy_status, uploaded_at, video_url) VALUES (?, ?, ?, 'public', ?, ?)").bind(video_id, title, category, now, video_url),
                             db.prepare("INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('cloud_video_uploaded', ?, 'cloud_publisher', ?)").bind(job["review_item_id"], json.dumps({"video_id": video_id, "privacy_status": "public"})),
