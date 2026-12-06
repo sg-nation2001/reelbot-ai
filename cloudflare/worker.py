@@ -1306,6 +1306,33 @@ class Default(WorkerEntrypoint):
             except Exception as exc:
                 return _json({"error": "Duration rejection failed: " + str(exc)[:180]}, 500)
 
+        if path == "/api/warehouse/reject-invalid":
+            if method != "POST":
+                return _json({"error": "Method not allowed."}, 405)
+            expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+            supplied = request.headers.get("Authorization", "")
+            supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+            if not expected or not hmac.compare_digest(supplied, expected):
+                return _json({"error": "Invalid production agent token."}, 401)
+            try:
+                body = await request.json()
+                item_id = int(body.get("item_id") or 0)
+                reason = str(body.get("reason") or "Downloaded source was not a valid video file.")[:300]
+                if item_id < 1:
+                    return _json({"error": "A valid item_id is required."}, 400)
+                existing = await db.prepare("SELECT id FROM review_items WHERE id = ? AND review_status = 'approved'").bind(item_id).first()
+                if not existing:
+                    return _json({"rejected": False, "reason": "not_an_approved_candidate"}, 404)
+                await db.prepare(
+                    "UPDATE review_items SET review_status = 'rejected', reviewer = 'automated_media_validator', reviewer_notes = ?, reviewed_at = ? WHERE id = ?"
+                ).bind("Automatically rejected after download validation: " + reason, int(time.time()), item_id).run()
+                await db.prepare(
+                    "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('invalid_media_rejected', ?, 'automated_media_validator', ?)"
+                ).bind(item_id, json.dumps({"reason": reason})).run()
+                return _json({"rejected": True, "item_id": item_id})
+            except Exception as exc:
+                return _json({"error": "Invalid-media rejection failed: " + str(exc)[:180]}, 500)
+
         if path == "/api/warehouse/candidates":
             if method != "GET":
                 return _json({"error": "Method not allowed."}, 405)
