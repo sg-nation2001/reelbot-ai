@@ -83,13 +83,13 @@ function esc(v){return String(v??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&
 async function loadOneTimes(){try{const d=await api("/api/automation/custom-slots");const items=d.items||[];$("oneTimeRows").innerHTML=items.length?items.map(x=>'<div style="padding:8px 0;border-bottom:1px solid #2c3640"><b>'+esc(x.requested_date)+' · '+esc(x.requested_time)+'</b> — '+esc(x.category_key.replaceAll("_"," "))+'<br><span class="muted">'+esc(x.custom_prompt)+' · '+esc(x.status.replaceAll("_"," "))+'</span></div>').join(""):"No one-time briefs yet."}catch(e){$("oneTimeRows").textContent=e.message}}
 let trackedUploads=[];let analyticsRefreshBusy=false;let analyticsLastUpdated=0;let lastLiveStatsUpdated=0;let liveStatsBusy=false;let uploadsPlaylistId="";
 async function loadMonitoring(){try{const d=await api("/api/automation/monitoring");$("uploadsToday").textContent=d.today;
-const liveJobs=d.publisher?.recent_jobs||[];const stuck=liveJobs.filter(x=>x.stuck).length;const failed=liveJobs.filter(x=>x.status==="failed").length;const active=liveJobs.filter(x=>x.status==="uploading"&&!x.stuck).length;
+const liveJobs=d.publisher?.recent_jobs||[];const nowMs=Date.now();const stuck=liveJobs.filter(x=>x.stuck).length;const failed=liveJobs.filter(x=>x.status==="failed"&&Number(x.completed_at||0)>0&&(nowMs-Number(x.completed_at)*1000)<30*60*1000).length;const active=liveJobs.filter(x=>x.status==="uploading"&&!x.stuck).length;
 const lines=[];const stamp=()=>new Date().toLocaleTimeString();
 lines.push("["+stamp()+"] "+(d.scheduler?.healthy?"OK":"WARN")+" SCHEDULER · "+(d.scheduler?.status||"unknown")+" · "+(d.scheduler?.last_tick_age_seconds==null?"no heartbeat":d.scheduler.last_tick_age_seconds+"s ago"));
 if(d.scheduler?.last_error)lines.push("  ERROR "+d.scheduler.last_error);
 lines.push("["+stamp()+"] "+(d.publisher?.enabled?"OK":"FAIL")+" PUBLISHER TOKEN · "+(d.publisher?.enabled?"configured":"missing"));
-lines.push("["+stamp()+"] QUEUE · uploading "+active+" · failed "+failed+" · stuck "+stuck);
-liveJobs.slice(0,5).forEach(j=>{const cls=j.status==="failed"?"bad":j.stuck?"warn":"";lines.push("  "+(j.stuck?"STUCK":String(j.status||"").toUpperCase())+" #"+j.id+" · "+(j.title||"untitled").slice(0,48));if(j.error)lines.push("    "+j.error.slice(0,180));});
+lines.push("["+stamp()+"] QUEUE · uploading "+active+" · recent failures "+failed+" · stuck "+stuck);
+liveJobs.slice(0,5).forEach(j=>{const isOldFailure=j.status==="failed"&&Number(j.completed_at||0)>0&&(nowMs-Number(j.completed_at)*1000)>=30*60*1000;lines.push("  "+(j.stuck?"STUCK":isOldFailure?"HISTORY FAILED":String(j.status||"").toUpperCase())+" #"+j.id+" · "+(j.title||"untitled").slice(0,48));if(j.error&&!isOldFailure)lines.push("    "+j.error.slice(0,180));});
 if(d.agent?.last_error)lines.push("AGENT ERROR · "+d.agent.last_error);
 if(!liveJobs.length)lines.push("QUEUE · no publisher jobs recorded yet");
 $("liveTerminal").innerHTML=lines.map(x=>{const safe=esc(x);return '<div class="'+(x.includes("FAIL")||x.includes("ERROR")||x.includes("failed")?"bad":x.includes("WARN")||x.includes("STUCK")?"warn":"")+'">'+safe+'</div>'}).join("");
