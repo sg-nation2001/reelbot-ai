@@ -2222,8 +2222,11 @@ class Default(WorkerEntrypoint):
                     license_url = str(item.get("license_url", ""))[:2000]
                     if license_url:
                         parsed_license = urlparse(license_url)
-                        if parsed_license.scheme != "https" or parsed_license.hostname not in ("creativecommons.org", "www.creativecommons.org", "commons.wikimedia.org", "en.wikipedia.org", "archive.org", "www.archive.org", "pixabay.com", "www.pixabay.com"):
-                            return _json({"error": "Licence URL must point to an approved licence/source domain"}, 400)
+                        host = (parsed_license.hostname or "").lower()
+                        if (parsed_license.scheme != "https" or not host or parsed_license.username or parsed_license.password
+                                or host in ("localhost", "127.0.0.1", "::1")
+                                or host.endswith((".local", ".internal"))):
+                            return _json({"error": "Licence URL must be a safe HTTPS source"}, 400)
                     duration = _duration_seconds(item.get("duration_seconds"))
                     rights_text = (license_name + " " + license_url).lower()
                     explicit_reuse = (license_status == "eligible_for_human_review" and bool(license_url))
