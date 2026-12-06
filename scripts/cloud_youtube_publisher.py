@@ -1,4 +1,4 @@
-"""One-video cloud publisher run by GitHub-hosted Actions (no owner PC required)."""
+"""Batch cloud publisher run by GitHub-hosted Actions (no owner PC required)."""
 from __future__ import annotations
 import os, sys, time, tempfile
 from pathlib import Path
@@ -117,32 +117,45 @@ def publish(item, path: Path):
     return response["id"], title
 
 def main():
-    claim = api("/api/cloud-publisher/claim")
-    if not claim.get("claimed"):
-        print("No due approved video is ready:", claim.get("reason", "empty queue"))
-        return 0
-    job_id = int(claim["job_id"])
-    item = claim["item"]
-    try:
-        with tempfile.TemporaryDirectory(prefix="reelbot-cloud-") as td:
-            path = Path(td) / "source.mp4"
-            size = download(item["media_url"], path)
-            verify_short(path)
-            video_id, title = publish(item, path)
-        api("/api/cloud-publisher/complete", {
-            "job_id": job_id, "status": "uploaded", "video_id": video_id, "title": title,
-            "category_key": item.get("category") or "uncategorized",
-        })
-        print(f"Uploaded privately: https://www.youtube.com/watch?v={video_id} ({size} bytes)")
-        return 0
-    except Exception as exc:
-        message = (str(exc) or type(exc).__name__)[:500]
+    # Three uploads per run pairs with the 15-minute workflow schedule and
+    # allows the publisher to catch up several due slots without one run per video.
+    max_uploads = 3
+    uploaded = 0
+    for _ in range(max_uploads):
+        claim = api("/api/cloud-publisher/claim")
+        if not claim.get("claimed"):
+            reason = claim.get("reason", "empty queue")
+            if uploaded:
+                print(f"Run complete: {uploaded} private upload(s); stopping: {reason}")
+                return 0
+            print("No due approved video is ready:", reason)
+            return 0
+
+        job_id = int(claim["job_id"])
+        item = claim["item"]
         try:
-            api("/api/cloud-publisher/complete", {"job_id": job_id, "status": "failed", "error": message})
-        except Exception as report_error:
-            print("Could not report job result:", report_error, file=sys.stderr)
-        print("Cloud publish failed:", message, file=sys.stderr)
-        return 1
+            with tempfile.TemporaryDirectory(prefix="reelbot-cloud-") as td:
+                path = Path(td) / "source.mp4"
+                size = download(item["media_url"], path)
+                verify_short(path)
+                video_id, title = publish(item, path)
+            api("/api/cloud-publisher/complete", {
+                "job_id": job_id, "status": "uploaded", "video_id": video_id, "title": title,
+                "category_key": item.get("category") or "uncategorized",
+            })
+            uploaded += 1
+            print(f"Uploaded privately ({uploaded}/{max_uploads} this run): https://www.youtube.com/watch?v={video_id} ({size} bytes)")
+        except Exception as exc:
+            message = (str(exc) or type(exc).__name__)[:500]
+            try:
+                api("/api/cloud-publisher/complete", {"job_id": job_id, "status": "failed", "error": message})
+            except Exception as report_error:
+                print("Could not report job result:", report_error, file=sys.stderr)
+            print("Cloud publish failed:", message, file=sys.stderr)
+            return 1
+
+    print(f"Run complete: {uploaded} private upload(s).")
+    return 0
 
 if __name__ == "__main__":
     raise SystemExit(main())
