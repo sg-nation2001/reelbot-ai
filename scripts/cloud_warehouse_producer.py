@@ -30,6 +30,55 @@ def probe(path: Path):
         raise ValueError("Downloaded source is not a valid video under 60 seconds.")
     return duration, int(video.get("width") or 0), int(video.get("height") or 0)
 
+def replenish_review_queue():
+    """Find additional short CC0/Public Domain source candidates and save them as pending review.
+    This never auto-approves or stores newly discovered media.
+    """
+    params = {"provider": "all", "limit": "10"}
+    response = requests.get(CLOUD_URL + "/api/discover", params=params,
+                            headers={"Accept": "application/json"}, timeout=(15, 120))
+    response.raise_for_status()
+    payload = response.json()
+    found = payload.get("items") or []
+    saved_count = 0
+    skipped = 0
+    seen = set()
+    for item in found:
+        source_url = str(item.get("source_url") or "")
+        media_url = str(item.get("media_url") or "")
+        license_name = str(item.get("license_name") or "")
+        license_url = str(item.get("license_url") or "")
+        rights_text = (license_name + " " + license_url).lower()
+        duration = float(item.get("duration_seconds") or 0)
+        provider = str(item.get("provider") or "").lower()
+        is_cc0_pd = ("cc0" in rights_text or "public domain" in rights_text
+                     or "creativecommons.org/publicdomain/zero" in rights_text
+                     or "creativecommons.org/publicdomain/mark" in rights_text)
+        if (not source_url or source_url in seen or not media_url or duration <= 0 or duration >= 60
+                or not is_cc0_pd or provider == "youtube"):
+            skipped += 1
+            continue
+        seen.add(source_url)
+        body = {
+            "title": item.get("title") or "Untitled open-licence video",
+            "category": item.get("category") or "uncategorized",
+            "source_url": source_url, "media_url": media_url,
+            "mime_type": item.get("mime_type") or "video/mp4",
+            "creator": item.get("creator") or "",
+            "license_name": license_name, "license_url": license_url,
+        }
+        saved = requests.post(CLOUD_URL + "/api/review", json=body,
+                              headers={"Origin": CLOUD_URL, "Accept": "application/json"},
+                              timeout=(10, 30))
+        if saved.status_code == 200 and saved.json().get("saved"):
+            saved_count += 1
+        elif saved.status_code == 400 and "already" in saved.text.lower():
+            skipped += 1
+        else:
+            print("DISCOVERY_QUEUE_SAVE_WARNING: HTTP " + str(saved.status_code) + " " + saved.text[:180])
+    print(f"DISCOVERY_REPLENISHMENT found={len(found)} pending_candidates_saved={saved_count} skipped={skipped}")
+    return saved_count
+
 def main():
     response = requests.get(CLOUD_URL + "/api/warehouse/candidates", headers=HEADERS, timeout=(10, 45))
     response.raise_for_status()
@@ -87,12 +136,20 @@ def main():
         print("WAREHOUSE_TARGET_REACHED: 100 original videos are confirmed in R2.")
         return 0
     if not candidates:
-        print("WAREHOUSE_WAITING: no eligible candidates returned. See eligibility diagnostics for the blocking filters.")
-        return 2
+        print("WAREHOUSE_WAITING: no eligible approved candidates in the queue.")
+        try:
+            added = replenish_review_queue()
+            if added:
+                print(f"WAREHOUSE_NEEDS_REVIEW: {added} new CC0/Public Domain candidates were added as PENDING. Approve eligible items in the review queue; they will then be stored automatically.")
+            else:
+                print("WAREHOUSE_NEEDS_REVIEW: discovery found no new qualifying CC0/Public Domain candidates. Check provider availability and review queue.")
+        except Exception as exc:
+            print(f"DISCOVERY_REPLENISHMENT_FAILED: {type(exc).__name__}: {str(exc)[:240]}")
+        return 0
     if failed:
         print(f"WAREHOUSE_INCOMPLETE: {100-final_count} slot(s) remain; {failed} candidate(s) failed storage. The next scheduled run will retry candidates not yet stored.")
         return 3
-    print(f"WAREHOUSE_INCOMPLETE: {20-final_count} slot(s) remain; only {attempted} eligible candidate(s) were available in this run.")
+    print(f"WAREHOUSE_INCOMPLETE: {100-final_count} slot(s) remain; only {attempted} eligible candidate(s) were available in this run.")
     return 2
 
 if __name__ == "__main__":
