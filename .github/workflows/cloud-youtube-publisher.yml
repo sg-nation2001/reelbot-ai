@@ -9,8 +9,6 @@ on:
     branches: [main]
     paths:
       - "scripts/cloud_youtube_publisher.py"
-      - "cloudflare/worker.py"
-      - "cloudflare/automation_studio.py"
       - ".github/workflows/cloud-youtube-publisher.yml"
 permissions:
   contents: read
