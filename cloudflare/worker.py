@@ -1289,7 +1289,7 @@ class Default(WorkerEntrypoint):
             try:
                 count = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing','uploaded')").first()
                 ready_count = int((count or {}).get("n", 0))
-                capacity = max(0, 20 - ready_count)
+                capacity = max(0, 100 - ready_count)
                 diagnostics = await db.prepare(
                     """SELECT COUNT(*) AS total,
                        SUM(CASE WHEN review_status = 'approved' THEN 1 ELSE 0 END) AS approved,
@@ -1305,7 +1305,7 @@ class Default(WorkerEntrypoint):
                        FROM review_items"""
                 ).first()
                 if capacity <= 0:
-                    return _json({"capacity": 20, "ready_count": ready_count, "items": [],
+                    return _json({"capacity": 100, "ready_count": ready_count, "items": [],
                                    "diagnostics": diagnostics or {}, "mode": "storage_only",
                                    "stop_reason": "TARGET_REACHED"}, 200, {"Cache-Control": "no-store"})
                 rows = await db.prepare(
@@ -1328,7 +1328,7 @@ class Default(WorkerEntrypoint):
                 ).bind(min(capacity, 20)).all()
                 items = rows.results or []
                 stop_reason = "CANDIDATES_AVAILABLE" if items else "NO_ELIGIBLE_CC0_PUBLIC_DOMAIN_VIDEO"
-                return _json({"capacity": 20, "ready_count": ready_count, "items": items,
+                return _json({"capacity": 100, "ready_count": ready_count, "items": items,
                               "diagnostics": diagnostics or {}, "mode": "storage_only",
                               "stop_reason": stop_reason}, 200, {"Cache-Control": "no-store"})
             except Exception as exc:
@@ -1925,7 +1925,7 @@ class Default(WorkerEntrypoint):
                     "total": int(total["n"] if total else 0),
                     "latest": latest.results or [],
                     "discovery": {"last_discovery_at": int((discovery_runtime or {}).get("last_discovery_at", 0)), "total_candidates": int((discovered_total or {}).get("n", 0)), "approved_candidates": int((approved_total or {}).get("n", 0)), "pending_candidates": int((pending_total or {}).get("n", 0)), "rejected_candidates": int((rejected_total or {}).get("n", 0))},
-                    "warehouse": {"implemented": bool(getattr(self.env, "VIDEO_BUCKET", None)), "capacity": 20,
+                    "warehouse": {"implemented": bool(getattr(self.env, "VIDEO_BUCKET", None)), "capacity": 100,
                                   "ready_count": int(((await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing','uploaded')").first()) or {}).get("n", 0)),
                                   "stored_count": int(((await db.prepare("SELECT COUNT(*) AS n FROM video_assets").first()) or {}).get("n", 0)),
                                   "storage": "cloudflare_r2" if getattr(self.env, "VIDEO_BUCKET", None) else "not_configured", "assets": warehouse_assets.results or []},
