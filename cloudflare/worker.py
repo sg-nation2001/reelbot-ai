@@ -280,11 +280,12 @@ async def _search_commons(terms, limit):
         "action": "query", "format": "json", "generator": "search",
         "gsrsearch": "filetype:video " + terms, "gsrnamespace": 6,
         "gsrlimit": max(1, min(int(limit or 20), 50)),
-        # imageinfo often omits duration for video files. videoinfo is the
-        # authoritative MediaWiki module for video duration and metadata.
-        "prop": "imageinfo|videoinfo",
-        "iiprop": "url|mime|size|extmetadata",
-        "viprop": "url|mime|size|duration|extmetadata",
+        # TimedMediaHandler documents that imageinfo and videoinfo cannot be
+        # requested together. Request videoinfo alone; its "size" property
+        # includes duration for timed media (there is no separate "duration"
+        # viprop value).
+        "prop": "videoinfo",
+        "viprop": "url|mime|size|extmetadata",
     }
     payload = await _fetch_json_retry(
         API + "?" + urlencode(params),
