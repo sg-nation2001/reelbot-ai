@@ -1184,8 +1184,8 @@ class Default(WorkerEntrypoint):
                     "persistent_database": True,
                     # Source media is streamed to the ephemeral GitHub Actions
                     # runner; the Worker intentionally does not retain video files.
-                    "media_storage": False,
-                    "storage_mode": "metadata_and_source_links_only",
+                    "media_storage": bool(getattr(self.env, "VIDEO_BUCKET", None)),
+                    "storage_mode": "r2_video_objects_with_d1_metadata" if getattr(self.env, "VIDEO_BUCKET", None) else "metadata_and_source_links_only",
                     "authentication": bool(getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or ""),
                     # This flag means the authenticated cloud-publisher API is
                     # configured. YouTube OAuth secrets live in GitHub Actions
@@ -1208,6 +1208,103 @@ class Default(WorkerEntrypoint):
                 return Response(json.dumps(payload), status=503, headers={"content-type": "application/json; charset=utf-8"})
 
         db = self.env.DB
+
+        if path == "/api/warehouse/store":
+            if method != "POST":
+                return _json({"error": "Method not allowed."}, 405)
+            expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+            supplied = request.headers.get("Authorization", "")
+            supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+            if not expected or not hmac.compare_digest(supplied, expected):
+                return _json({"error": "Invalid production agent token."}, 401)
+            bucket = getattr(self.env, "VIDEO_BUCKET", None)
+            if bucket is None:
+                return _json({"error": "VIDEO_BUCKET R2 binding is not configured."}, 503)
+            try:
+                item_id = int(request.headers.get("X-Review-Item-ID", "0"))
+                size = int(request.headers.get("Content-Length", "0"))
+                digest = str(request.headers.get("X-Content-SHA256", "")).lower()
+                duration = float(request.headers.get("X-Duration-Seconds", "0"))
+                width = int(request.headers.get("X-Video-Width", "0"))
+                height = int(request.headers.get("X-Video-Height", "0"))
+                title = str(request.headers.get("X-Video-Title", "Prepared Short"))[:200]
+                category = str(request.headers.get("X-Video-Category", "uncategorized"))[:80]
+                if item_id < 1 or size < 1024 or size > 90 * 1024 * 1024:
+                    return _json({"error": "Video must be between 1 KB and 90 MB."}, 400)
+                if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+                    return _json({"error": "A valid SHA-256 digest is required."}, 400)
+                if duration <= 0 or duration >= 60 or width != 1080 or height != 1920:
+                    return _json({"error": "Only verified 1080x1920 Shorts under 60 seconds can enter the warehouse."}, 400)
+                approved = await db.prepare(
+                    """SELECT id, title, category FROM review_items
+                       WHERE id = ? AND review_status = 'approved'
+                         AND rights_status = 'eligible_for_human_review'
+                         AND license_url IS NOT NULL AND license_url != ''
+                         AND ((reviewer = 'automatic_screen' AND (
+                           lower(license_name) LIKE '%cc0%' OR lower(license_name) LIKE '%public domain%'
+                           OR lower(license_url) LIKE '%creativecommons.org/publicdomain/zero%'
+                           OR lower(license_url) LIKE '%creativecommons.org/publicdomain/mark%'))
+                           OR (COALESCE(reviewer, '') != 'automatic_screen'
+                             AND audio_rights_verified = 1 AND third_party_rights_verified = 1))
+                    """
+                ).bind(item_id).first()
+                if not approved:
+                    return _json({"error": "Source is not approved for production under REELBOT rights checks."}, 403)
+                existing = await db.prepare("SELECT id, object_key, file_size, sha256, status FROM video_assets WHERE review_item_id = ?").bind(item_id).first()
+                if existing and existing.get("status") in ("ready", "publishing", "uploaded"):
+                    return _json({"stored": True, "already_stored": True, "asset": existing})
+                now = int(time.time())
+                object_key = "shorts/" + str(item_id) + "/" + digest + ".mp4"
+                await bucket.put(object_key, request.body, {
+                    "httpMetadata": {"contentType": "video/mp4"},
+                    "customMetadata": {"review_item_id": str(item_id), "sha256": digest}
+                })
+                await db.prepare(
+                    """INSERT INTO video_assets
+                       (review_item_id, object_key, title, category, mime_type, file_size,
+                        sha256, duration_seconds, width, height, status, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, 'video/mp4', ?, ?, ?, ?, ?, 'ready', ?, ?)
+                       ON CONFLICT(review_item_id) DO UPDATE SET
+                         object_key=excluded.object_key, title=excluded.title, category=excluded.category,
+                         file_size=excluded.file_size, sha256=excluded.sha256,
+                         duration_seconds=excluded.duration_seconds, width=excluded.width,
+                         height=excluded.height, status='ready', updated_at=excluded.updated_at,
+                         last_error=''
+                    """
+                ).bind(item_id, object_key, title or approved["title"], category or approved["category"],
+                       size, digest, duration, width, height, now, now).run()
+                asset = await db.prepare("SELECT id, object_key, file_size, sha256, status FROM video_assets WHERE review_item_id = ?").bind(item_id).first()
+                return _json({"stored": True, "asset": asset}, 201, {"Cache-Control": "no-store"})
+            except Exception as exc:
+                return _json({"error": "Warehouse store failed: " + str(exc)[:240]}, 500)
+
+        if path == "/api/warehouse/download":
+            if method != "GET":
+                return _json({"error": "Method not allowed."}, 405)
+            expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+            supplied = request.headers.get("Authorization", "")
+            supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+            if not expected or not hmac.compare_digest(supplied, expected):
+                return _json({"error": "Invalid publisher token."}, 401)
+            bucket = getattr(self.env, "VIDEO_BUCKET", None)
+            if bucket is None:
+                return _json({"error": "VIDEO_BUCKET R2 binding is not configured."}, 503)
+            try:
+                asset_id = int((parse_qs(url.query).get("id") or ["0"])[0])
+                asset = await db.prepare("SELECT object_key, mime_type, file_size, sha256 FROM video_assets WHERE id = ? AND status IN ('ready','publishing')").bind(asset_id).first()
+                if not asset:
+                    return _json({"error": "Ready warehouse asset not found."}, 404)
+                obj = await bucket.get(asset["object_key"])
+                if obj is None:
+                    return _json({"error": "Warehouse object is missing; asset cannot be published."}, 410)
+                return Response(obj.body, headers={
+                    "content-type": "video/mp4",
+                    "content-length": str(asset["file_size"]),
+                    "x-content-sha256": str(asset["sha256"]),
+                    "cache-control": "private, no-store"
+                })
+            except Exception as exc:
+                return _json({"error": "Warehouse retrieval failed: " + str(exc)[:200]}, 500)
 
         if method == "GET" and path == "/api/discover":
             try:
