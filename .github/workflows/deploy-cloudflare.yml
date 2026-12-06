@@ -64,6 +64,10 @@ jobs:
         run: npx --yes wrangler@4 d1 execute reelbot-ai-db --remote --file=migrations/0009_automation_custom_slots.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply durable video warehouse schema
+        run: npx --yes wrangler@4 d1 execute reelbot-ai-db --remote --file=migrations/0011_video_warehouse.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       # Migration 0010 is already applied to the production D1 database.
       # Do not replay its non-idempotent ALTER TABLE on every deployment.
       - name: Install uv
