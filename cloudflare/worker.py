@@ -440,11 +440,11 @@ main{max-width:1240px}
 </style></head><body>
 <header><h1>REELBOT AI <span style="color:#f07824">/ Funny Shorts Studio</span></h1><p>Discover funny clips, inspect licence evidence, and manage your review queue.</p></header>
 <main>
-<div class="top"><strong>Discovery workspace</strong><div class="row"><span class="badge">D1 metadata only · ₹0 storage setup</span><button id="logout">Sign out</button></div></div>
+<div class="top"><strong>Discovery workspace</strong><div class="row"><button type="button" onclick="if(history.length>1){history.back()}else{location.href='/automation'}">← Back</button><a href="/editor">Video Studio</a><a href="/automation">Automation</a><a href="/youtube">YouTube Upload</a><span class="badge">Multi-source discovery</span><button id="logout">Sign out</button></div></div>
 <div class="notice">A search result is not copyright clearance. Verify the exact licence, attribution, audio/music, third-party and privacy rights. Only explicitly reusable material may proceed to review. REELBOT stores metadata and source links only: it does not copy video files or publish automatically.</div>
 <div class="notice">Open workspace — no password required. Anyone with the site link can access the review queue, so do not save private or sensitive material here.</div>
 <section id="app">
-<div class="controls"><select id="category"><option value="">All funny categories</option><option value="animals_and_pets">Animals and pets</option><option value="funny_human_moments">Funny human moments</option><option value="unexpected_fails">Unexpected fails</option><option value="pranks_and_reactions">Pranks and reactions</option><option value="comedy_and_skits">Comedy and skits</option><option value="funny_babies_and_children">Funny babies and children</option><option value="funny_sports_moments">Funny sports moments</option><option value="memes_and_voiceover_comedy">Memes and voiceover comedy</option></select><select id="provider"><option value="all">All enabled sources</option><option value="commons">Wikimedia Commons</option><option value="archive">Internet Archive</option><option value="pixabay">Pixabay (API key required)</option><option value="youtube">YouTube CC references (API key required)</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button><button id="queue">Review queue</button><button onclick="location.href='/editor'">Open Advanced Video Studio</button><button onclick="location.href='/pdf'">Open PDF Studio</button><button onclick="location.href='/automation'">Automation Control Center</button></div>
+<div class="controls"><input id="searchQuery" type="search" maxlength="120" placeholder="Search topics: funny dog, football fails, reactions…" aria-label="Search video topics"><select id="category"><option value="">All funny categories</option><option value="animals_and_pets">Animals and pets</option><option value="funny_human_moments">Funny human moments</option><option value="unexpected_fails">Unexpected fails</option><option value="pranks_and_reactions">Pranks and reactions</option><option value="comedy_and_skits">Comedy and skits</option><option value="funny_babies_and_children">Funny babies and children</option><option value="funny_sports_moments">Funny sports moments</option><option value="memes_and_voiceover_comedy">Memes and voiceover comedy</option></select><select id="provider"><option value="all">All enabled sources</option><option value="commons">Wikimedia Commons</option><option value="archive">Internet Archive</option><option value="pixabay">Pixabay (API key required)</option><option value="youtube">YouTube CC references (API key required)</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button><button id="queue">Review queue</button><button onclick="location.href='/editor'">Open Advanced Video Studio</button><button onclick="location.href='/pdf'">Open PDF Studio</button><button onclick="location.href='/automation'">Automation Control Center</button></div>
 <section class="panel" id="discoveryRules" style="margin:12px 0"><div class="top"><strong>Discovery rules · choose what REELBOT finds</strong><button type="button" id="resetRules">Reset rules</button></div><p class="meta">Tick or untick rules to filter results. These checks are screening preferences, not copyright clearance.</p><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:9px;margin-top:12px">
 <label class="rule"><input type="checkbox" id="ruleA" checked> Category A · reuse-licence candidates</label><label class="rule"><input type="checkbox" id="ruleB" checked> Category B · YouTube / cross-channel references (reference only)</label><label class="rule"><input type="checkbox" id="ruleNoNC" checked> Exclude NonCommercial licences</label><label class="rule"><input type="checkbox" id="ruleNoND" checked> Exclude NoDerivatives licences</label><label class="rule"><input type="checkbox" id="ruleNeedLicence"> Require licence URL</label><label class="rule"><input type="checkbox" id="ruleNeedCreator"> Require creator/uploader name</label><label class="rule"><input type="checkbox" id="ruleNoUnknown" checked> Hide missing or unknown licences</label><label class="rule"><input type="checkbox" id="ruleNoYTImport" checked> Keep YouTube results reference-only</label><label class="rule"><input type="checkbox" id="ruleFlagBrand" checked> Flag channel names, logos and watermarks for review</label><label class="rule"><input type="checkbox" id="ruleAudio" checked> Require audio/music rights check</label><label class="rule"><input type="checkbox" id="ruleThird" checked> Require privacy and third-party check</label><label class="rule"><input type="checkbox" id="ruleAttribution" checked> Require attribution when licence requires it</label></div><div class="meta" id="rulesSummary" style="margin-top:10px">Both categories enabled. Category B cannot be imported or published without separate permission.</div></section><div id="status" role="status" aria-live="polite">Discovery ready · 8 categories available</div><div id="results" class="grid"><div class="empty">Choose a category and search to discover candidate videos.</div></div>
 <div id="queuePanel" class="panel hidden"><div class="top"><strong>Saved review queue</strong><button id="refreshQueue">Refresh</button></div><div id="queueItems" class="meta">Loading…</div></div>
@@ -800,17 +800,27 @@ $("search").addEventListener("click",search);$("queue").addEventListener("click"
    const sourceLink=item.source_url?'<a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(item.source_url)+'">Open original source ↗</a>':'Source link unavailable';
    const licenceLink=item.license_url?'<br><a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(item.license_url)+'">Inspect licence terms ↗</a>':'';
    card.innerHTML=preview+'<div class="body"><div class="title">'+escapeHtml(item.title||"Untitled video")+'</div><span class="pill">'+escapeHtml(licence)+'</span><span class="pill '+riskClass+'">'+escapeHtml(riskLabel)+'</span><div class="risk-note">'+escapeHtml(rightsNote)+'</div><div class="meta">Creator: '+escapeHtml(item.creator||"Not listed")+'<br>Source: '+escapeHtml(item.provider||"Discovery provider")+'<br>'+sourceLink+licenceLink+'</div><div class="meta warn">Candidate only. This is not copyright clearance. Human verification of video, audio, people, logos and embedded material is required.</div>'+(restricted?'<button class="primary" disabled>Reference only — not importable</button>':'')+'</div>';
+   if(!restricted&&playable&&statusText==="eligible_for_human_review"){
+    const save=document.createElement("button");save.type="button";save.className="primary";save.style.width="100%";save.style.marginTop="10px";save.textContent="Save candidate to review queue";
+    save.addEventListener("click",async()=>{
+     save.disabled=true;save.textContent="Saving…";
+     try{const response=await fetch("/api/review",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(item)});const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(payload.error||"Could not save candidate");save.textContent="Saved to review queue";status.textContent="Candidate saved. Open Review queue to verify rights and approve it manually."}
+     catch(error){save.disabled=false;save.textContent="Save candidate to review queue";status.textContent="Save failed: "+(error?.message||String(error))}
+    });
+    card.querySelector(".body").append(save);
+   }
    results.append(card);
   });
  };
  const runSearch=async()=>{
   if(busy)return;busy=true;button.disabled=true;status.textContent="Searching video sources…";results.innerHTML='<div class="empty">Searching. This may take a few seconds…</div>';
-  try{const params=new URLSearchParams({limit:limit.value,provider:provider.value});if(category.value)params.set("category",category.value);
+  try{const params=new URLSearchParams({limit:limit.value,provider:provider.value});if(category.value)params.set("category",category.value);const query=$("searchQuery")?.value?.trim();if(query)params.set("q",query);
    const response=await fetch("/api/discover?"+params.toString(),{headers:{"Accept":"application/json"},cache:"no-store"});
    const data=await response.json();if(!response.ok)throw new Error(data.error||"HTTP "+response.status);draw(data);
   }catch(error){showError("Discovery error: "+(error?.message||String(error)))}finally{busy=false;button.disabled=false}
  };
  button.addEventListener("click",runSearch);
+ const queryInput=$("searchQuery");if(queryInput)queryInput.addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();runSearch()}});
  // Native click works on mouse, touch and keyboard; avoid duplicate mobile searches.
 })();
 </script></body></html>"""
@@ -930,6 +940,10 @@ class Default(WorkerEntrypoint):
                 query = parse_qs(url.query)
                 category = (query.get("category") or [""])[0]
                 provider = (query.get("provider") or ["all"])[0]
+                custom_query = " ".join(str((query.get("q") or [""])[0]).split())[:120]
+                import re
+                custom_terms = re.sub(r"[^A-Za-z0-9 ]", " ", custom_query)
+                custom_terms = " ".join(custom_terms.split())
                 try:
                     limit = max(1, min(int((query.get("limit") or ["5"])[0]), 10))
                 except ValueError:
@@ -946,6 +960,8 @@ class Default(WorkerEntrypoint):
                             selected = [key for key in configured if key in FUNNY_CATEGORIES]
                     except Exception:
                         pass
+                if custom_terms and not category:
+                    selected = ["funny_human_moments"]
                 if any(key not in FUNNY_CATEGORIES for key in selected):
                     return _json({"error": "Unknown category"}, 400)
                 if provider not in ("all", "commons", "archive", "pixabay", "youtube"):
@@ -956,7 +972,7 @@ class Default(WorkerEntrypoint):
                     # eight categories made the default mobile search feel stalled.
                     import asyncio
                     found_lists = await asyncio.gather(
-                        *[_search_commons(FUNNY_CATEGORIES[key][1], limit) for key in selected],
+                        *[_search_commons(custom_terms or FUNNY_CATEGORIES[key][1], limit) for key in selected],
                         return_exceptions=True,
                     )
                     for key, found in zip(selected, found_lists):
@@ -972,8 +988,8 @@ class Default(WorkerEntrypoint):
                                 item["category"] = key
                                 item["category_label"] = label
                                 results.append(item)
-                search_label = FUNNY_CATEGORIES[category][0] if category else "funny comedy animals fails"
-                ia_terms = search_label.replace(" ", " OR ") if category else "funny OR comedy OR fails OR animals"
+                search_label = custom_terms or (FUNNY_CATEGORIES[category][0] if category else "funny comedy animals fails")
+                ia_terms = custom_terms.replace(" ", " OR ") if custom_terms else (search_label.replace(" ", " OR ") if category else "funny OR comedy OR fails OR animals")
                 if provider in ("all", "archive"):
                     try:
                         found = await _search_archive('mediatype:movies AND (title:(' + ia_terms + ') OR subject:(' + ia_terms + '))', min(limit, 5))
