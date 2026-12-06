@@ -1138,15 +1138,33 @@ class Default(WorkerEntrypoint):
                 if not settings.get("automation_enabled") or settings.get("emergency_stop") or settings.get("mode") != "automatic":
                     return _json({"claimed": False, "reason": "automation_stopped"})
                 now = int(time.time())
-                india_now = datetime.fromtimestamp(now, tz=dt_timezone.utc) + timedelta(hours=5, minutes=30)
-                local_date, local_time = india_now.date().isoformat(), india_now.strftime("%H:%M")
-                india_midnight_utc = int(datetime.combine(
-                    india_now.date(), datetime.min.time(),
-                    tzinfo=dt_timezone(timedelta(hours=5, minutes=30))
+                # Use the timetable's configured timezone consistently. The
+                # scheduler and publisher previously disagreed when UTC was
+                # selected, which could leave due slots invisible to the publisher.
+                timezone = settings.get("timezone", "Asia/Kolkata")
+                offset = timedelta(hours=5, minutes=30) if timezone == "Asia/Kolkata" else timedelta(0)
+                local_now = datetime.fromtimestamp(now, tz=dt_timezone.utc) + offset
+                local_date_obj = local_now.date()
+                local_date, local_time = local_date_obj.isoformat(), local_now.strftime("%H:%M")
+                # Self-heal missed/delayed Cron ticks: materialize all due slots
+                # for today before trying to claim one. INSERT OR IGNORE and the
+                # unique slot_key keep this idempotent across concurrent runs.
+                for due_time in calculate_daily_slots(settings, local_date_obj):
+                    if due_time <= local_time:
+                        slot_key = local_date + ":" + due_time + ":" + timezone
+                        await db.prepare(
+                            "INSERT OR IGNORE INTO automation_slots (slot_key, local_date, local_time, timezone, mode, status, created_at, updated_at, notes) VALUES (?, ?, ?, ?, 'automatic', 'waiting_for_content', ?, ?, ?)"
+                        ).bind(
+                            slot_key, local_date, due_time, timezone, now, now,
+                            "Due slot recovered by the cloud publisher after a delayed scheduler tick."
+                        ).run()
+                local_midnight_utc = int(datetime.combine(
+                    local_date_obj, datetime.min.time(),
+                    tzinfo=dt_timezone(offset)
                 ).timestamp())
                 daily_uploads = await db.prepare(
                     "SELECT COUNT(*) AS total FROM youtube_uploads WHERE uploaded_at >= ?"
-                ).bind(india_midnight_utc).first()
+                ).bind(local_midnight_utc).first()
                 # Keep one upload below YouTube's documented default 100/day
                 # videos.insert bucket; respect the owner's configured daily target.
                 daily_target = max(1, min(int(settings.get("daily_limit", 99) or 99), 99))
