@@ -127,7 +127,7 @@ def publish(item, path: Path):
     body = {
         "snippet": {"title": title, "description": description,
                     "categoryId": "23", "tags": ["Shorts", "comedy"]},
-        "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False},
+        "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False},
     }
     request = youtube.videos().insert(
         part="snippet,status", body=body,
@@ -152,7 +152,7 @@ def main():
         if not claim.get("claimed"):
             reason = claim.get("reason", "empty queue")
             if uploaded:
-                print(f"Run complete: {uploaded} private upload(s); stopping: {reason}")
+                print(f"Run complete: {uploaded} public upload(s); stopping: {reason}")
                 return 0
             print("No due approved video is ready:", reason)
             return 0
@@ -173,7 +173,7 @@ def main():
                 "category_key": item.get("category") or "uncategorized",
             })
             uploaded += 1
-            print(f"Rendered and uploaded privately ({uploaded}/{max_uploads} this run): https://www.youtube.com/watch?v={video_id} ({size} bytes)")
+            print(f"Rendered and published publicly ({uploaded}/{max_uploads} this run): https://www.youtube.com/watch?v={video_id} ({size} bytes)")
         except Exception as exc:
             message = (str(exc) or type(exc).__name__)[:500]
             try:
