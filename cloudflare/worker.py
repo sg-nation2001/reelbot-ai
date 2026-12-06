@@ -975,8 +975,12 @@ class Default(WorkerEntrypoint):
                 return
 
             settings = json.loads(row["settings_json"])
+            # Keep scheduler and publisher on the same timezone. Missing or
+            # blank stored timezone values must use the UI's Asia/Kolkata default.
+            timezone = str(settings.get("timezone") or "Asia/Kolkata")
+            settings["timezone"] = timezone
             utc_now = datetime.fromtimestamp(scheduled_epoch, tz=dt_timezone.utc)
-            offset = timedelta(hours=5, minutes=30) if settings.get("timezone") == "Asia/Kolkata" else timedelta(0)
+            offset = timedelta(hours=5, minutes=30) if timezone == "Asia/Kolkata" else timedelta(0)
             local_now = utc_now + offset
             local_date = local_now.date()
             local_time = local_now.strftime("%H:%M")
@@ -1102,11 +1106,11 @@ class Default(WorkerEntrypoint):
                 slots = calculate_daily_slots(settings, local_date)
                 due_slots = [slot_time for slot_time in slots if slot_time <= local_time]
                 for slot_time in due_slots:
-                    slot_key = local_date.isoformat() + ":" + slot_time + ":" + str(settings.get("timezone", "UTC"))
+                    slot_key = local_date.isoformat() + ":" + slot_time + ":" + timezone
                     await db.prepare(
                         "INSERT OR IGNORE INTO automation_slots (slot_key, local_date, local_time, timezone, mode, status, created_at, updated_at, notes) VALUES (?, ?, ?, ?, 'automatic', 'waiting_for_content', ?, ?, ?)"
                     ).bind(
-                        slot_key, local_date.isoformat(), slot_time, settings.get("timezone", "UTC"),
+                        slot_key, local_date.isoformat(), slot_time, timezone,
                         actual_tick, actual_tick,
                         "Fully Automated slot created by cloud timetable; eligible auto-screened content is assigned by the publisher."
                     ).run()
@@ -1384,7 +1388,7 @@ class Default(WorkerEntrypoint):
                 # Use the timetable's configured timezone consistently. The
                 # scheduler and publisher previously disagreed when UTC was
                 # selected, which could leave due slots invisible to the publisher.
-                timezone = settings.get("timezone", "Asia/Kolkata")
+                timezone = str(settings.get("timezone") or "Asia/Kolkata")
                 offset = timedelta(hours=5, minutes=30) if timezone == "Asia/Kolkata" else timedelta(0)
                 local_now = datetime.fromtimestamp(now, tz=dt_timezone.utc) + offset
                 local_date_obj = local_now.date()
