@@ -1290,8 +1290,24 @@ class Default(WorkerEntrypoint):
                 count = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing','uploaded')").first()
                 ready_count = int((count or {}).get("n", 0))
                 capacity = max(0, 20 - ready_count)
+                diagnostics = await db.prepare(
+                    """SELECT COUNT(*) AS total,
+                       SUM(CASE WHEN review_status = 'approved' THEN 1 ELSE 0 END) AS approved,
+                       SUM(CASE WHEN review_status = 'pending' THEN 1 ELSE 0 END) AS pending,
+                       SUM(CASE WHEN review_status = 'rejected' THEN 1 ELSE 0 END) AS rejected,
+                       SUM(CASE WHEN review_status = 'approved' AND (rights_status IS NULL OR rights_status != 'eligible_for_human_review') THEN 1 ELSE 0 END) AS rights_not_eligible,
+                       SUM(CASE WHEN review_status = 'approved' AND (license_url IS NULL OR license_url = '') THEN 1 ELSE 0 END) AS missing_license_url,
+                       SUM(CASE WHEN review_status = 'approved' AND NOT (lower(coalesce(license_name,'')) LIKE '%cc0%' OR lower(coalesce(license_name,'')) LIKE '%public domain%' OR lower(coalesce(license_url,'')) LIKE '%creativecommons.org/publicdomain/zero%' OR lower(coalesce(license_url,'')) LIKE '%creativecommons.org/publicdomain/mark%') THEN 1 ELSE 0 END) AS not_cc0_public_domain,
+                       SUM(CASE WHEN review_status = 'approved' AND (media_url IS NULL OR media_url = '') THEN 1 ELSE 0 END) AS missing_media_url,
+                       SUM(CASE WHEN review_status = 'approved' AND (duration_seconds IS NULL OR duration_seconds <= 0 OR duration_seconds >= 60) THEN 1 ELSE 0 END) AS duration_out_of_range,
+                       SUM(CASE WHEN review_status = 'approved' AND (source_url LIKE '%youtube.com/%' OR source_url LIKE '%youtu.be/%') THEN 1 ELSE 0 END) AS youtube_reference_only,
+                       SUM(CASE WHEN EXISTS (SELECT 1 FROM video_assets a WHERE a.review_item_id = review_items.id) THEN 1 ELSE 0 END) AS already_stored
+                       FROM review_items"""
+                ).first()
                 if capacity <= 0:
-                    return _json({"capacity": 20, "ready_count": ready_count, "items": [], "mode": "storage_only"})
+                    return _json({"capacity": 20, "ready_count": ready_count, "items": [],
+                                   "diagnostics": diagnostics or {}, "mode": "storage_only",
+                                   "stop_reason": "TARGET_REACHED"}, 200, {"Cache-Control": "no-store"})
                 rows = await db.prepare(
                     """SELECT r.id, r.title, r.category, r.source_url, r.media_url, r.mime_type,
                               r.creator, r.license_name, r.license_url, r.duration_seconds
@@ -1309,17 +1325,12 @@ class Default(WorkerEntrypoint):
                          AND r.source_url NOT LIKE '%youtu.be/%'
                          AND NOT EXISTS (SELECT 1 FROM video_assets a WHERE a.review_item_id = r.id)
                        ORDER BY r.created_at ASC LIMIT ?"""
-                ).bind(min(capacity, 5)).all()
-                diagnostics = await db.prepare(
-                    """SELECT COUNT(*) AS total,
-                       SUM(CASE WHEN review_status = 'approved' THEN 1 ELSE 0 END) AS approved,
-                       SUM(CASE WHEN review_status = 'approved' AND duration_seconds > 0 AND duration_seconds < 60 THEN 1 ELSE 0 END) AS under_60_seconds,
-                       SUM(CASE WHEN review_status = 'approved' AND (lower(license_name) LIKE '%cc0%' OR lower(license_name) LIKE '%public domain%' OR lower(license_url) LIKE '%creativecommons.org/publicdomain/zero%' OR lower(license_url) LIKE '%creativecommons.org/publicdomain/mark%') THEN 1 ELSE 0 END) AS cc0_public_domain,
-                       SUM(CASE WHEN review_status = 'approved' AND rights_status = 'eligible_for_human_review' AND (lower(license_name) LIKE '%cc0%' OR lower(license_name) LIKE '%public domain%' OR lower(license_url) LIKE '%creativecommons.org/publicdomain/zero%' OR lower(license_url) LIKE '%creativecommons.org/publicdomain/mark%') AND media_url IS NOT NULL AND media_url != '' AND duration_seconds > 0 AND duration_seconds < 60 THEN 1 ELSE 0 END) AS storage_candidates
-                       FROM review_items"""
-                ).first()
-                return _json({"capacity": 20, "ready_count": ready_count, "items": rows.results or [],
-                              "diagnostics": diagnostics or {}, "mode": "storage_only"}, 200, {"Cache-Control": "no-store"})
+                ).bind(min(capacity, 20)).all()
+                items = rows.results or []
+                stop_reason = "CANDIDATES_AVAILABLE" if items else "NO_ELIGIBLE_CC0_PUBLIC_DOMAIN_VIDEO"
+                return _json({"capacity": 20, "ready_count": ready_count, "items": items,
+                              "diagnostics": diagnostics or {}, "mode": "storage_only",
+                              "stop_reason": stop_reason}, 200, {"Cache-Control": "no-store"})
             except Exception as exc:
                 return _json({"error": "Could not load storage candidates: " + str(exc)[:200]}, 500)
 
