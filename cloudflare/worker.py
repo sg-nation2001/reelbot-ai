@@ -1896,6 +1896,11 @@ class Default(WorkerEntrypoint):
                     item["stuck"] = item.get("status") == "uploading" and age > 1200
                     recent_jobs.append(item)
                 publisher_token_configured = bool(str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "").strip())
+                warehouse_assets = await db.prepare(
+                    """SELECT id, title, category, file_size, status, created_at,
+                              youtube_video_id, published_at, last_error
+                       FROM video_assets ORDER BY created_at DESC LIMIT 20"""
+                ).all()
                 return _json({
                     "today": int(today["n"] if today else 0),
                     "last_7_days": int(week["n"] if week else 0),
@@ -1905,7 +1910,7 @@ class Default(WorkerEntrypoint):
                     "warehouse": {"implemented": bool(getattr(self.env, "VIDEO_BUCKET", None)), "capacity": 20,
                                   "ready_count": int(((await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status = 'ready'").first()) or {}).get("n", 0)),
                                   "stored_count": int(((await db.prepare("SELECT COUNT(*) AS n FROM video_assets").first()) or {}).get("n", 0)),
-                                  "storage": "cloudflare_r2" if getattr(self.env, "VIDEO_BUCKET", None) else "not_configured"},
+                                  "storage": "cloudflare_r2" if getattr(self.env, "VIDEO_BUCKET", None) else "not_configured", "assets": warehouse_assets.results or []},
                     "scheduler": {"healthy": healthy, "last_tick_at": last_tick, "last_tick_age_seconds": tick_age, "status": tick_status, "last_error": tick_error},
                     "publisher": {"enabled": publisher_token_configured, "runtime": "github_actions", "poll_interval_minutes": 15, "daily_safety_cap": 99, "jobs": cloud_job_counts, "recent_jobs": recent_jobs},
                     "agent": {"connected": agent_connected, "last_seen_at": agent_seen, "last_seen_age_seconds": agent_age, "state": agent["state"] if agent else "not_connected", "version": agent["version"] if agent else "", "queued_count": int(agent["queued_count"]) if agent else 0, "rendered_count": int(agent["rendered_count"]) if agent else 0, "generated_today": int(agent["generated_today"]) if agent else 0, "uploaded_today": int(agent["uploaded_today"]) if agent else 0, "failed_today": int(agent["failed_today"]) if agent else 0, "last_error": agent["last_error"] if agent else ""},
