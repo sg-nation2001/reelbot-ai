@@ -36,7 +36,18 @@ def download(url: str, destination: Path):
         host = (parsed.hostname or "").lower()
         if parsed.scheme != "https" or not (host in ALLOWED or host.endswith(".archive.org") or host.endswith(".pixabay.com")):
             raise ValueError("Media redirect left the approved source host allowlist.")
-        response = requests.get(current, stream=True, timeout=(20, 90), allow_redirects=False)
+        # Wikimedia may reject anonymous/default Python requests. Identify the
+        # application and provide the Commons page as referrer for its media CDN.
+        request_headers = {
+            "User-Agent": "REELBOT-AI/0.4 (licensed media publisher; https://github.com/sg-nation2001/reelbot-ai)",
+            "Accept": "video/*,application/octet-stream;q=0.9,*/*;q=0.8",
+        }
+        if host == "upload.wikimedia.org":
+            request_headers["Referer"] = "https://commons.wikimedia.org/"
+        response = requests.get(
+            current, headers=request_headers, stream=True,
+            timeout=(20, 90), allow_redirects=False
+        )
         if response.status_code in (301, 302, 303, 307, 308):
             location = response.headers.get("Location")
             response.close()
