@@ -1087,14 +1087,13 @@ class Default(WorkerEntrypoint):
                             continue
                         successful_searches += 1
                         for candidate in batch:
-                            licence = str(candidate.get("license_name") or "").strip().lower()
+                            licence = str(candidate.get("license_name") or "").strip()
                             licence_url = str(candidate.get("license_url") or "").strip()
-                            is_public_domain = (
-                                licence in ("cc0", "cc0 1.0", "public domain", "public domain mark")
-                                or "creativecommons.org/publicdomain/zero" in licence_url.lower()
-                                or "creativecommons.org/publicdomain/mark" in licence_url.lower()
-                            )
-                            if not is_public_domain or not licence_url or not candidate.get("creator"):
+                            licence_status, licence_reason = _license(licence + " " + licence_url)
+                            duration = _duration_seconds(candidate.get("duration_seconds"))
+                            # Admit only sources whose published terms explicitly permit reuse.
+                            # No per-item manual approval; actual media duration is rechecked by FFprobe.
+                            if licence_status != "eligible_for_human_review" or not licence_url or duration <= 0 or duration >= 60:
                                 continue
                             source_url = str(candidate.get("source_url") or "")
                             media_url = str(candidate.get("media_url") or "")
@@ -1110,12 +1109,12 @@ class Default(WorkerEntrypoint):
                                            0, 0, 'approved', 'automatic_screen',
                                            ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"""
                             ).bind(
-                                str(candidate.get("title") or "Public-domain Short")[:500], key,
+                                str(candidate.get("title") or "Reusable funny Short")[:500], key,
                                 source_url, media_url, str(candidate.get("mime_type") or "video/mp4")[:100],
-                                str(candidate.get("creator") or "")[:1000], str(candidate.get("license_name") or "")[:200],
-                                licence_url, float(candidate.get("duration_seconds") or 0),
-                                "Automatic source screening: CC0/Public Domain label and creator metadata found. Duration checked from source metadata; audio, privacy and embedded third-party rights are not independently verified.",
-                                "Automatically admitted by Fully Automated mode after conservative source-licence screening."
+                                str(candidate.get("creator") or "Unknown creator")[:1000], str(candidate.get("license_name") or "")[:200],
+                                licence_url, duration,
+                                "Automatic admission based on source licence metadata permitting reuse. Actual media duration is independently checked before R2 storage; embedded third-party content remains source-dependent.",
+                                "Automatically admitted by source-licence screening; no manual per-video approval required."
                             ).run()
                     # Retry on the next scheduler tick if all providers failed.
                     if successful_searches:
@@ -1246,11 +1245,13 @@ class Default(WorkerEntrypoint):
                          AND license_url IS NOT NULL AND license_url != ''
                          AND (lower(license_name) LIKE '%cc0%'
                            OR lower(license_name) LIKE '%public domain%'
-                           OR lower(license_url) LIKE '%creativecommons.org/publicdomain/zero%'
-                           OR lower(license_url) LIKE '%creativecommons.org/publicdomain/mark%')"""
+                           OR lower(license_name) LIKE '%creative commons%'
+                           OR lower(license_url) LIKE '%creativecommons.org/licenses/by%'
+                           OR lower(license_url) LIKE '%creativecommons.org/publicdomain/%'
+                           OR lower(license_name) LIKE '%pixabay content license%')"""
                 ).bind(item_id).first()
                 if not approved:
-                    return _json({"error": "Storage test accepts approved CC0/Public Domain sources only."}, 403)
+                    return _json({"error": "Storage accepts approved sources with a recognised reuse-permitting licence only."}, 403)
                 existing = await db.prepare("SELECT id, object_key, file_size, sha256, status FROM video_assets WHERE review_item_id = ?").bind(item_id).first()
                 if existing and existing.get("status") in ("stored_only", "ready", "publishing", "uploaded"):
                     return _json({"stored": True, "already_stored": True, "storage_only": True, "asset": existing})
@@ -1314,10 +1315,9 @@ class Default(WorkerEntrypoint):
             if not expected or not hmac.compare_digest(supplied, expected):
                 return _json({"error": "Invalid production agent token."}, 401)
             try:
-                # Auto-admit pending candidates only when they are in a funny category,
-                # explicitly marked CC0/Public Domain, have a direct media URL and
-                # source duration strictly below 60 seconds. The producer still probes
-                # the downloaded bytes before any R2 write.
+                # Auto-admit pending candidates with a recognised reuse-permitting licence,
+                # a funny category, direct media URL and source duration under 60 seconds.
+                # The producer independently probes downloaded bytes before any R2 write.
                 category_keys = list(FUNNY_CATEGORIES.keys())
                 category_slots = ",".join(["?"] * len(category_keys))
                 promoted = await db.prepare(
@@ -1334,8 +1334,10 @@ class Default(WorkerEntrypoint):
                           AND license_url IS NOT NULL AND license_url != ''
                           AND (lower(coalesce(license_name,'')) LIKE '%cc0%'
                             OR lower(coalesce(license_name,'')) LIKE '%public domain%'
-                            OR lower(coalesce(license_url,'')) LIKE '%creativecommons.org/publicdomain/zero%'
-                            OR lower(coalesce(license_url,'')) LIKE '%creativecommons.org/publicdomain/mark%')"""
+                            OR lower(coalesce(license_name,'')) LIKE '%creative commons%'
+                            OR lower(coalesce(license_url,'')) LIKE '%creativecommons.org/licenses/by%'
+                            OR lower(coalesce(license_url,'')) LIKE '%creativecommons.org/publicdomain/%'
+                            OR lower(coalesce(license_name,'')) LIKE '%pixabay content license%')"""
                 ).bind(*category_keys).run()
                 if getattr(promoted, "meta", None):
                     print("warehouse_auto_admission_changes", promoted.meta.get("changes", 0))
@@ -1369,8 +1371,10 @@ class Default(WorkerEntrypoint):
                          AND r.license_url IS NOT NULL AND r.license_url != ''
                          AND (lower(r.license_name) LIKE '%cc0%'
                            OR lower(r.license_name) LIKE '%public domain%'
-                           OR lower(r.license_url) LIKE '%creativecommons.org/publicdomain/zero%'
-                           OR lower(r.license_url) LIKE '%creativecommons.org/publicdomain/mark%')
+                           OR lower(r.license_name) LIKE '%creative commons%'
+                           OR lower(r.license_url) LIKE '%creativecommons.org/licenses/by%'
+                           OR lower(r.license_url) LIKE '%creativecommons.org/publicdomain/%'
+                           OR lower(r.license_name) LIKE '%pixabay content license%')
                          AND r.media_url IS NOT NULL AND r.media_url != ''
                          AND r.duration_seconds > 0 AND r.duration_seconds < 60
                          AND r.source_url NOT LIKE '%youtube.com/%'
@@ -2207,12 +2211,7 @@ class Default(WorkerEntrypoint):
                             return _json({"error": "Licence URL must point to an approved licence/source domain"}, 400)
                     duration = _duration_seconds(item.get("duration_seconds"))
                     rights_text = (license_name + " " + license_url).lower()
-                    explicit_reuse = (
-                        license_status == "eligible_for_human_review"
-                        and ("cc0" in rights_text or "public domain" in rights_text
-                             or "creativecommons.org/publicdomain/zero" in rights_text
-                             or "creativecommons.org/publicdomain/mark" in rights_text)
-                    )
+                    explicit_reuse = (license_status == "eligible_for_human_review" and bool(license_url))
                     auto_store_eligible = (
                         explicit_reuse and 0 < duration < 60 and category in FUNNY_CATEGORIES
                     )
@@ -2227,7 +2226,7 @@ class Default(WorkerEntrypoint):
                         title, category, source_url, media_url,
                         str(item.get("mime_type", ""))[:100], str(item.get("creator", ""))[:1000],
                         license_name, license_url, duration, license_status,
-                        license_reason + " Automatic admission is limited to explicit CC0/Public Domain labels; actual media duration is independently checked before R2 storage.",
+                        license_reason + " Automatic admission is limited to source licences identified as permitting reuse; actual media duration is independently checked before R2 storage.",
                         review_status, reviewer, reviewer_notes,
                     ]
                     await db.prepare(
