@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS review_items (
   creator TEXT,
   license_name TEXT,
   license_url TEXT,
+  duration_seconds REAL,
   rights_status TEXT NOT NULL DEFAULT 'rejected',
   rights_notes TEXT NOT NULL DEFAULT '',
   audio_rights_verified INTEGER NOT NULL DEFAULT 0,
