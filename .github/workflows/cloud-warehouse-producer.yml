@@ -1,0 +1,45 @@
+name: REELBOT Cloud Video Warehouse Producer
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/cloud_warehouse_producer.py"
+      - "scripts/cloud_youtube_publisher.py"
+      - ".github/workflows/cloud-warehouse-producer.yml"
+      - "cloudflare/worker.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reelbot-cloud-warehouse-producer
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install FFmpeg and cloud dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          pip install requests google-api-python-client google-auth
+      - name: Render and store approved Shorts in R2
+        env:
+          REELBOT_CLOUD_URL: ${{ secrets.REELBOT_CLOUD_URL }}
+          REELBOT_AGENT_TOKEN: ${{ secrets.REELBOT_AGENT_TOKEN }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+        run: python scripts/cloud_warehouse_producer.py
