@@ -1213,7 +1213,13 @@ class Default(WorkerEntrypoint):
                          AND r.media_url IS NOT NULL AND r.media_url != ''
                          AND r.source_url NOT LIKE '%youtube.com/%'
                          AND r.source_url NOT LIKE '%youtu.be/%'
-                         AND NOT EXISTS (SELECT 1 FROM cloud_publish_jobs j WHERE j.review_item_id = r.id)
+                         AND NOT EXISTS (
+                             SELECT 1 FROM cloud_publish_jobs j
+                             WHERE j.review_item_id = r.id
+                               AND j.status IN ('uploading', 'uploaded')
+                         )
+                         AND (SELECT COUNT(*) FROM cloud_publish_jobs failed
+                              WHERE failed.review_item_id = r.id AND failed.status = 'failed') < 3
                        ORDER BY r.reviewed_at ASC LIMIT 1"""
                 ).first()
                 if not item:
@@ -1229,7 +1235,7 @@ class Default(WorkerEntrypoint):
                     ])
                 except Exception:
                     return _json({"claimed": False, "reason": "already_claimed"})
-                job = await db.prepare("SELECT id FROM cloud_publish_jobs WHERE review_item_id = ?").bind(item["id"]).first()
+                job = await db.prepare("SELECT id FROM cloud_publish_jobs WHERE review_item_id = ? ORDER BY id DESC LIMIT 1").bind(item["id"]).first()
                 return _json({"claimed": True, "job_id": job["id"], "item": item}, 200, {"Cache-Control": "no-store"})
 
             if path == "/api/cloud-publisher/complete":
@@ -1256,8 +1262,11 @@ class Default(WorkerEntrypoint):
                     now = int(time.time())
                     if status == "uploaded":
                         video_id = str(body.get("video_id", "")).strip()
+                        privacy_status = str(body.get("privacy_status", "")).strip().lower()
                         if not video_id or len(video_id) > 80:
                             return _json({"error": "A valid YouTube video ID is required."}, 400)
+                        if privacy_status != "public":
+                            return _json({"error": "YouTube public visibility must be verified before completing this job."}, 409)
                         title = str(body.get("title") or job["title"] or "Untitled Short")[:100]
                         category = str(body.get("category_key") or job["category"] or "uncategorized")[:80]
                         video_url = "https://www.youtube.com/watch?v=" + quote(video_id, safe="")
