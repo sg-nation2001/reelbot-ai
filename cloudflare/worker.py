@@ -908,7 +908,7 @@ class Default(WorkerEntrypoint):
                                     audio_rights_verified, third_party_rights_verified,
                                     review_status, reviewer, reviewer_notes, reviewed_at)
                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'eligible_for_human_review', ?,
-                                           0, 0, 'auto_approved', 'automatic_screen',
+                                           0, 0, 'approved', 'automatic_screen',
                                            ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"""
                             ).bind(
                                 str(candidate.get("title") or "Public-domain Short")[:500], key,
@@ -1260,17 +1260,19 @@ class Default(WorkerEntrypoint):
                     """SELECT r.id, r.title, r.category, r.source_url, r.media_url, r.mime_type,
                               r.creator, r.license_name, r.license_url, r.attribution_text
                        FROM review_items r
-                       WHERE r.review_status IN ('approved', 'auto_approved')
+                       WHERE r.review_status = 'approved'
                          AND r.rights_status = 'eligible_for_human_review'
                          AND (
-                              (r.review_status = 'approved' AND r.audio_rights_verified = 1 AND r.third_party_rights_verified = 1)
-                              OR
-                              (r.review_status = 'auto_approved' AND (
+                              (r.reviewer = 'automatic_screen' AND (
                                   lower(r.license_name) LIKE '%cc0%'
                                   OR lower(r.license_name) LIKE '%public domain%'
                                   OR lower(r.license_url) LIKE '%creativecommons.org/publicdomain/zero%'
                                   OR lower(r.license_url) LIKE '%creativecommons.org/publicdomain/mark%'
                               ))
+                              OR
+                              (COALESCE(r.reviewer, '') != 'automatic_screen'
+                               AND r.audio_rights_verified = 1
+                               AND r.third_party_rights_verified = 1)
                          )
                          AND r.license_url IS NOT NULL AND r.license_url != ''
                          AND r.media_url IS NOT NULL AND r.media_url != ''
