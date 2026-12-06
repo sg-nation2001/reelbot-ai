@@ -10,6 +10,7 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - ".github/workflows/deploy-cloudflare.yml"
+      - ".github/workflows/cloud-warehouse-producer.yml"
   workflow_dispatch:
 
 permissions:
