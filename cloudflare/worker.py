@@ -1054,18 +1054,18 @@ class Default(WorkerEntrypoint):
                             await db.prepare(
                                 """INSERT OR IGNORE INTO review_items
                                    (title, category, source_url, media_url, mime_type, creator,
-                                    license_name, license_url, rights_status, rights_notes,
+                                    license_name, license_url, duration_seconds, rights_status, rights_notes,
                                     audio_rights_verified, third_party_rights_verified,
                                     review_status, reviewer, reviewer_notes, reviewed_at)
-                                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'eligible_for_human_review', ?,
+                                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'eligible_for_human_review', ?,
                                            0, 0, 'approved', 'automatic_screen',
                                            ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"""
                             ).bind(
                                 str(candidate.get("title") or "Public-domain Short")[:500], key,
                                 source_url, media_url, str(candidate.get("mime_type") or "video/mp4")[:100],
                                 str(candidate.get("creator") or "")[:1000], str(candidate.get("license_name") or "")[:200],
-                                licence_url,
-                                "Automatic source screening: CC0/Public Domain label and creator metadata found. Audio, privacy and embedded third-party rights are not independently verified.",
+                                licence_url, float(candidate.get("duration_seconds") or 0),
+                                "Automatic source screening: CC0/Public Domain label and creator metadata found. Duration checked from source metadata; audio, privacy and embedded third-party rights are not independently verified.",
                                 "Automatically admitted by Fully Automated mode after conservative source-licence screening."
                             ).run()
                     # Retry on the next scheduler tick if all providers failed.
@@ -1414,7 +1414,8 @@ class Default(WorkerEntrypoint):
                     return _json({"claimed": False, "reason": "no_due_slot"})
                 item = await db.prepare(
                     """SELECT r.id, r.title, r.category, r.source_url, r.media_url, r.mime_type,
-                              r.creator, r.license_name, r.license_url, r.attribution_text
+                              r.creator, r.license_name, r.license_url, r.attribution_text,
+                              r.duration_seconds
                        FROM review_items r
                        WHERE r.review_status = 'approved'
                          AND r.rights_status = 'eligible_for_human_review'
@@ -1432,6 +1433,7 @@ class Default(WorkerEntrypoint):
                          )
                          AND r.license_url IS NOT NULL AND r.license_url != ''
                          AND r.media_url IS NOT NULL AND r.media_url != ''
+                         AND r.duration_seconds > 0 AND r.duration_seconds < 60
                          AND r.source_url NOT LIKE '%youtube.com/%'
                          AND r.source_url NOT LIKE '%youtu.be/%'
                          AND NOT EXISTS (
