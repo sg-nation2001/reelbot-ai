@@ -131,8 +131,21 @@ def main():
                 with tempfile.TemporaryDirectory(prefix="reelbot-storage-test-") as td:
                     source = Path(td) / ("original" + suffix)
                     size = download(media_url, source)
-                    if size <= 1024 or size > 90 * 1024 * 1024:
-                        raise ValueError("Original video must be between 1 KB and 90 MB.")
+                    if size <= 1024:
+                        quarantined = requests.post(
+                            CLOUD_URL + "/api/warehouse/reject-invalid",
+                            json={"item_id": item_id, "reason": f"Downloaded payload was only {size} bytes; not a valid video file."},
+                            headers={**HEADERS, "Content-Type": "application/json"},
+                            timeout=(10, 30),
+                        )
+                        quarantined.raise_for_status()
+                        if not quarantined.json().get("rejected"):
+                            raise RuntimeError("Invalid media candidate was not confirmed quarantined.")
+                        failed += 1
+                        print(f"INVALID_MEDIA_QUARANTINED item={item_id}: {size} bytes; moving to next candidate.")
+                        continue
+                    if size > 90 * 1024 * 1024:
+                        raise ValueError("Original video exceeds the 90 MB warehouse limit.")
                     duration, width, height = probe(source)
                     # Final guard immediately before any R2 write.
                     if not (0 < duration < 60):
@@ -187,9 +200,12 @@ def main():
         except Exception as exc:
             print(f"DISCOVERY_REPLENISHMENT_FAILED: {type(exc).__name__}: {str(exc)[:240]}")
         return 0
-    if failed:
-        print(f"WAREHOUSE_INCOMPLETE: {100-final_count} slots remain; {failed} candidate(s) failed. The next scheduled run will retry.")
+    if failed and stored == 0:
+        print(f"WAREHOUSE_INCOMPLETE: {100-final_count} slots remain; {failed} candidate(s) failed and no new object was stored. The next scheduled run will retry.")
         return 3
+    if failed and stored > 0:
+        print(f"WAREHOUSE_PARTIAL_PROGRESS: {stored} new object(s) were confirmed in R2; {failed} invalid/failed candidate(s) were skipped. Continue on the next scheduled run.")
+        return 0
     print(f"WAREHOUSE_INCOMPLETE: {100-final_count} slots remain. Rejected overlength files: {rejected_long}.")
     return 0
 
