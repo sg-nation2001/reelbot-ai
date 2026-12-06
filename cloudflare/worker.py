@@ -278,20 +278,17 @@ async def _search_commons(terms, limit):
     params = {
         "action": "query", "format": "json", "generator": "search",
         "gsrsearch": "filetype:video " + terms, "gsrnamespace": 6,
-        "gsrlimit": max(1, min(limit, 10)), "prop": "imageinfo",
+        "gsrlimit": max(1, min(limit, 20)), "prop": "imageinfo",
         # MediaWiki returns video duration in imageinfo when dimensions is requested.
         "iiprop": "url|mime|size|dimensions|extmetadata",
     }
     # Cloudflare Python Workers fetch accepts request options as keyword
     # arguments. Passing a JS-style init dictionary as a positional argument
     # raises TypeError for every category and silently empties discovery.
-    response = await fetch(
+    payload = await _fetch_json_retry(
         API + "?" + urlencode(params),
         headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
     )
-    if not response.ok:
-        raise RuntimeError("Wikimedia returned HTTP " + str(response.status))
-    payload = await response.json()
     pages = (payload.get("query") or {}).get("pages") or {}
     items = []
     for page in pages.values():
@@ -1015,10 +1012,20 @@ class Default(WorkerEntrypoint):
                             ),
                             return_exceptions=True,
                         )
+                        provider_successes = 0
                         candidates = []
-                        for result in (commons_result, archive_result):
-                            if not isinstance(result, Exception):
-                                candidates.extend(result)
+                        errors = []
+                        for provider_name, result in (
+                            ("Wikimedia Commons", commons_result),
+                            ("Internet Archive", archive_result),
+                        ):
+                            if isinstance(result, Exception):
+                                errors.append(provider_name + ": " + str(result)[:180])
+                                continue
+                            provider_successes += 1
+                            candidates.extend(result)
+                        if provider_successes == 0:
+                            raise RuntimeError("All discovery providers failed for " + key + ": " + " | ".join(errors))
                         return candidates
 
                     batches = await asyncio.gather(
