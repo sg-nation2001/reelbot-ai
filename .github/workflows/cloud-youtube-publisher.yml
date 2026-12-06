@@ -39,3 +39,5 @@ jobs:
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
         run: python scripts/cloud_youtube_publisher.py
+
+# Trigger an immediate publisher cycle after the Cloudflare queue-recovery fix.
