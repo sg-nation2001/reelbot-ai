@@ -918,14 +918,21 @@ class Default(WorkerEntrypoint):
                 payload = {
                     "status": "ok",
                     "service": "reelbot-ai",
-                    "mode": "d1_metadata_review",
+                    "mode": "d1_metadata_review_with_external_publisher",
                     "discovery_enabled": True,
                     "review_queue_enabled": True,
                     "persistent_database": True,
+                    # Source media is streamed to the ephemeral GitHub Actions
+                    # runner; the Worker intentionally does not retain video files.
                     "media_storage": False,
-                    "authentication": bool(getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or ""),
-                    "publishing_enabled": False,
                     "storage_mode": "metadata_and_source_links_only",
+                    "authentication": bool(getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or ""),
+                    # This flag means the authenticated cloud-publisher API is
+                    # configured. YouTube OAuth secrets live in GitHub Actions
+                    # and are validated by the publisher workflow itself.
+                    "publishing_enabled": bool(str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "").strip()),
+                    "publisher_runtime": "github_actions",
+                    "publisher_schedule_minutes": 15,
                 }
                 return Response(json.dumps(payload), headers={"content-type": "application/json; charset=utf-8"})
             except Exception as exc:
