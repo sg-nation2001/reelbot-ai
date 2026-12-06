@@ -120,8 +120,14 @@ def main():
             try:
                 media_url = str(item["media_url"])
                 suffix = Path(urlparse(media_url).path).suffix.lower()
+                mime_hint = str(item.get("mime_type") or "").split(";", 1)[0].strip().lower()
+                mime_extensions = {
+                    "video/mp4": ".mp4", "video/webm": ".webm",
+                    "video/ogg": ".ogv", "video/quicktime": ".mov",
+                    "video/x-m4v": ".m4v",
+                }
                 if suffix not in (".mp4", ".webm", ".ogv", ".ogg", ".mov", ".m4v"):
-                    raise ValueError("Unsupported source video file extension.")
+                    suffix = mime_extensions.get(mime_hint, ".mp4")
                 with tempfile.TemporaryDirectory(prefix="reelbot-storage-test-") as td:
                     source = Path(td) / ("original" + suffix)
                     size = download(media_url, source)
