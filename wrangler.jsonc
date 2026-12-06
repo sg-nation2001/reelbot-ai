@@ -11,6 +11,12 @@
     "enabled": true
   },
   "account_id": "90933de645dd4cd801611c7d5c58f52e",
+  "r2_buckets": [
+    {
+      "binding": "VIDEO_BUCKET",
+      "bucket_name": "reelbot-video-warehouse"
+    }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
