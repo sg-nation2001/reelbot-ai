@@ -1044,11 +1044,6 @@ class Default(WorkerEntrypoint):
                                 candidates.extend(result)
                             if provider_ok:
                                 provider_successes += 1
-                            if isinstance(result, Exception):
-                                errors.append(provider_name + ": " + str(result)[:180])
-                                continue
-                            provider_successes += 1
-                            candidates.extend(result)
                         if provider_successes == 0:
                             raise RuntimeError("All discovery providers failed for " + key + ": " + " | ".join(errors))
                         return candidates
