@@ -89,6 +89,7 @@ async def _search_archive(query, limit):
             x for x in files
             if str(x.get("name", "")).lower().endswith((".mp4", ".webm", ".ogv", ".mov", ".m4v"))
             and 0 < int(x.get("size") or 0) <= 500 * 1024 * 1024
+            and 0 < float(x.get("length") or 0) < 60
         ]
         if not video_files:
             continue
@@ -98,7 +99,7 @@ async def _search_archive(query, limit):
         items.append({
             "title": " ".join(str(meta.get("title") or doc.get("title") or identifier).replace("+", " ").split())[:500],
             "source_url": "https://archive.org/details/" + quote(identifier, safe=""),
-            "media_url": media_url, "mime_type": "video/" + filename.rsplit(".", 1)[-1].lower(),
+            "media_url": media_url, "mime_type": "video/" + filename.rsplit(".", 1)[-1].lower(), "duration_seconds": float(video.get("length") or 0),
             "creator": str(meta.get("creator") or doc.get("creator") or ""),
             "license_name": (rights or license_url)[:200], "license_url": license_url,
             "rights_status": status,
@@ -118,6 +119,9 @@ async def _search_pixabay(query, limit, api_key):
     payload = await response.json()
     items = []
     for hit in payload.get("hits") or []:
+        duration = float(hit.get("duration") or 0)
+        if duration <= 0 or duration >= 60:
+            continue
         videos = hit.get("videos") or {}
         variant = videos.get("medium") or videos.get("small") or videos.get("tiny") or {}
         media_url = variant.get("url") or ""
@@ -126,7 +130,7 @@ async def _search_pixabay(query, limit, api_key):
         items.append({
             "title": str(hit.get("tags") or "Pixabay video")[:500],
             "source_url": str(hit.get("pageURL") or ""), "media_url": media_url,
-            "mime_type": "video/mp4", "creator": str(hit.get("user") or ""),
+            "mime_type": "video/mp4", "duration_seconds": duration, "creator": str(hit.get("user") or ""),
             "license_name": "Pixabay Content License",
             "license_url": "https://pixabay.com/service/license-summary/",
             "rights_status": "eligible_for_human_review",
