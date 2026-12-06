@@ -19,10 +19,33 @@ MAX_BYTES = 500 * 1024 * 1024
 ALLOWED = {"upload.wikimedia.org", "archive.org", "www.archive.org", "pixabay.com", "cdn.pixabay.com"}
 
 def api(path, payload=None):
-    r = requests.post(CLOUD_URL + path, json=payload or {},
-                      headers={"Authorization": "Bearer " + TOKEN}, timeout=45)
-    r.raise_for_status()
-    return r.json()
+    """Call the queue API with bounded retries for transient network/provider errors."""
+    last_error = None
+    for attempt in range(4):
+        try:
+            response = requests.post(
+                CLOUD_URL + path, json=payload or {},
+                headers={"Authorization": "Bearer " + TOKEN},
+                timeout=(10, 45),
+            )
+            if response.status_code not in (408, 425, 429) and response.status_code < 500:
+                response.raise_for_status()
+                return response.json()
+            last_error = RuntimeError(
+                "Queue API returned HTTP " + str(response.status_code)
+            )
+            retry_after = response.headers.get("Retry-After", "")
+            try:
+                delay = min(20.0, max(1.0, float(retry_after)))
+            except (TypeError, ValueError):
+                delay = min(8.0, 0.8 * (2 ** attempt))
+        except (requests.Timeout, requests.ConnectionError) as exc:
+            last_error = exc
+            delay = min(8.0, 0.8 * (2 ** attempt))
+        if attempt < 3:
+            print(f"Queue API transient failure; retry {attempt + 1}/3 in {delay:.1f}s: {last_error}", file=sys.stderr)
+            time.sleep(delay)
+    raise RuntimeError("Queue API failed after bounded retries: " + str(last_error)[:300])
 
 def download(url: str, destination: Path):
     parsed = urlparse(url)
@@ -148,7 +171,7 @@ def publish(item, path: Path):
     )
     response = None
     while response is None:
-        status, response = request.next_chunk()
+        status, response = request.next_chunk(num_retries=5)
         if status:
             print(f"YouTube upload: {int(status.progress() * 100)}%")
 
