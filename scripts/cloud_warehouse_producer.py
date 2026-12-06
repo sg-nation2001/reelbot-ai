@@ -35,7 +35,9 @@ def main():
     payload = response.json()
     candidates = payload.get("items") or []
     ready = int(payload.get("ready_count") or 0)
+    diagnostics = payload.get("diagnostics") or {}
     print(f"Warehouse: {ready}/20 ready; {len(candidates)} candidate(s) available.")
+    print("Eligibility diagnostics: " + json.dumps(diagnostics, sort_keys=True))
     stored = 0
     for item in candidates:
         if ready + stored >= 20:
