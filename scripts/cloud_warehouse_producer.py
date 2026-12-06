@@ -1,14 +1,17 @@
-"""Fill the private R2 warehouse with rendered, owner-approved Shorts."""
+"""Download and store original, under-60-second CC0/Public Domain videos in R2.
+Storage-only test: no rendering and no YouTube publishing.
+"""
 from __future__ import annotations
 import hashlib
 import json
-import os
+import mimetypes
 import subprocess
 import tempfile
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
-from cloud_youtube_publisher import CLOUD_URL, TOKEN, download, render_short, verify_short
+from cloud_youtube_publisher import CLOUD_URL, TOKEN, download
 
 HEADERS = {"Authorization": "Bearer " + TOKEN}
 
@@ -19,15 +22,13 @@ def probe(path: Path):
         capture_output=True, text=True, timeout=45,
     )
     if result.returncode:
-        raise ValueError("Could not inspect rendered MP4.")
+        raise ValueError("Downloaded media is not a readable video.")
     data = json.loads(result.stdout)
     duration = float((data.get("format") or {}).get("duration") or 0)
     video = next((x for x in data.get("streams", []) if x.get("codec_type") == "video"), None)
-    if not video or int(video.get("width") or 0) != 1080 or int(video.get("height") or 0) != 1920:
-        raise ValueError("Rendered file is not 1080x1920.")
-    if duration <= 0 or duration >= 60:
-        raise ValueError("Rendered file is not a valid Short under 60 seconds.")
-    return duration, int(video["width"]), int(video["height"])
+    if not video or duration <= 0 or duration >= 60:
+        raise ValueError("Downloaded source is not a valid video under 60 seconds.")
+    return duration, int(video.get("width") or 0), int(video.get("height") or 0)
 
 def main():
     response = requests.get(CLOUD_URL + "/api/warehouse/candidates", headers=HEADERS, timeout=(10, 45))
@@ -35,57 +36,52 @@ def main():
     payload = response.json()
     candidates = payload.get("items") or []
     ready = int(payload.get("ready_count") or 0)
-    diagnostics = payload.get("diagnostics") or {}
-    print(f"Warehouse: {ready}/20 ready; {len(candidates)} candidate(s) available.")
-    print("Eligibility diagnostics: " + json.dumps(diagnostics, sort_keys=True))
+    print(f"R2 warehouse: {ready}/20 stored; {len(candidates)} storage candidate(s).")
+    print("Eligibility diagnostics: " + json.dumps(payload.get("diagnostics") or {}, sort_keys=True))
     stored = 0
     for item in candidates:
         if ready + stored >= 20:
             break
         item_id = int(item["id"])
         try:
-            with tempfile.TemporaryDirectory(prefix="reelbot-warehouse-") as td:
-                source = Path(td) / "source.mp4"
-                output = Path(td) / "prepared-short.mp4"
-                size = download(item["media_url"], source)
-                verify_short(source)
-                render_short(source, output)
-                duration, width, height = probe(output)
-                if output.stat().st_size > 90 * 1024 * 1024:
-                    raise ValueError("Rendered file exceeds the 90 MB Worker upload limit.")
-                digest = hashlib.sha256(output.read_bytes()).hexdigest()
+            media_url = str(item["media_url"])
+            suffix = Path(urlparse(media_url).path).suffix.lower()
+            if suffix not in (".mp4", ".webm", ".ogv", ".ogg", ".mov", ".m4v"):
+                raise ValueError("Unsupported source video file extension.")
+            with tempfile.TemporaryDirectory(prefix="reelbot-storage-test-") as td:
+                source = Path(td) / ("original" + suffix)
+                size = download(media_url, source)
+                if size <= 1024 or size > 90 * 1024 * 1024:
+                    raise ValueError("Original video must be between 1 KB and 90 MB.")
+                duration, width, height = probe(source)
+                digest = hashlib.sha256(source.read_bytes()).hexdigest()
+                mime = item.get("mime_type") or mimetypes.guess_type(source.name)[0] or "application/octet-stream"
                 headers = {
-                    **HEADERS,
-                    "Content-Type": "video/mp4",
-                    "Content-Length": str(output.stat().st_size),
+                    **HEADERS, "Content-Type": mime, "Content-Length": str(size),
                     "X-Review-Item-ID": str(item_id),
-                    "X-Video-Title": str(item.get("title") or "comyMAN Short")[:200],
+                    "X-Video-Title": str(item.get("title") or "REELBOT storage test")[:200],
                     "X-Video-Category": str(item.get("category") or "uncategorized")[:80],
-                    "X-Content-SHA256": digest,
-                    "X-Duration-Seconds": str(duration),
-                    "X-Video-Width": str(width),
-                    "X-Video-Height": str(height),
+                    "X-Content-SHA256": digest, "X-Duration-Seconds": str(duration),
+                    "X-Video-Width": str(width), "X-Video-Height": str(height),
+                    "X-Video-Extension": suffix.lstrip("."),
                 }
-                with output.open("rb") as stream:
-                    saved = requests.post(
-                        CLOUD_URL + "/api/warehouse/store", data=stream,
-                        headers=headers, timeout=(20, 300),
-                    )
+                with source.open("rb") as stream:
+                    saved = requests.post(CLOUD_URL + "/api/warehouse/store", data=stream,
+                                          headers=headers, timeout=(20, 300))
                 saved.raise_for_status()
                 result = saved.json()
                 if not result.get("stored"):
-                    raise RuntimeError("Worker did not confirm R2 storage.")
-                print(f"Stored verified MP4 for review item {item_id}: {output.stat().st_size} bytes; sha256={digest}; source={size} bytes.")
+                    raise RuntimeError("R2 did not confirm storage.")
+                print(f"R2 STORED original item {item_id}: {size} bytes, {duration:.2f}s, sha256={digest}")
                 stored += 1
         except Exception as exc:
-            print(f"Warehouse preparation failed for review item {item_id}: {str(exc)[:300]}")
-    print(f"Warehouse producer finished: {stored} newly stored; target capacity 20.")
+            print(f"Storage test failed for item {item_id}: {str(exc)[:300]}")
+    print(f"Storage test complete: {stored} new original file(s); target 20.")
     if ready + stored < 20 and not candidates:
-        print("WAREHOUSE_WAITING_FOR_ELIGIBLE_SOURCE: no source currently satisfies owner approval, licence, audio-rights, third-party-rights, media URL and under-60-second checks.")
-        print("This is not a successful fill. The scheduled five-minute run will retry after discovery/review data changes.")
+        print("WAITING_FOR_CC0_PUBLIC_DOMAIN_SOURCE: no approved, under-60-second CC0/Public Domain source is currently available.")
         return 2
     if stored == 0 and candidates:
-        print("WAREHOUSE_RETRY_REQUIRED: candidates existed but none could be rendered and stored; inspect per-item errors above.")
+        print("STORAGE_RETRY_REQUIRED: candidates were found but no original file was confirmed in R2.")
         return 3
     return 0
 
