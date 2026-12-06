@@ -62,6 +62,29 @@ def _license(name):
     return "rejected", "Licence label is unknown or not on the strict allowlist."
 
 
+def _duration_seconds(value):
+    """Parse duration metadata conservatively; unknown values are rejected."""
+    if value is None or value == "":
+        return 0.0
+    try:
+        number = float(value)
+        if number > 0:
+            return number
+    except (TypeError, ValueError):
+        pass
+    raw = str(value).strip()
+    parts = raw.split(":")
+    try:
+        if len(parts) in (2, 3):
+            total = 0.0
+            for part in parts:
+                total = total * 60 + float(part)
+            return total if total > 0 else 0.0
+    except (TypeError, ValueError):
+        pass
+    return 0.0
+
+
 async def _search_archive(query, limit):
     params = {"q": query, "fl[]": ["identifier", "title", "creator", "licenseurl", "rights"], "rows": max(1, min(limit, 5)), "page": 1, "output": "json"}
     response = await fetch("https://archive.org/advancedsearch.php?" + urlencode(params, doseq=True), headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
@@ -89,17 +112,18 @@ async def _search_archive(query, limit):
             x for x in files
             if str(x.get("name", "")).lower().endswith((".mp4", ".webm", ".ogv", ".mov", ".m4v"))
             and 0 < int(x.get("size") or 0) <= 500 * 1024 * 1024
-            and 0 < float(x.get("length") or 0) < 60
+            and 0 < _duration_seconds(x.get("length") or x.get("duration")) < 60
         ]
         if not video_files:
             continue
         video = min(video_files, key=lambda x: int(x.get("size") or 0))
+        duration_seconds = _duration_seconds(video.get("length") or video.get("duration"))
         filename = str(video.get("name") or "")
         media_url = "https://archive.org/download/" + quote(identifier, safe="") + "/" + quote(filename, safe="/")
         items.append({
             "title": " ".join(str(meta.get("title") or doc.get("title") or identifier).replace("+", " ").split())[:500],
             "source_url": "https://archive.org/details/" + quote(identifier, safe=""),
-            "media_url": media_url, "mime_type": "video/" + filename.rsplit(".", 1)[-1].lower(), "duration_seconds": float(video.get("length") or 0),
+            "media_url": media_url, "mime_type": "video/" + filename.rsplit(".", 1)[-1].lower(), "duration_seconds": duration_seconds,
             "creator": str(meta.get("creator") or doc.get("creator") or ""),
             "license_name": (rights or license_url)[:200], "license_url": license_url,
             "rights_status": status,
@@ -199,7 +223,8 @@ async def _search_commons(terms, limit):
         "action": "query", "format": "json", "generator": "search",
         "gsrsearch": "filetype:video " + terms, "gsrnamespace": 6,
         "gsrlimit": max(1, min(limit, 10)), "prop": "imageinfo",
-        "iiprop": "url|mime|size|extmetadata",
+        # MediaWiki returns video duration in imageinfo when dimensions is requested.
+        "iiprop": "url|mime|size|dimensions|extmetadata",
     }
     # Cloudflare Python Workers fetch accepts request options as keyword
     # arguments. Passing a JS-style init dictionary as a positional argument
@@ -226,6 +251,10 @@ async def _search_commons(terms, limit):
         source_size = int(info.get("size") or 0)
         if source_size <= 0 or source_size > 500 * 1024 * 1024:
             continue
+        duration_seconds = _duration_seconds(info.get("duration"))
+        # Never guess from file size or title: missing duration is not eligible.
+        if duration_seconds <= 0 or duration_seconds >= 60:
+            continue
         metadata = info.get("extmetadata") or {}
         source_url = info.get("descriptionurl") or ""
         license_name = _value(metadata, "LicenseShortName")
@@ -236,6 +265,7 @@ async def _search_commons(terms, limit):
             "source_url": source_url,
             "media_url": media_url,
             "mime_type": info.get("mime"),
+            "duration_seconds": duration_seconds,
             "creator": _value(metadata, "Artist"),
             "license_name": license_name,
             "license_url": license_url,
@@ -936,11 +966,11 @@ class Default(WorkerEntrypoint):
                         return candidates
 
                     batches = await asyncio.gather(
-                        *[discover_category(key) for key in selected[:4]],
+                        *[discover_category(key) for key in selected],
                         return_exceptions=True,
                     )
                     successful_searches = 0
-                    for key, batch in zip(selected[:4], batches):
+                    for key, batch in zip(selected, batches):
                         if isinstance(batch, Exception):
                             continue
                         successful_searches += 1
