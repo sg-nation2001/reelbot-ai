@@ -15,7 +15,7 @@ TOKEN = os.environ["REELBOT_AGENT_TOKEN"]
 CLIENT_ID = os.environ["YOUTUBE_CLIENT_ID"]
 CLIENT_SECRET = os.environ["YOUTUBE_CLIENT_SECRET"]
 REFRESH_TOKEN = os.environ["YOUTUBE_REFRESH_TOKEN"]
-MAX_BYTES = 100 * 1024 * 1024
+MAX_BYTES = 500 * 1024 * 1024
 ALLOWED = {"upload.wikimedia.org", "archive.org", "www.archive.org", "pixabay.com", "cdn.pixabay.com"}
 
 def api(path, payload=None):
@@ -180,6 +180,9 @@ def main():
                 print(f"Run complete: {uploaded} public upload(s); stopping: {reason}")
                 return 0
             print("No due approved video is ready:", reason)
+            if reason == "no_approved_video":
+                print("ERROR: Due schedule slot exists, but no publishable source is queued.", file=sys.stderr)
+                return 2
             return 0
 
         job_id = int(claim["job_id"])
