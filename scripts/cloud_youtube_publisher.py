@@ -59,7 +59,7 @@ def download(url: str, destination: Path):
         length = int(response.headers.get("Content-Length") or 0)
         if length > MAX_BYTES:
             response.close()
-            raise ValueError("Video exceeds the 100 MB cloud upload limit.")
+            raise ValueError("Video exceeds the 500 MB cloud upload limit.")
         try:
             with destination.open("wb") as f:
                 for chunk in response.iter_content(1024 * 1024):
@@ -67,7 +67,7 @@ def download(url: str, destination: Path):
                         continue
                     total += len(chunk)
                     if total > MAX_BYTES:
-                        raise ValueError("Video exceeded the 100 MB cloud upload limit.")
+                        raise ValueError("Video exceeded the 500 MB cloud upload limit.")
                     f.write(chunk)
         finally:
             response.close()
