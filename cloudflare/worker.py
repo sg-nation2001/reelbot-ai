@@ -1872,6 +1872,48 @@ class Default(WorkerEntrypoint):
                 except Exception as exc:
                     return _json({"error": "Invalid heartbeat payload: " + str(exc)[:200]}, 400)
 
+            if path == "/api/cloudflare/usage":
+                if not _same_origin(request):
+                    return _json({"error": "Invalid request origin"}, 403)
+                if not (getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "") or not await _owner_session(request, db):
+                    return _json({"error": "Please sign in with the REELBOT owner password."}, 401)
+                if method != "GET":
+                    return _json({"error": "Method not allowed."}, 405)
+                api_token = str(getattr(self.env, "CLOUDFLARE_API_TOKEN", "") or "").strip()
+                account_id = str(getattr(self.env, "CLOUDFLARE_ACCOUNT_ID", "") or "90933de645dd4cd801611c7d5c58f52e").strip()
+                if not api_token:
+                    return _json({"error": "Cloudflare usage API is not configured. Deploy the CLOUDFLARE_API_TOKEN Worker secret with Account R2 Storage Read permission."}, 503)
+                try:
+                    response = await fetch(
+                        "https://api.cloudflare.com/client/v4/accounts/" + account_id + "/r2/metrics",
+                        headers={"Authorization": "Bearer " + api_token, "Accept": "application/json"}
+                    )
+                    if not response.ok:
+                        return _json({"error": "Cloudflare R2 metrics API returned HTTP " + str(response.status) + ". Check token permissions."}, 502)
+                    payload = await response.json()
+                    if not payload.get("success"):
+                        errors = payload.get("errors") or []
+                        detail = str((errors[0] or {}).get("message") or "Cloudflare rejected the metrics request.")[:180] if errors else "Cloudflare rejected the metrics request."
+                        return _json({"error": detail}, 502)
+                    result = payload.get("result") or {}
+                    used_bytes = 0
+                    objects = 0
+                    for storage_class in ("standard", "infrequentAccess"):
+                        group = result.get(storage_class) or {}
+                        for state in ("published", "uploaded"):
+                            metrics = group.get(state) or {}
+                            used_bytes += int(metrics.get("payloadSize") or 0) + int(metrics.get("metadataSize") or 0)
+                            objects += int(metrics.get("objects") or 0)
+                    free_allowance = 10 * 1024 * 1024 * 1024
+                    return _json({
+                        "used_bytes": used_bytes, "objects": objects,
+                        "free_allowance_bytes": free_allowance,
+                        "source": "Cloudflare R2 account metrics",
+                        "note": "Account-wide R2 metrics can lag recent writes; allowance is the standard free-tier 10 GB-month."
+                    }, 200, {"Cache-Control": "private, no-store"})
+                except Exception as exc:
+                    return _json({"error": "Could not load Cloudflare R2 metrics: " + str(exc)[:180]}, 502)
+
             if path == "/api/automation/monitoring":
                 if not _same_origin(request):
                     return _json({"error": "Invalid request origin"}, 403)
