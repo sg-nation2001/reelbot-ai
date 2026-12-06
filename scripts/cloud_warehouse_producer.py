@@ -58,17 +58,22 @@ def replenish_review_queue():
         rights_text = (license_name + " " + license_url).lower()
         duration = float(item.get("duration_seconds") or 0)
         provider = str(item.get("provider") or "").lower()
-        is_cc0_pd = ("cc0" in rights_text or "public domain" in rights_text
-                     or "creativecommons.org/publicdomain/zero" in rights_text
-                     or "creativecommons.org/publicdomain/mark" in rights_text)
+        licence_allows_reuse = (
+            "cc0" in rights_text or "public domain" in rights_text
+            or "creativecommons.org/publicdomain/" in rights_text
+            or "creativecommons.org/licenses/by" in rights_text
+            or "creative commons" in rights_text
+            or "pixabay content license" in rights_text
+        )
         if (not source_url or source_url in seen or not media_url or duration <= 0 or duration >= 60
-                or not is_cc0_pd or provider == "youtube"):
+                or not licence_allows_reuse or provider == "youtube"):
             skipped += 1
             continue
         seen.add(source_url)
         body = {
-            "title": item.get("title") or "Untitled open-licence video",
-            "category": item.get("category") or "uncategorized",
+            "title": item.get("title") or "Untitled reusable funny video",
+            "category": item.get("category") or "funny_human_moments",
+            "duration_seconds": duration,
             "source_url": source_url, "media_url": media_url,
             "mime_type": item.get("mime_type") or "video/mp4",
             "creator": item.get("creator") or "",
@@ -170,9 +175,9 @@ def main():
         try:
             added = replenish_review_queue()
             if added:
-                print(f"WAREHOUSE_AUTO_QUEUE_READY: {added} short funny CC0/Public Domain candidates were admitted automatically; the next producer run will store them after FFprobe confirms actual duration under 60 seconds.")
+                print(f"WAREHOUSE_AUTO_QUEUE_READY: {added} short reusable funny-video candidates were admitted automatically; the next producer run will store them after FFprobe confirms actual duration under 60 seconds.")
             else:
-                print("WAREHOUSE_WAITING_FOR_SOURCE: no new qualifying short funny CC0/Public Domain candidates found.")
+                print("WAREHOUSE_WAITING_FOR_SOURCE: no new qualifying short reusable funny-video candidates found.")
         except Exception as exc:
             print(f"DISCOVERY_REPLENISHMENT_FAILED: {type(exc).__name__}: {str(exc)[:240]}")
         return 0
