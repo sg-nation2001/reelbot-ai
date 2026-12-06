@@ -1648,8 +1648,9 @@ class Default(WorkerEntrypoint):
                 item = await db.prepare(
                     """SELECT r.id, r.title, r.category, r.source_url, r.media_url, r.mime_type,
                               r.creator, r.license_name, r.license_url, r.attribution_text,
-                              r.duration_seconds
+                              r.duration_seconds, a.id AS asset_id, a.sha256 AS asset_sha256
                        FROM review_items r
+                       JOIN video_assets a ON a.review_item_id = r.id AND a.status = 'ready'
                        WHERE r.review_status = 'approved'
                          AND r.rights_status = 'eligible_for_human_review'
                          AND (
@@ -1686,6 +1687,15 @@ class Default(WorkerEntrypoint):
                        ORDER BY r.reviewed_at ASC LIMIT 1"""
                 ).first()
                 if not item:
+                    prepared = await db.prepare(
+                        "SELECT COUNT(*) AS n FROM video_assets WHERE status = 'ready'"
+                    ).first()
+                    stored = await db.prepare(
+                        "SELECT COUNT(*) AS n FROM video_assets WHERE status = 'stored_only'"
+                    ).first()
+                    if int((stored or {}).get("n", 0)) > 0 and int((prepared or {}).get("n", 0)) == 0:
+                        return _json({"claimed": False, "reason": "no_prepared_warehouse_asset",
+                                      "message": "Original videos are stored, but none has been rendered and marked ready for publishing."})
                     return _json({"claimed": False, "reason": "no_approved_video"})
                 media = urlparse(str(item["media_url"]))
                 allowed_hosts = ("upload.wikimedia.org", "archive.org", "www.archive.org", "pixabay.com", "cdn.pixabay.com")
