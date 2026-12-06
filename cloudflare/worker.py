@@ -85,53 +85,109 @@ def _duration_seconds(value):
     return 0.0
 
 
+async def _fetch_json_retry(url, headers=None, retries=3):
+    """Retry transient provider failures; fail fast on permanent client errors."""
+    import asyncio
+    last_error = None
+    for attempt in range(max(1, min(int(retries), 4))):
+        try:
+            response = await fetch(
+                url,
+                headers=headers or {"Accept": "application/json", "User-Agent": USER_AGENT},
+            )
+            if response.ok:
+                return await response.json()
+            status = int(getattr(response, "status", 0) or 0)
+            message = "HTTP " + str(status)
+            if status != 429 and status < 500:
+                raise RuntimeError(message)
+            last_error = RuntimeError(message)
+        except Exception as exc:
+            last_error = exc
+            if isinstance(exc, RuntimeError) and str(exc).startswith("HTTP "):
+                raise
+        if attempt + 1 < retries:
+            await asyncio.sleep(0.4 * (attempt + 1))
+    raise RuntimeError("Provider request failed after retries: " + str(last_error)[:180])
+
+
 async def _search_archive(query, limit):
-    params = {"q": query, "fl[]": ["identifier", "title", "creator", "licenseurl", "rights"], "rows": max(1, min(limit, 5)), "page": 1, "output": "json"}
-    response = await fetch("https://archive.org/advancedsearch.php?" + urlencode(params, doseq=True), headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    if not response.ok:
-        raise RuntimeError("Internet Archive returned HTTP " + str(response.status))
-    payload = await response.json()
+    """Search a wider IA sample, inspect per-file duration, and reject unknowns."""
+    import asyncio
+    rows = max(8, min(int(limit or 12), 20))
+    params = {
+        "q": query,
+        "fl[]": ["identifier", "title", "creator", "licenseurl", "rights", "runtime", "mediatype"],
+        "rows": rows, "page": 1, "output": "json",
+    }
+    search_url = "https://archive.org/advancedsearch.php?" + urlencode(params, doseq=True)
+    payload = await _fetch_json_retry(search_url)
+
     docs = ((payload.get("response") or {}).get("docs") or [])
-    items = []
-    for doc in docs:
-        identifier = str(doc.get("identifier") or "")
+
+    def text_value(value):
+        if isinstance(value, list):
+            return ", ".join(str(x).strip() for x in value if str(x).strip())
+        return str(value or "").strip()
+
+    async def inspect_item(doc):
+        identifier = str(doc.get("identifier") or "").strip()
         if not identifier:
-            continue
-        detail = await fetch("https://archive.org/metadata/" + quote(identifier, safe=""), headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-        if not detail.ok:
-            continue
-        metadata = await detail.json()
+            return None
+        metadata = await _fetch_json_retry(
+            "https://archive.org/metadata/" + quote(identifier, safe=""),
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        )
         meta = metadata.get("metadata") or {}
-        rights = str(meta.get("rights") or doc.get("rights") or "")
-        license_url = str(meta.get("licenseurl") or doc.get("licenseurl") or "")
+        rights = text_value(meta.get("rights") or doc.get("rights"))
+        license_url = text_value(meta.get("licenseurl") or doc.get("licenseurl"))
         status, reason = _license(rights + " " + license_url)
         files = metadata.get("files") or []
-        # Prefer a directly downloadable video that fits the hosted publisher's
-        # source limit. Archive items often list oversized archival masters first.
-        video_files = [
-            x for x in files
-            if str(x.get("name", "")).lower().endswith((".mp4", ".webm", ".ogv", ".mov", ".m4v"))
-            and 0 < int(x.get("size") or 0) <= 500 * 1024 * 1024
-            and 0 < _duration_seconds(x.get("length") or x.get("duration")) < 60
-        ]
-        if not video_files:
-            continue
-        video = min(video_files, key=lambda x: int(x.get("size") or 0))
-        duration_seconds = _duration_seconds(video.get("length") or video.get("duration"))
-        filename = str(video.get("name") or "")
+        candidates = []
+        for file_info in files:
+            filename = str(file_info.get("name") or "")
+            if not filename.lower().endswith((".mp4", ".webm", ".ogv", ".mov", ".m4v")):
+                continue
+            try:
+                size = int(file_info.get("size") or 0)
+            except (TypeError, ValueError):
+                continue
+            if size <= 0 or size > 500 * 1024 * 1024:
+                continue
+            duration = _duration_seconds(
+                file_info.get("length") or file_info.get("duration")
+                or meta.get("runtime") or doc.get("runtime")
+            )
+            if duration <= 0 or duration >= 60:
+                continue
+            candidates.append((size, filename, duration))
+        if not candidates:
+            return None
+        size, filename, duration = min(candidates, key=lambda x: x[0])
+        creator = text_value(meta.get("creator") or doc.get("creator"))
+        if not creator or not license_url:
+            return None
         media_url = "https://archive.org/download/" + quote(identifier, safe="") + "/" + quote(filename, safe="/")
-        items.append({
-            "title": " ".join(str(meta.get("title") or doc.get("title") or identifier).replace("+", " ").split())[:500],
+        title = text_value(meta.get("title") or doc.get("title") or identifier)
+        return {
+            "title": " ".join(title.replace("+", " ").split())[:500],
             "source_url": "https://archive.org/details/" + quote(identifier, safe=""),
-            "media_url": media_url, "mime_type": "video/" + filename.rsplit(".", 1)[-1].lower(), "duration_seconds": duration_seconds,
-            "creator": str(meta.get("creator") or doc.get("creator") or ""),
-            "license_name": (rights or license_url)[:200], "license_url": license_url,
+            "media_url": media_url,
+            "mime_type": "video/" + filename.rsplit(".", 1)[-1].lower(),
+            "duration_seconds": duration, "source_size_bytes": size,
+            "creator": creator[:1000],
+            "license_name": rights[:200], "license_url": license_url,
             "rights_status": status,
-            "rights_notes": reason + " Internet Archive records are uploader supplied; verify item-level rights before reuse.",
+            "rights_notes": reason + " Internet Archive rights and runtime metadata are uploader-supplied; verify the exact item and embedded third-party rights.",
             "review_required": True, "download_enabled": False, "publish_enabled": False,
             "provider": "Internet Archive",
-        })
-    return items
+        }
+
+    inspected = await asyncio.gather(
+        *(inspect_item(doc) for doc in docs),
+        return_exceptions=True,
+    )
+    return [item for item in inspected if isinstance(item, dict)]
 
 async def _search_pixabay(query, limit, api_key):
     if not api_key:
@@ -955,7 +1011,7 @@ class Default(WorkerEntrypoint):
                             _search_commons(terms, 10),
                             _search_archive(
                                 'mediatype:movies AND (title:(' + archive_terms + ') OR subject:(' + archive_terms + '))',
-                                5,
+                                12,
                             ),
                             return_exceptions=True,
                         )
