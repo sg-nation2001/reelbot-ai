@@ -4,13 +4,9 @@ on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "scripts/cloud_warehouse_producer.py"
-      - "scripts/cloud_youtube_publisher.py"
-      - ".github/workflows/cloud-warehouse-producer.yml"
-      - "cloudflare/worker.py"
+  workflow_run:
+    workflows: ["Deploy REELBOT AI to Cloudflare"]
+    types: [completed]
 
 permissions:
   contents: read
@@ -21,6 +17,7 @@ concurrency:
 
 jobs:
   prepare:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
