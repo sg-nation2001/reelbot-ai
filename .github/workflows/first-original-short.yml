@@ -1,0 +1,34 @@
+name: Upload first original comyMAN Short
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/upload_first_original_short.py"
+      - ".github/workflows/first-original-short.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: comyman-first-original-short
+  cancel-in-progress: false
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install FFmpeg and image/video dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          python -m pip install --upgrade pip
+          pip install pillow google-api-python-client google-auth
+      - name: Create and upload one original Short
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+        run: python scripts/upload_first_original_short.py
