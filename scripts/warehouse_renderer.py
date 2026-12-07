@@ -144,17 +144,38 @@ def main() -> int:
         print("No stored_only originals are waiting for rendering.")
         return 0
     completed = 0
+    rights_blocked = 0
+    operational_failures = 0
     for asset in assets[:BATCH_SIZE]:
         try:
             prepare(asset)
             completed += 1
         except requests.HTTPError as exc:
             detail = exc.response.text[:400] if exc.response is not None else str(exc)
-            print(f"ASSET_SKIPPED id={asset.get('id')} HTTP_ERROR={detail}")
+            try:
+                error_payload = exc.response.json() if exc.response is not None else {}
+            except ValueError:
+                error_payload = {}
+            if (
+                error_payload.get("error") == "Source does not meet the existing publishing rights checks."
+                and error_payload.get("rights_status") == "eligible_for_human_review"
+            ):
+                rights_blocked += 1
+                print(f"ASSET_HELD_FOR_HUMAN_RIGHTS_REVIEW id={asset.get('id')} detail={detail}")
+            else:
+                operational_failures += 1
+                print(f"ASSET_SKIPPED id={asset.get('id')} HTTP_ERROR={detail}")
         except Exception as exc:
+            operational_failures += 1
             print(f"ASSET_SKIPPED id={asset.get('id')} ERROR={str(exc)[:500]}")
-    print(f"Rendering batch complete: {completed}/{min(len(assets), BATCH_SIZE)} prepared.")
-    return 0 if completed else 1
+    print(
+        f"Rendering batch complete: {completed}/{min(len(assets), BATCH_SIZE)} prepared; "
+        f"rights_held={rights_blocked}; operational_failures={operational_failures}."
+    )
+    # Human-review holds are expected policy outcomes, not renderer failures.
+    # Keep the workflow green only when every unprepared item was explicitly held
+    # for human rights review; unexpected failures must remain visible as failures.
+    return 1 if operational_failures or (completed == 0 and rights_blocked == 0) else 0
 
 
 if __name__ == "__main__":
