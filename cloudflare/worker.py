@@ -2313,10 +2313,26 @@ class Default(WorkerEntrypoint):
                            FROM review_items"""
                     ).first()
                     assets = await db.prepare(
-                        """SELECT COUNT(*) AS stored,
-                           SUM(CASE WHEN status IN ('ready','publishing','failed') THEN 1 ELSE 0 END) AS allocated,
+                        """SELECT
+                           SUM(CASE WHEN status IN ('stored_only','ready','publishing','failed') THEN 1 ELSE 0 END) AS stored,
+                           SUM(CASE WHEN status IN ('ready','publishing') THEN 1 ELSE 0 END) AS allocated,
                            SUM(CASE WHEN status='uploaded' THEN 1 ELSE 0 END) AS published
                            FROM video_assets"""
+                    ).first()
+                    comedy = await db.prepare(
+                        """SELECT
+                           SUM(CASE WHEN latest.event_type='comedy_ai_pass' THEN 1 ELSE 0 END) AS passed,
+                           SUM(CASE WHEN latest.event_type='comedy_ai_rejected' THEN 1 ELSE 0 END) AS rejected,
+                           SUM(CASE WHEN latest.event_type='comedy_ai_error' THEN 1 ELSE 0 END) AS errors
+                           FROM (
+                             SELECT l.item_id, l.event_type
+                             FROM audit_log l
+                             WHERE l.event_type IN ('comedy_ai_pass','comedy_ai_rejected','comedy_ai_error')
+                               AND l.id=(SELECT MAX(last.id) FROM audit_log last
+                                         WHERE last.item_id=l.item_id
+                                           AND last.event_type IN ('comedy_ai_pass','comedy_ai_rejected','comedy_ai_error'))
+                             GROUP BY l.item_id
+                           ) latest"""
                     ).first()
                     cleanup = await db.prepare(
                         "SELECT COUNT(*) AS n FROM audit_log WHERE event_type='uploaded_r2_cleanup_failed'"
@@ -2346,7 +2362,10 @@ class Default(WorkerEntrypoint):
                             "stored": int((assets or {}).get("stored") or 0),
                             "allocated": int((assets or {}).get("allocated") or 0),
                             "published": int((assets or {}).get("published") or 0),
-                            "cleanup_failed": int((cleanup or {}).get("n") or 0)
+                            "cleanup_failed": int((cleanup or {}).get("n") or 0),
+                            "comedy_passed": int((comedy or {}).get("passed") or 0),
+                            "comedy_rejected": int((comedy or {}).get("rejected") or 0),
+                            "comedy_errors": int((comedy or {}).get("errors") or 0)
                         },
                         "events": parsed_events
                     }, 200, {"Cache-Control": "private, no-store"})
