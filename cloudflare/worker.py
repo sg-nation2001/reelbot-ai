@@ -1433,10 +1433,13 @@ class Default(WorkerEntrypoint):
             if not expected or not hmac.compare_digest(supplied, expected):
                 return _json({"error": "Invalid warehouse token."}, 401)
             rows = await db.prepare(
-                """SELECT id, review_item_id, object_key, title, category, file_size,
-                          sha256, duration_seconds, width, height, status, created_at,
-                          youtube_video_id, published_at, last_error
-                   FROM video_assets ORDER BY created_at DESC LIMIT 100"""
+                """SELECT a.id, a.review_item_id, a.object_key, a.title, a.category, a.file_size,
+                          a.sha256, a.duration_seconds, a.width, a.height, a.status, a.created_at,
+                          a.youtube_video_id, a.published_at, a.last_error,
+                          r.review_status, r.rights_status, r.license_name, r.license_url,
+                          r.reviewer, r.audio_rights_verified, r.third_party_rights_verified
+                   FROM video_assets a LEFT JOIN review_items r ON r.id = a.review_item_id
+                   ORDER BY a.created_at DESC LIMIT 100"""
             ).all()
             counts = await db.prepare("SELECT status, COUNT(*) AS n FROM video_assets GROUP BY status").all()
             return _json({"items": rows.results or [], "counts": {str(x["status"]): int(x["n"]) for x in (counts.results or [])}}, 200, {"Cache-Control": "no-store"})
@@ -1555,7 +1558,15 @@ class Default(WorkerEntrypoint):
                     )
                 )
                 if not rights_ok:
-                    return _json({"error": "Source does not meet the existing publishing rights checks."}, 403)
+                    return _json({
+                        "error": "Source does not meet the existing publishing rights checks.",
+                        "review_status": asset.get("review_status"),
+                        "rights_status": asset.get("rights_status"),
+                        "reviewer": asset.get("reviewer"),
+                        "has_license_url": bool(asset.get("license_url")),
+                        "audio_rights_verified": int(asset.get("audio_rights_verified") or 0),
+                        "third_party_rights_verified": int(asset.get("third_party_rights_verified") or 0)
+                    }, 403)
                 now = int(time.time())
                 object_key = "prepared/" + str(asset["review_item_id"]) + "/" + digest + ".mp4"
                 await bucket.put(object_key, request.body, {
