@@ -1469,6 +1469,122 @@ class Default(WorkerEntrypoint):
             except Exception as exc:
                 return _json({"error": "Warehouse retrieval failed: " + str(exc)[:200]}, 500)
 
+        if path == "/api/warehouse/source-download":
+            if method != "GET":
+                return _json({"error": "Method not allowed."}, 405)
+            expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+            supplied = request.headers.get("Authorization", "")
+            supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+            if not expected or not hmac.compare_digest(supplied, expected):
+                return _json({"error": "Invalid renderer token."}, 401)
+            bucket = getattr(self.env, "VIDEO_BUCKET", None)
+            if bucket is None:
+                return _json({"error": "VIDEO_BUCKET R2 binding is not configured."}, 503)
+            try:
+                asset_id = int((parse_qs(url.query).get("id") or ["0"])[0])
+                asset = await db.prepare(
+                    """SELECT a.object_key, a.mime_type, a.file_size, a.sha256
+                       FROM video_assets a
+                       JOIN review_items r ON r.id = a.review_item_id
+                       WHERE a.id = ? AND a.status = 'stored_only'
+                         AND r.review_status = 'approved'
+                         AND r.rights_status = 'eligible_for_human_review'
+                         AND r.license_url IS NOT NULL AND r.license_url != ''
+                         AND ((COALESCE(r.reviewer, '') = 'automatic_screen' AND (
+                              lower(r.license_name) LIKE '%cc0%'
+                              OR lower(r.license_name) LIKE '%public domain%'
+                              OR lower(r.license_url) LIKE '%creativecommons.org/publicdomain/zero%'
+                              OR lower(r.license_url) LIKE '%creativecommons.org/publicdomain/mark%'))
+                           OR (COALESCE(r.reviewer, '') != 'automatic_screen'
+                               AND r.audio_rights_verified = 1
+                               AND r.third_party_rights_verified = 1))"""
+                ).bind(asset_id).first()
+                if not asset:
+                    return _json({"error": "No rights-cleared stored-only source is available for rendering."}, 404)
+                obj = await bucket.get(asset["object_key"])
+                if obj is None:
+                    return _json({"error": "Stored source object is missing."}, 410)
+                return Response(obj.body, headers={
+                    "content-type": str(asset["mime_type"] or "application/octet-stream"),
+                    "content-length": str(asset["file_size"]),
+                    "x-content-sha256": str(asset["sha256"]),
+                    "cache-control": "private, no-store"
+                })
+            except Exception as exc:
+                return _json({"error": "Stored source retrieval failed: " + str(exc)[:200]}, 500)
+
+        if path == "/api/warehouse/prepare":
+            if method != "POST":
+                return _json({"error": "Method not allowed."}, 405)
+            expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+            supplied = request.headers.get("Authorization", "")
+            supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+            if not expected or not hmac.compare_digest(supplied, expected):
+                return _json({"error": "Invalid renderer token."}, 401)
+            bucket = getattr(self.env, "VIDEO_BUCKET", None)
+            if bucket is None:
+                return _json({"error": "VIDEO_BUCKET R2 binding is not configured."}, 503)
+            try:
+                asset_id = int(request.headers.get("X-Warehouse-Asset-ID", "0"))
+                size = int(request.headers.get("Content-Length", "0"))
+                digest = str(request.headers.get("X-Content-SHA256", "")).lower()
+                duration = float(request.headers.get("X-Duration-Seconds", "0"))
+                width = int(request.headers.get("X-Video-Width", "0"))
+                height = int(request.headers.get("X-Video-Height", "0"))
+                if asset_id < 1 or size < 1024 or size > 180 * 1024 * 1024:
+                    return _json({"error": "Prepared video must be between 1 KB and 180 MB."}, 400)
+                if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+                    return _json({"error": "A valid prepared-video SHA-256 digest is required."}, 400)
+                if duration <= 0 or duration >= 60 or width != 1080 or height != 1920:
+                    return _json({"error": "Prepared Shorts must be under 60 seconds and exactly 1080x1920."}, 400)
+                asset = await db.prepare(
+                    """SELECT a.id, a.review_item_id, a.status, a.title, a.category,
+                              r.review_status, r.rights_status, r.license_url, r.license_name,
+                              r.reviewer, r.audio_rights_verified, r.third_party_rights_verified
+                       FROM video_assets a JOIN review_items r ON r.id = a.review_item_id
+                       WHERE a.id = ?"""
+                ).bind(asset_id).first()
+                if not asset or asset["status"] != "stored_only":
+                    return _json({"error": "Only an existing stored-only warehouse asset can be prepared."}, 409)
+                rights_ok = (
+                    asset["review_status"] == "approved"
+                    and asset["rights_status"] == "eligible_for_human_review"
+                    and bool(asset["license_url"])
+                    and (
+                        (asset["reviewer"] == "automatic_screen" and (
+                            "cc0" in str(asset["license_name"] or "").lower()
+                            or "public domain" in str(asset["license_name"] or "").lower()
+                            or "creativecommons.org/publicdomain/zero" in str(asset["license_url"] or "").lower()
+                            or "creativecommons.org/publicdomain/mark" in str(asset["license_url"] or "").lower()
+                        ))
+                        or (asset["reviewer"] != "automatic_screen"
+                            and int(asset["audio_rights_verified"] or 0) == 1
+                            and int(asset["third_party_rights_verified"] or 0) == 1)
+                    )
+                )
+                if not rights_ok:
+                    return _json({"error": "Source does not meet the existing publishing rights checks."}, 403)
+                now = int(time.time())
+                object_key = "prepared/" + str(asset["review_item_id"]) + "/" + digest + ".mp4"
+                await bucket.put(object_key, request.body, {
+                    "httpMetadata": {"contentType": "video/mp4"},
+                    "customMetadata": {"review_item_id": str(asset["review_item_id"]),
+                                       "source_asset_id": str(asset_id),
+                                       "sha256": digest, "prepared": "true"}
+                })
+                await db.prepare(
+                    """UPDATE video_assets
+                       SET object_key = ?, mime_type = 'video/mp4', file_size = ?,
+                           sha256 = ?, duration_seconds = ?, width = ?, height = ?,
+                           status = 'ready', updated_at = ?, last_error = ''
+                       WHERE id = ? AND status = 'stored_only'"""
+                ).bind(object_key, size, digest, duration, width, height, now, asset_id).run()
+                return _json({"prepared": True, "asset_id": asset_id, "status": "ready",
+                              "file_size": size, "sha256": digest}, 201,
+                             {"Cache-Control": "no-store"})
+            except Exception as exc:
+                return _json({"error": "Prepared warehouse upload failed: " + str(exc)[:220]}, 500)
+
         if method == "GET" and path == "/api/discover":
             try:
                 query = parse_qs(url.query)
