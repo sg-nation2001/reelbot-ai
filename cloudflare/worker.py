@@ -1377,6 +1377,20 @@ class Default(WorkerEntrypoint):
             return _json({"items": items, "model": "@cf/meta/llama-3.2-11b-vision-instruct",
                           "provider": "Cloudflare Workers AI"}, 200, {"Cache-Control": "no-store"})
 
+        if path == "/api/ai/accept-terms":
+            if method != "POST":
+                return _json({"error": "Method not allowed."}, 405)
+            if not _same_origin(request) or not (getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "") or not await _owner_session(request, db):
+                return _json({"error": "Owner sign-in required."}, 401)
+            ai = getattr(self.env, "AI", None)
+            if ai is None:
+                return _json({"error": "Workers AI binding is not configured."}, 503)
+            try:
+                await ai.run("@cf/meta/llama-3.2-11b-vision-instruct", {"prompt": "agree"})
+                return _json({"accepted": True, "model": "@cf/meta/llama-3.2-11b-vision-instruct"})
+            except Exception as exc:
+                return _json({"error": "Could not activate the vision model: " + str(exc)[:220]}, 503)
+
         if path == "/api/ai/comedy-check":
             if method != "POST":
                 return _json({"error": "Method not allowed."}, 405)
