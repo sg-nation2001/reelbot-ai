@@ -2245,7 +2245,9 @@ class Default(WorkerEntrypoint):
                 warehouse_assets = await db.prepare(
                     """SELECT id, title, category, file_size, status, created_at,
                               youtube_video_id, published_at, last_error
-                       FROM video_assets ORDER BY created_at DESC LIMIT 20"""
+                       FROM video_assets
+                       WHERE status IN ('stored_only','ready','publishing')
+                       ORDER BY created_at DESC LIMIT 20"""
                 ).all()
                 stored_count_row = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing')").first()
                 deleted_count_row = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status = 'uploaded' AND last_error = 'r2_deleted'").first()
