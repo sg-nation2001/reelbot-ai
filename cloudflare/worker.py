@@ -394,7 +394,7 @@ def _session_cookie(token, max_age):
 
 HOME = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#111315"><title>REELBOT AI — Funny Shorts Studio</title>
+<meta name="theme-color" content="#111315"><title>REELBOT AI — Content Discovery</title>
 <style>
 :root{
  color-scheme:dark;
