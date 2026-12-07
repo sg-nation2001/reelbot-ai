@@ -1754,7 +1754,7 @@ class Default(WorkerEntrypoint):
                     and asset["rights_status"] == "eligible_for_human_review"
                     and bool(asset["license_url"])
                     and (
-                        (asset["reviewer"] == "automatic_screen" and (
+                        (asset["reviewer"] in ("automatic_screen", "automatic_reuse_screen") and (
                             "cc0" in str(asset["license_name"] or "").lower()
                             or "public domain" in str(asset["license_name"] or "").lower()
                             or "creativecommons.org/publicdomain/zero" in str(asset["license_url"] or "").lower()
@@ -2145,14 +2145,14 @@ class Default(WorkerEntrypoint):
                          AND NOT EXISTS (SELECT 1 FROM audit_log rejected WHERE rejected.item_id = r.id AND rejected.event_type = 'comedy_ai_rejected' AND rejected.id > (SELECT COALESCE(MAX(passed.id), 0) FROM audit_log passed WHERE passed.item_id = r.id AND passed.event_type = 'comedy_ai_pass'))
                          AND r.rights_status = 'eligible_for_human_review'
                          AND (
-                              (r.reviewer = 'automatic_screen' AND (
+                              (r.reviewer IN ('automatic_screen', 'automatic_reuse_screen') AND (
                                   lower(r.license_name) LIKE '%cc0%'
                                   OR lower(r.license_name) LIKE '%public domain%'
                                   OR lower(r.license_url) LIKE '%creativecommons.org/publicdomain/zero%'
                                   OR lower(r.license_url) LIKE '%creativecommons.org/publicdomain/mark%'
                               ))
                               OR
-                              (COALESCE(r.reviewer, '') != 'automatic_screen'
+                              (COALESCE(r.reviewer, '') NOT IN ('automatic_screen', 'automatic_reuse_screen')
                                AND r.audio_rights_verified = 1
                                AND r.third_party_rights_verified = 1)
                          )
