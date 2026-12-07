@@ -1,6 +1,6 @@
 """Batch cloud publisher run by GitHub-hosted Actions (no owner PC required)."""
 from __future__ import annotations
-import os, sys, time, tempfile
+import os, sys, time, tempfile, json
 from pathlib import Path
 from urllib.parse import urlparse, urljoin
 
@@ -221,7 +221,7 @@ def main():
     uploaded = 0
     # Reconcile any prior public uploads whose R2 object cleanup was interrupted.
     try:
-        cleanup = api("/api/warehouse/cleanup-uploaded", method="POST", payload={})
+        cleanup = api("/api/warehouse/cleanup-uploaded", {})
         print("R2 cleanup reconciliation:", json.dumps(cleanup, sort_keys=True))
     except Exception as cleanup_exc:
         print("R2 cleanup reconciliation deferred:", str(cleanup_exc)[:300])
