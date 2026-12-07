@@ -1944,7 +1944,7 @@ class Default(WorkerEntrypoint):
                         return _json({"error": "Invalid publish result."}, 400)
                     job = await db.prepare(
                         """SELECT j.id, j.slot_id, j.review_item_id, j.status, j.video_id,
-                                  r.title, r.category, a.id AS asset_id
+                                  r.title, r.category, a.id AS asset_id, a.object_key
                            FROM cloud_publish_jobs j JOIN review_items r ON r.id = j.review_item_id
                            LEFT JOIN video_assets a ON a.review_item_id = r.id
                            WHERE j.id = ?"""
@@ -1979,7 +1979,21 @@ class Default(WorkerEntrypoint):
                             db.prepare("INSERT OR IGNORE INTO youtube_uploads (video_id, title, category_key, privacy_status, uploaded_at, video_url) VALUES (?, ?, ?, 'public', ?, ?)").bind(video_id, title, category, now, video_url),
                             db.prepare("INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('cloud_video_uploaded', ?, 'cloud_publisher', ?)").bind(job["review_item_id"], json.dumps({"video_id": video_id, "privacy_status": "public"})),
                         ])
-                        return _json({"completed": True, "status": "uploaded", "video_id": video_id})
+                        # Once YouTube has confirmed a public upload and the database
+                        # has recorded it, remove only the R2 media object. Keep the
+                        # video_assets row, YouTube ID, review record and audit trail.
+                        bucket = getattr(self.env, "VIDEO_BUCKET", None)
+                        if bucket is not None and job.get("object_key"):
+                            try:
+                                await bucket.delete(job["object_key"])
+                                await db.prepare(
+                                    "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('uploaded_r2_object_deleted', ?, 'cloud_publisher', ?)"
+                                ).bind(job["review_item_id"], json.dumps({"video_id": video_id, "object_key": job["object_key"]})).run()
+                            except Exception as cleanup_exc:
+                                await db.prepare(
+                                    "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('uploaded_r2_cleanup_failed', ?, 'cloud_publisher', ?)"
+                                ).bind(job["review_item_id"], json.dumps({"video_id": video_id, "error": str(cleanup_exc)[:300]})).run()
+                        return _json({"completed": True, "status": "uploaded", "video_id": video_id, "r2_cleanup_attempted": bool(bucket is not None and job.get("object_key"))})
                     error = str(body.get("error") or "Cloud upload failed.")[:500]
                     channel_limit = error.startswith("youtube_channel_upload_limit:")
                     if channel_limit:
