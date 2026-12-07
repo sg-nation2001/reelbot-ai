@@ -24,7 +24,7 @@ PIPELINE_HTML = r'''<!doctype html>
 @media(max-width:600px){.channel-grid{grid-template-columns:1fr}.channel-manager summary{padding:13px}.channel-manager .channel-body{padding:0 12px 12px}}
 </style></head><body><main class="wrap">
 <header class="top"><div><div class="brand"><img src="/brand.svg" alt="REELBOT AI"><div><div class="eyebrow">AUTONOMOUS SHORTS WORKFLOW</div><h1>4-Stage Pipeline</h1></div></div><div class="statusline" id="connection">Connecting to secure owner dashboard…</div></div><nav class="links"><a href="/automation">Automation</a><a href="/live">Live Operations</a><a href="/monitor">System Monitor</a><a href="/">Discovery</a><a href="/">Main Studio</a></nav></header>
-<nav class="rb-topnav" aria-label="Main navigation"><a href="/">Home</a><a href="/">Discover</a><a href="/editor">Video Studio</a><a href="/pdf">PDF Studio</a><a href="/automation">Automation</a><a href="/pipeline">4 Stages</a><a href="/comedy-ai">Comedy AI</a><a href="/warehouse">Video Warehouse</a><a href="/live">Live Operations</a><a href="/monitor">Monitor</a><a href="/youtube">YouTube</a></nav>
+<nav class="rb-topnav" aria-label="Main navigation"><a href="/">Home</a><a href="/discover">Discovery</a><a href="/automation">Automation</a><a href="/pipeline">4 Stages</a><a href="/comedy-ai">Comedy AI</a><a href="/warehouse">Video Warehouse</a><a href="/live">Live Operations</a><a href="/monitor">Monitor</a><a href="/youtube">YouTube</a></nav>
 <section class="pipeline-master" aria-label="Automation master control">
   <div><strong>REELBOT Automation Control</strong><small id="pipelineMasterState">Checking automation status…</small></div>
   <button id="pipelineMasterToggle" type="button" disabled>Loading…</button>
