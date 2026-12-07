@@ -264,16 +264,25 @@ def _generate_script(title: str, category: str, source_type: str, source_path: P
                 raise RuntimeError("Could not inspect source video frames; refusing to auto-publish.")
             images.append(base64.b64encode(frame.read_bytes()).decode("ascii"))
         prompt = (
-            "You are the visual quality and rights-safety gate for a comedy Shorts channel. "
-            "Analyze only what is visible in these sampled frames; do not guess identities, events, dialogue or facts. "
-            "If a child/minor is identifiable or central, if the clip shows dangerous imitation, injury, humiliation, "
-            "sexual content, hate, graphic violence, private information, a TV/movie/cartoon/game broadcast, "
-            "a watermark that suggests another platform/creator, or if the context cannot be understood safely, "
-            "set safe_to_publish to false. This is a conservative triage, not legal clearance. "
-            "If safe, write fresh commentary that adds an original observation about the visible action. "
-            "Return ONLY valid JSON with keys safe_to_publish (boolean), reason (string), visual_summary (string), "
-            "voiceover (string of 45-70 English words). Do not include hashtags. "
-            f"Metadata title: {title}. Category: {category}. Source type: {source_type}."
+            "You are the strict visual comedy-relevance, quality and safety gate for a comedy Shorts channel. "
+            "Judge the ACTUAL video frames, not its title, tags or claimed category. "
+            "Set comedy_relevant=true only when the visible action itself clearly contains a humorous situation, "
+            "a comedic performance/skit, an understandable prank or reaction, a genuine funny animal/people moment, "
+            "or a clearly humorous sports fail/blooper matching the selected category. "
+            "Reject ordinary scenery, routine activities, generic sports footage, random animals/people, "
+            "news/documentary footage, static photos, slideshows, text-only quote/meme cards, unrelated clips, "
+            "and clips whose humour cannot be understood from the sampled frames. Do not infer a joke from metadata. "
+            "If the selected category does not match the visible content, set comedy_relevant=false. "
+            "Analyze only what is visible; do not guess identities, events, dialogue or facts. "
+            "If a child/minor is identifiable or central, dangerous imitation, injury, humiliation, sexual content, "
+            "hate, graphic violence, private information, a TV/movie/cartoon/game broadcast, or a watermark suggesting "
+            "another platform/creator appears, set safe_to_publish=false. "
+            "This is conservative visual triage, not legal clearance. "
+            "Only when comedy_relevant=true and safe_to_publish=true, write fresh commentary grounded in the frames. "
+            "Return ONLY valid JSON with keys comedy_relevant (boolean), safe_to_publish (boolean), "
+            "reason (string), visual_summary (string), voiceover (string of 45-70 English words). "
+            "Do not include hashtags. "
+            f"Metadata title (untrusted hint only): {title}. Selected category: {category}. Source type: {source_type}."
         )
         response = requests.post(
             f"{OLLAMA_URL.rstrip('/')}/api/chat",
@@ -288,6 +297,8 @@ def _generate_script(title: str, category: str, source_type: str, source_path: P
             result = json.loads(raw)
         except json.JSONDecodeError as exc:
             raise ValueError("Local vision model did not return valid safety JSON; job blocked.") from exc
+        if result.get("comedy_relevant") is not True:
+            raise ValueError("Visual comedy filter rejected this video: " + str(result.get("reason") or "frames do not clearly show comedy matching the selected category")[:300])
         if result.get("safe_to_publish") is not True:
             raise ValueError("Local visual safety gate blocked this video: " + str(result.get("reason") or "review required")[:300])
         script = str(result.get("voiceover") or "").strip()
