@@ -1027,7 +1027,7 @@ class Default(WorkerEntrypoint):
                     return _json({"error": "Unsupported source video format."}, 400)
                 comedy_gate = await db.prepare(
                     """SELECT event_type FROM audit_log WHERE item_id = ?
-                       AND event_type IN ('comedy_ai_pass','comedy_ai_rejected')
+                       AND event_type IN ('comedy_ai_pass','comedy_ai_rejected','comedy_ai_error')
                        ORDER BY id DESC LIMIT 1"""
                 ).bind(item_id).first()
                 if not comedy_gate or comedy_gate.get("event_type") != "comedy_ai_pass":
@@ -2029,7 +2029,7 @@ class Default(WorkerEntrypoint):
                        WHERE r.review_status = 'approved'
                          AND (SELECT latest.event_type FROM audit_log latest
                               WHERE latest.item_id = r.id
-                                AND latest.event_type IN ('comedy_ai_pass','comedy_ai_rejected')
+                                AND latest.event_type IN ('comedy_ai_pass','comedy_ai_rejected','comedy_ai_error')
                               ORDER BY latest.id DESC LIMIT 1) = 'comedy_ai_pass'
                          AND r.rights_status = 'eligible_for_human_review'
                          AND (
