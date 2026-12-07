@@ -44,7 +44,7 @@ footer{padding:14px 0 24px;color:#718078;font-size:10px;line-height:1.6}
 
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 </style></head><body>
-<nav class="nav" aria-label="Main navigation"><a href="/">Home</a><a href="/">Discover</a><a href="/editor">Video Studio</a><a href="/pdf">PDF Studio</a><a href="/automation">Automation</a><a href="/pipeline">4 Stages</a><a href="/comedy-ai">Comedy AI</a><a href="/warehouse" class="active">Video Warehouse</a><a href="/live">Live Operations</a><a href="/monitor">Monitor</a><a href="/youtube">YouTube</a></nav>
+<nav class="nav" aria-label="Main navigation"><a href="/">Home</a><a href="/discover">Discovery</a><a href="/automation">Automation</a><a href="/pipeline">4 Stages</a><a href="/comedy-ai">Comedy AI</a><a href="/warehouse" class="active">Video Warehouse</a><a href="/live">Live Operations</a><a href="/monitor">Monitor</a><a href="/youtube">YouTube</a></nav>
 <div class="shell">
 <header class="head"><div class="brand"><img src="/brand.svg" alt="REELBOT AI"><div><div class="eyebrow">MEDIA INVENTORY</div><h1>Video Warehouse</h1><div class="sub">One place to watch every stored file and track its publishing allocation</div></div></div><div class="head-actions"><button id="refresh">↻ Refresh inventory</button><button id="logout" class="hidden">Sign out</button></div></header>
 <section class="metrics"><div class="metric"><span>Total stored files</span><b id="total">—</b></div><div class="metric"><span>Not allocated</span><b id="unallocated">—</b></div><div class="metric"><span>Allocated / in pipeline</span><b id="allocated">—</b></div><div class="metric"><span>Published</span><b id="published">—</b></div></section>
