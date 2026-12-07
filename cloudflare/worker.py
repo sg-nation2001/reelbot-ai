@@ -766,15 +766,16 @@ class Default(WorkerEntrypoint):
         if scheduled_epoch > 10_000_000_000:
             scheduled_epoch /= 1000
         try:
-            await db.prepare(
-                "INSERT INTO automation_runtime (id, last_tick_at, last_status, last_error) VALUES (1, ?, 'running', '') ON CONFLICT(id) DO UPDATE SET last_tick_at = excluded.last_tick_at, last_status = 'running', last_error = ''"
-            ).bind(actual_tick).run()
-
+            # One heartbeat write per minute (at the end of the tick), not two.
+            # The free D1 daily row-write budget is shared by discovery and publishing.
             row = await db.prepare("SELECT settings_json FROM automation_settings WHERE id = 1").first()
             if not row:
                 await db.prepare(
-                    "UPDATE automation_runtime SET last_status = 'idle', last_error = '' WHERE id = 1"
-                ).run()
+                    """INSERT INTO automation_runtime (id,last_tick_at,last_status,last_error)
+                       VALUES (1,?,'idle','')
+                       ON CONFLICT(id) DO UPDATE SET last_tick_at=excluded.last_tick_at,
+                         last_status='idle',last_error=''"""
+                ).bind(actual_tick).run()
                 return
 
             settings = json.loads(row["settings_json"])
@@ -865,11 +866,15 @@ class Default(WorkerEntrypoint):
                         return_exceptions=True,
                     )
                     successful_searches = 0
+                    candidate_write_budget = 20
+                    candidate_writes = 0
                     for key, batch in zip(selected, batches):
                         if isinstance(batch, Exception):
                             continue
                         successful_searches += 1
                         for candidate in batch:
+                            if candidate_writes >= candidate_write_budget:
+                                break
                             licence = str(candidate.get("license_name") or "").strip()
                             licence_url = str(candidate.get("license_url") or "").strip()
                             licence_status, licence_reason = _license(licence + " " + licence_url)
@@ -899,6 +904,9 @@ class Default(WorkerEntrypoint):
                                 "Automatic admission based on source licence metadata permitting reuse. Actual media duration is independently checked before R2 storage; embedded third-party content remains source-dependent.",
                                 "Automatically admitted by source-licence screening; no manual per-video approval required."
                             ).run()
+                            candidate_writes += 1
+                        if candidate_writes >= candidate_write_budget:
+                            break
                     # Retry on the next scheduler tick if all providers failed.
                     if successful_searches:
                         await db.prepare(
@@ -918,14 +926,20 @@ class Default(WorkerEntrypoint):
                     ).run()
 
             await db.prepare(
-                "UPDATE automation_runtime SET last_status = 'ok', last_error = '' WHERE id = 1"
-            ).run()
+                """INSERT INTO automation_runtime (id,last_tick_at,last_status,last_error)
+                   VALUES (1,?,'ok','')
+                   ON CONFLICT(id) DO UPDATE SET last_tick_at=excluded.last_tick_at,
+                     last_status='ok',last_error=''"""
+            ).bind(actual_tick).run()
         except Exception as exc:
             message = (str(exc) or type(exc).__name__)[:500]
             try:
                 await db.prepare(
-                    "UPDATE automation_runtime SET last_status = 'error', last_error = ? WHERE id = 1"
-                ).bind(message).run()
+                    """INSERT INTO automation_runtime (id,last_tick_at,last_status,last_error)
+                       VALUES (1,?,'error',?)
+                       ON CONFLICT(id) DO UPDATE SET last_tick_at=excluded.last_tick_at,
+                         last_status='error',last_error=excluded.last_error"""
+                ).bind(actual_tick, message).run()
             except Exception:
                 pass
             raise
