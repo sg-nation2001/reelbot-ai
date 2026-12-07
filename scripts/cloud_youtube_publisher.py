@@ -219,6 +219,12 @@ def main():
     # allows the publisher to catch up several due slots without one run per video.
     max_uploads = 3
     uploaded = 0
+    # Reconcile any prior public uploads whose R2 object cleanup was interrupted.
+    try:
+        cleanup = api("/api/warehouse/cleanup-uploaded", method="POST", payload={})
+        print("R2 cleanup reconciliation:", json.dumps(cleanup, sort_keys=True))
+    except Exception as cleanup_exc:
+        print("R2 cleanup reconciliation deferred:", str(cleanup_exc)[:300])
     # Allow failed candidates to be skipped/retried without discarding a
     # successful upload earlier in the same run. The cloud claim API caps
     # retries per job; a 3x attempt budget lets bad/oversized media be exhausted
@@ -252,10 +258,16 @@ def main():
                 size = download_warehouse_asset(asset_id, rendered, item.get("asset_sha256"))
                 print(f"Retrieved and checksum-verified prepared R2 asset {asset_id} ({size} bytes).")
                 video_id, title = publish(item, rendered)
-            api("/api/cloud-publisher/complete", {
+            completion = api("/api/cloud-publisher/complete", {
                 "job_id": job_id, "status": "uploaded", "video_id": video_id, "title": title, "privacy_status": "public",
                 "category_key": item.get("category") or "uncategorized",
             })
+            print("Publisher completion:", json.dumps(completion, sort_keys=True))
+            try:
+                cleanup = api("/api/warehouse/cleanup-uploaded", method="POST", payload={})
+                print("R2 cleanup after upload:", json.dumps(cleanup, sort_keys=True))
+            except Exception as cleanup_exc:
+                print("R2 cleanup after upload deferred:", str(cleanup_exc)[:300])
             uploaded += 1
             print(f"Rendered and published publicly ({uploaded}/{max_uploads} this run): https://www.youtube.com/watch?v={video_id} ({size} bytes)")
         except Exception as exc:
