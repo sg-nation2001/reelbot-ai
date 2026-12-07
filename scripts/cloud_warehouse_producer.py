@@ -2,6 +2,7 @@
 Storage-only test: no rendering and no YouTube publishing.
 """
 from __future__ import annotations
+import base64
 import hashlib
 import json
 import mimetypes
@@ -36,6 +37,51 @@ def probe(path: Path):
     if not video or duration <= 0:
         raise ValueError("Downloaded source is not a valid video under 60 seconds.")
     return duration, int(video.get("width") or 0), int(video.get("height") or 0)
+
+def comedy_contact_sheet(path: Path, duration: float) -> str:
+    """Build one three-frame JPEG contact sheet for the Cloudflare vision model."""
+    with tempfile.TemporaryDirectory(prefix="reelbot-comedy-ai-") as td:
+        frames = []
+        for index, fraction in enumerate((0.15, 0.50, 0.85)):
+            frame = Path(td) / f"frame-{index}.jpg"
+            timestamp = max(0.1, min(duration - 0.1, duration * fraction))
+            result = subprocess.run(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", str(timestamp),
+                 "-i", str(path), "-frames:v", "1", "-vf", "scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2",
+                 "-q:v", "6", str(frame)],
+                capture_output=True, text=True, timeout=60,
+            )
+            if result.returncode or not frame.is_file() or frame.stat().st_size < 500:
+                raise ValueError("Could not sample readable video frames; refusing storage.")
+            frames.append(frame)
+        sheet = Path(td) / "contact-sheet.jpg"
+        result = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+             "-i", str(frames[0]), "-i", str(frames[1]), "-i", str(frames[2]),
+             "-filter_complex", "hstack=inputs=3", "-frames:v", "1", "-q:v", "6", str(sheet)],
+            capture_output=True, text=True, timeout=60,
+        )
+        if result.returncode or not sheet.is_file():
+            raise ValueError("Could not compose AI contact sheet; refusing storage.")
+        return "data:image/jpeg;base64," + base64.b64encode(sheet.read_bytes()).decode("ascii")
+
+
+def verify_comedy(item: dict, source: Path, duration: float) -> dict:
+    """Mandatory visual category gate before any source file is stored in R2."""
+    image = comedy_contact_sheet(source, duration)
+    response = requests.post(
+        CLOUD_URL + "/api/ai/comedy-check",
+        json={"item_id": int(item["id"]), "title": str(item.get("title") or ""),
+              "category": str(item.get("category") or ""), "image": image},
+        headers={**HEADERS, "Origin": CLOUD_URL, "Content-Type": "application/json"},
+        timeout=(20, 180),
+    )
+    response.raise_for_status()
+    result = response.json()
+    if result.get("checked") is not True or result.get("passed") is not True:
+        raise ValueError("Comedy AI rejected this source: " + str(result.get("reason") or result.get("error") or "not comedy"))
+    return result
+
 
 def replenish_review_queue():
     """Find funny, short CC0/Public Domain candidates for automatic warehouse storage.
@@ -174,9 +220,11 @@ def main():
                         print(f"OVERSIZE_MEDIA_QUARANTINED item={item_id}: {size} bytes; moving to next candidate.")
                         continue
                     duration, width, height = probe(source)
-                    # Final guard immediately before any R2 write.
+                    # Final duration guard, then mandatory visual comedy AI check BEFORE any R2 write.
                     if not (0 < duration < 60):
                         raise ValueError(f"Strict duration check failed: {duration:.3f}s")
+                    ai_result = verify_comedy(item, source, duration)
+                    print(f"COMEDY_AI_PASS item={item_id}: {ai_result.get('reason','visual comedy confirmed')}")
                     digest = hashlib.sha256(source.read_bytes()).hexdigest()
                     mime = item.get("mime_type") or mimetypes.guess_type(source.name)[0] or "application/octet-stream"
                     # HTTP header values must be Latin-1 encodable. Keep source text
