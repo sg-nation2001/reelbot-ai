@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   # Give each deployment its own queue slot so a stale GitHub run cannot block production.
-  group: reelbot-cloudflare-${{ github.ref }}-${{ github.run_id }}
+  group: reelbot-cloudflare-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
