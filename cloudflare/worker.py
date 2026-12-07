@@ -1415,7 +1415,7 @@ class Default(WorkerEntrypoint):
                 image = str(body.get("image") or "")
                 if item_id < 1 or not category or not image.startswith("data:image/jpeg;base64,") or len(image) > 1900000:
                     return _json({"error": "Provide item_id, category and one JPEG contact sheet under 1.4 MB."}, 400)
-                record = await db.prepare("SELECT id, review_status, reviewer FROM review_items WHERE id = ?").bind(item_id).first()
+                record = await db.prepare("SELECT id, review_status, reviewer, reviewer_notes FROM review_items WHERE id = ?").bind(item_id).first()
                 if not record:
                     return _json({"error": "Review item not found."}, 404)
                 if asset_id:
@@ -1459,15 +1459,14 @@ class Default(WorkerEntrypoint):
                     "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES (?, ?, 'cloudflare_workers_ai', ?)"
                 ).bind(event_type, item_id, json.dumps(details)).run()
                 if passed:
-                    if record.get("reviewer") == "comedy_ai_rejected":
+                    if record.get("review_status") == "rejected" and str(record.get("reviewer_notes") or "").startswith("Comedy AI REJECT:"):
                         await db.prepare(
-                            """UPDATE review_items SET review_status = 'approved', reviewer = 'comedy_ai_verified',
+                            """UPDATE review_items SET review_status = 'approved',
                                reviewer_notes = ?, reviewed_at = ? WHERE id = ? AND rights_status = 'eligible_for_human_review'"""
                         ).bind("Comedy AI PASS after recheck: " + reason, now, item_id).run()
                     else:
                         await db.prepare(
-                            """UPDATE review_items SET reviewer = 'comedy_ai_verified',
-                               reviewer_notes = ?, reviewed_at = ? WHERE id = ? AND review_status = 'approved'"""
+                            """UPDATE review_items SET reviewer_notes = ?, reviewed_at = ? WHERE id = ? AND review_status = 'approved'"""
                         ).bind("Comedy AI PASS: " + reason, now, item_id).run()
                     if asset_id:
                         await db.prepare(
@@ -1476,7 +1475,7 @@ class Default(WorkerEntrypoint):
                         ).bind(now, asset_id).run()
                 else:
                     await db.prepare(
-                        """UPDATE review_items SET review_status = 'rejected', reviewer = 'comedy_ai_rejected',
+                        """UPDATE review_items SET review_status = 'rejected',
                            reviewer_notes = ?, reviewed_at = ? WHERE id = ?"""
                     ).bind("Comedy AI REJECT: " + reason, now, item_id).run()
                     if asset_id:
