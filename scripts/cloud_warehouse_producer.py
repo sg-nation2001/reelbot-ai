@@ -155,6 +155,7 @@ def audit_existing_warehouse(limit: int = 3) -> int:
             report_event("warehouse_asset_audit_completed", item_id, asset_id=asset_id, passed=False, reason=str(exc))
             print(f"EXISTING_ASSET_COMEDY_REJECT asset={asset_id} item={item_id}: {exc}")
         except Exception as exc:
+            report_event("warehouse_candidate_skipped", item_id, asset_id=asset_id, reason=str(exc)[:220], stage="existing_asset_audit", error_type=type(exc).__name__)
             print(f"EXISTING_ASSET_AUDIT_ERROR asset={asset_id}: {type(exc).__name__}: {str(exc)[:220]}")
             # Do not report a successful audit cycle when the model or media check failed.
             break
