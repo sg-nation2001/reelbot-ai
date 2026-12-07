@@ -53,7 +53,7 @@ function metrics(){const p=items.filter(x=>verdict(x)==="pass").length,r=items.f
 async function load(){if(!authenticated)return;$("status").textContent="Loading stored videos and previous AI decisions…";try{const d=await api("/api/ai/comedy-queue");items=d.items||[];metrics();render();$("status").textContent="Loaded "+items.length+" warehouse videos · "+new Date().toLocaleTimeString()}catch(e){$("status").textContent=e.message;if(/sign in|owner/i.test(e.message))setAuth(false)}}
 function waitEvent(el,name){return new Promise((resolve,reject)=>{const ok=()=>{clean();resolve()};const bad=()=>{clean();reject(Error("This video cannot be decoded by the browser."))};const clean=()=>{el.removeEventListener(name,ok);el.removeEventListener("error",bad)};el.addEventListener(name,ok,{once:true});el.addEventListener("error",bad,{once:true})})}
 async function contactSheet(x){
- const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload="auto";v.crossOrigin="same-origin";v.src="/api/warehouse/stream?id="+encodeURIComponent(x.asset_id);
+ const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload="auto";v.src="/api/warehouse/stream?id="+encodeURIComponent(x.asset_id);
  const loaded=waitEvent(v,"loadedmetadata");v.load();await loaded;
  if(!Number.isFinite(v.duration)||v.duration<=0||v.duration>=60)throw Error("Video duration is invalid or outside the Shorts limit.");
  const canvas=document.createElement("canvas");canvas.width=1280;canvas.height=360;const ctx=canvas.getContext("2d");
