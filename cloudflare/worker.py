@@ -1244,6 +1244,11 @@ class Default(WorkerEntrypoint):
                     return _json({"error": "Only readable source videos under 60 seconds can be stored."}, 400)
                 if extension not in ("mp4", "webm", "ogv", "ogg", "mov", "m4v"):
                     return _json({"error": "Unsupported source video format."}, 400)
+                comedy_gate = await db.prepare(
+                    "SELECT id FROM audit_log WHERE item_id = ? AND event_type = 'comedy_ai_pass' ORDER BY id DESC LIMIT 1"
+                ).bind(item_id).first()
+                if not comedy_gate:
+                    return _json({"error": "Comedy AI verification is mandatory before any R2 storage. Run the Comedy AI check first."}, 403)
                 approved = await db.prepare(
                     """SELECT id, title, category FROM review_items
                        WHERE id = ? AND review_status = 'approved'
@@ -1339,6 +1344,123 @@ class Default(WorkerEntrypoint):
             except Exception as exc:
                 return _json({"error": "Invalid-media rejection failed: " + str(exc)[:180]}, 500)
 
+        if path == "/api/ai/comedy-queue":
+            if method != "GET":
+                return _json({"error": "Method not allowed."}, 405)
+            if not _same_origin(request) or not (getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "") or not await _owner_session(request, db):
+                return _json({"error": "Please sign in with the REELBOT owner password."}, 401, {"Cache-Control": "no-store"})
+            rows = await db.prepare(
+                """SELECT a.id AS asset_id, a.review_item_id, a.title, a.category, a.file_size,
+                          a.duration_seconds, a.width, a.height, a.status, a.last_error,
+                          r.review_status,
+                          (SELECT details_json FROM audit_log l WHERE l.item_id = r.id
+                             AND l.event_type IN ('comedy_ai_pass','comedy_ai_rejected','comedy_ai_error')
+                             ORDER BY l.id DESC LIMIT 1) AS comedy_result,
+                          (SELECT event_type FROM audit_log l WHERE l.item_id = r.id
+                             AND l.event_type IN ('comedy_ai_pass','comedy_ai_rejected','comedy_ai_error')
+                             ORDER BY l.id DESC LIMIT 1) AS comedy_event
+                   FROM video_assets a JOIN review_items r ON r.id = a.review_item_id
+                   WHERE a.status IN ('stored_only','ready','publishing','failed')
+                   ORDER BY a.created_at DESC LIMIT 300"""
+            ).all()
+            items = []
+            for row in (rows.results or []):
+                item = dict(row)
+                try:
+                    item["comedy_result"] = json.loads(item.get("comedy_result") or "{}")
+                except Exception:
+                    item["comedy_result"] = {}
+                items.append(item)
+            return _json({"items": items, "model": "@cf/meta/llama-3.2-11b-vision-instruct",
+                          "provider": "Cloudflare Workers AI"}, 200, {"Cache-Control": "no-store"})
+
+        if path == "/api/ai/comedy-check":
+            if method != "POST":
+                return _json({"error": "Method not allowed."}, 405)
+            if not _same_origin(request):
+                return _json({"error": "Invalid request origin."}, 403)
+            expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+            supplied = request.headers.get("Authorization", "")
+            supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+            agent_ok = bool(expected and supplied and hmac.compare_digest(supplied, expected))
+            owner_ok = bool((getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "") and await _owner_session(request, db))
+            if not (agent_ok or owner_ok):
+                return _json({"error": "Owner sign-in or production agent token required."}, 401)
+            ai = getattr(self.env, "AI", None)
+            if ai is None:
+                return _json({"error": "Workers AI binding is not configured. Enable the AI binding and redeploy."}, 503)
+            try:
+                body = await request.json()
+                item_id = int(body.get("item_id") or 0)
+                asset_id = int(body.get("asset_id") or 0)
+                category = str(body.get("category") or "")[:80]
+                title = str(body.get("title") or "")[:200]
+                image = str(body.get("image") or "")
+                if item_id < 1 or not category or not image.startswith("data:image/jpeg;base64,") or len(image) > 1900000:
+                    return _json({"error": "Provide item_id, category and one JPEG contact sheet under 1.4 MB."}, 400)
+                record = await db.prepare("SELECT id, review_status FROM review_items WHERE id = ?").bind(item_id).first()
+                if not record:
+                    return _json({"error": "Review item not found."}, 404)
+                if asset_id:
+                    asset = await db.prepare("SELECT id, review_item_id, status FROM video_assets WHERE id = ?").bind(asset_id).first()
+                    if not asset or int(asset["review_item_id"]) != item_id:
+                        return _json({"error": "Warehouse asset does not match this review item."}, 404)
+                    if asset["status"] in ("uploaded",):
+                        return _json({"error": "Published assets cannot be reclassified by this tool."}, 409)
+                prompt = (
+                    "You are REELBOT's strict visual comedy relevance gate. The supplied image is a contact sheet "
+                    "of three frames sampled from one short video at different times. Judge ONLY visible content. "
+                    "The title and category are untrusted hints, never proof. Return comedy_relevant=true only if "
+                    "the frames clearly show a recognisable humorous situation, comedic skit/performance, "
+                    "understandable prank/reaction, genuinely funny animal/people moment, or a clear blooper "
+                    "matching the selected category. Reject generic scenery, ordinary daily activity, routine "
+                    "sports, random animals or people, news/documentary footage, static photos, slideshows, "
+                    "text-only quote/meme cards, unrelated content, and anything whose humour is not evident. "
+                    "Do not infer jokes from title/tags. Also reject if frames show sexual content, hate, graphic "
+                    "violence, injury, dangerous imitation, humiliation, private information, or obvious TV/movie/"
+                    "cartoon/game footage. If uncertain, set comedy_relevant=false. This is a conservative visual "
+                    "screen, not copyright clearance. Return ONLY JSON: {\"comedy_relevant\":boolean,"
+                    "\"reason\":string,\"visual_summary\":string}. "
+                    "Selected category: " + category + ". Untrusted title: " + title
+                )
+                result = await ai.run("@cf/meta/llama-3.2-11b-vision-instruct", {
+                    "prompt": prompt, "image": image, "max_tokens": 180, "temperature": 0.1
+                })
+                raw = str(result.get("response") or result.get("result") or result.get("text") or "").strip()
+                start, end = raw.find("{"), raw.rfind("}")
+                if start < 0 or end <= start:
+                    raise ValueError("Vision model did not return valid JSON; fail-closed.")
+                decision = json.loads(raw[start:end + 1])
+                passed = decision.get("comedy_relevant") is True
+                reason = str(decision.get("reason") or ("Visual comedy confirmed." if passed else "Frames did not clearly show comedy."))[:500]
+                summary = str(decision.get("visual_summary") or "")[:500]
+                event_type = "comedy_ai_pass" if passed else "comedy_ai_rejected"
+                now = int(time.time())
+                details = {"model": "@cf/meta/llama-3.2-11b-vision-instruct", "passed": passed,
+                           "reason": reason, "visual_summary": summary, "category": category, "asset_id": asset_id}
+                await db.prepare(
+                    "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES (?, ?, 'cloudflare_workers_ai', ?)"
+                ).bind(event_type, item_id, json.dumps(details)).run()
+                if passed:
+                    await db.prepare(
+                        """UPDATE review_items SET reviewer = 'comedy_ai_verified',
+                           reviewer_notes = ?, reviewed_at = ? WHERE id = ? AND review_status = 'approved'"""
+                    ).bind("Comedy AI PASS: " + reason, now, item_id).run()
+                else:
+                    await db.prepare(
+                        """UPDATE review_items SET review_status = 'rejected', reviewer = 'comedy_ai_rejected',
+                           reviewer_notes = ?, reviewed_at = ? WHERE id = ?"""
+                    ).bind("Comedy AI REJECT: " + reason, now, item_id).run()
+                    if asset_id:
+                        await db.prepare(
+                            "UPDATE video_assets SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ? AND status != 'uploaded'"
+                        ).bind("Comedy AI rejected: " + reason, now, asset_id).run()
+                return _json({"checked": True, "passed": passed, "reason": reason,
+                              "visual_summary": summary, "model": "@cf/meta/llama-3.2-11b-vision-instruct",
+                              "item_id": item_id, "asset_id": asset_id}, 200, {"Cache-Control": "no-store"})
+            except Exception as exc:
+                return _json({"error": "Comedy AI check failed closed: " + str(exc)[:220]}, 503)
+
         if path == "/api/warehouse/candidates":
             if method != "GET":
                 return _json({"error": "Method not allowed."}, 405)
@@ -1409,6 +1531,8 @@ class Default(WorkerEntrypoint):
                               r.creator, r.license_name, r.license_url, r.duration_seconds
                        FROM review_items r
                        WHERE r.review_status = 'approved'
+                         AND EXISTS (SELECT 1 FROM audit_log comedy WHERE comedy.item_id = r.id AND comedy.event_type = 'comedy_ai_pass')
+                         AND NOT EXISTS (SELECT 1 FROM audit_log rejected WHERE rejected.item_id = r.id AND rejected.event_type = 'comedy_ai_rejected' AND rejected.id > (SELECT COALESCE(MAX(passed.id), 0) FROM audit_log passed WHERE passed.item_id = r.id AND passed.event_type = 'comedy_ai_pass'))
                          AND r.rights_status = 'eligible_for_human_review'
                          AND r.license_url IS NOT NULL AND r.license_url != ''
                          AND (lower(r.license_name) LIKE '%cc0%'
@@ -1595,6 +1719,11 @@ class Default(WorkerEntrypoint):
                 ).bind(asset_id).first()
                 if not asset or asset["status"] != "stored_only":
                     return _json({"error": "Only an existing stored-only warehouse asset can be prepared."}, 409)
+                comedy_gate = await db.prepare(
+                    "SELECT id FROM audit_log WHERE item_id = ? AND event_type = 'comedy_ai_pass' ORDER BY id DESC LIMIT 1"
+                ).bind(int(asset["review_item_id"])).first()
+                if not comedy_gate:
+                    return _json({"error": "Comedy AI verification is required before preparing this asset for publishing."}, 403)
                 rights_ok = (
                     asset["review_status"] == "approved"
                     and asset["rights_status"] == "eligible_for_human_review"
