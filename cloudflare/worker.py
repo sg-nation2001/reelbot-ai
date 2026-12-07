@@ -1049,6 +1049,23 @@ class Default(WorkerEntrypoint):
                 existing = await db.prepare("SELECT id, object_key, file_size, sha256, status FROM video_assets WHERE review_item_id = ?").bind(item_id).first()
                 if existing and existing.get("status") in ("stored_only", "ready", "publishing", "uploaded"):
                     return _json({"stored": True, "already_stored": True, "storage_only": True, "asset": existing})
+                duplicate = await db.prepare(
+                    """SELECT id, review_item_id, title FROM video_assets
+                       WHERE sha256 = ? AND review_item_id != ?
+                       ORDER BY id DESC LIMIT 1"""
+                ).bind(digest, item_id).first()
+                if duplicate:
+                    reason = "Duplicate video content: identical SHA-256 already exists in warehouse asset " + str(duplicate["id"]) + "."
+                    now = int(time.time())
+                    await db.batch([
+                        db.prepare(
+                            "UPDATE review_items SET review_status='rejected',reviewer_notes=?,reviewed_at=? WHERE id=?"
+                        ).bind(reason, now, item_id),
+                        db.prepare(
+                            "INSERT INTO audit_log (event_type,item_id,actor,details_json) VALUES ('duplicate_media_rejected',?,'warehouse_deduplication',?)"
+                        ).bind(item_id, json.dumps({"duplicate_asset_id": int(duplicate["id"]), "sha256": digest, "reason": reason})),
+                    ])
+                    return _json({"error": reason, "duplicate": True, "existing_asset_id": int(duplicate["id"])}, 409)
                 now = int(time.time())
                 object_key = "storage-test/" + str(item_id) + "/" + digest + "." + extension
                 await bucket.put(object_key, request.body, {
