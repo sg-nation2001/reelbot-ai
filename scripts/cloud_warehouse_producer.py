@@ -19,12 +19,14 @@ HEADERS = {"Authorization": "Bearer " + TOKEN}
 def report_event(event_type: str, item_id: int, **details) -> None:
     """Best-effort telemetry; never let dashboard logging break the media pipeline."""
     try:
-        requests.post(
+        response = requests.post(
             CLOUD_URL + "/api/warehouse/agent-event",
             json={"event_type": event_type, "item_id": int(item_id), "details": details},
             headers={**HEADERS, "Origin": CLOUD_URL, "Content-Type": "application/json"},
             timeout=(5, 12),
-        ).raise_for_status()
+        )
+        if not response.ok:
+            print(f"WAREHOUSE_TELEMETRY_WARNING {event_type} item={item_id}: HTTP {response.status_code}: {response.text[:220]}")
     except Exception as exc:
         print(f"WAREHOUSE_TELEMETRY_WARNING {event_type} item={item_id}: {type(exc).__name__}: {str(exc)[:120]}")
 
