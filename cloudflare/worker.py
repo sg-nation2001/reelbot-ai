@@ -1086,6 +1086,9 @@ class Default(WorkerEntrypoint):
                 ).bind(item_id, object_key, title or approved["title"], category or approved["category"],
                        mime_type, size, digest, duration, width, height, now, now).run()
                 asset = await db.prepare("SELECT id, object_key, file_size, sha256, status FROM video_assets WHERE review_item_id = ?").bind(item_id).first()
+                await db.prepare(
+                    "INSERT INTO audit_log (event_type,item_id,actor,details_json) VALUES ('warehouse_object_stored',?,'cloud_warehouse_producer',?)"
+                ).bind(item_id, json.dumps({"asset_id": int(asset["id"]), "size_bytes": size, "duration_seconds": duration, "sha256": digest})).run()
                 return _json({"stored": True, "storage_only": True, "asset": asset}, 201, {"Cache-Control": "no-store"})
             except Exception as exc:
                 return _json({"error": "Warehouse store failed: " + str(exc)[:240]}, 500)
@@ -1143,6 +1146,34 @@ class Default(WorkerEntrypoint):
                 return _json({"rejected": True, "item_id": item_id})
             except Exception as exc:
                 return _json({"error": "Invalid-media rejection failed: " + str(exc)[:180]}, 500)
+
+        if path == "/api/warehouse/agent-event":
+            if method != "POST":
+                return _json({"error": "Method not allowed."}, 405)
+            expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+            supplied = request.headers.get("Authorization", "")
+            supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+            if not expected or not hmac.compare_digest(supplied, expected):
+                return _json({"error": "Invalid production agent token."}, 401)
+            try:
+                body = await request.json()
+                event_type = str(body.get("event_type") or "")
+                item_id = int(body.get("item_id") or 0)
+                allowed = {
+                    "warehouse_download_started", "warehouse_download_completed",
+                    "warehouse_download_failed", "warehouse_store_started",
+                    "warehouse_asset_audit_started", "warehouse_asset_audit_completed",
+                    "warehouse_candidate_skipped"
+                }
+                if event_type not in allowed or item_id < 1:
+                    return _json({"error": "Unsupported warehouse event or invalid item ID."}, 400)
+                details = body.get("details") if isinstance(body.get("details"), dict) else {}
+                await db.prepare(
+                    "INSERT INTO audit_log (event_type,item_id,actor,details_json) VALUES (?,?,'cloud_warehouse_producer',?)"
+                ).bind(event_type, item_id, json.dumps(details)[:4000]).run()
+                return _json({"recorded": True, "event_type": event_type})
+            except Exception as exc:
+                return _json({"error": "Could not record warehouse event: " + str(exc)[:180]}, 500)
 
         if path in ("/api/warehouse/ai-audit-candidates", "/api/warehouse/agent-stream"):
             expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
@@ -2096,6 +2127,9 @@ class Default(WorkerEntrypoint):
                 except Exception:
                     return _json({"claimed": False, "reason": "already_claimed"})
                 job = await db.prepare("SELECT id FROM cloud_publish_jobs WHERE review_item_id = ? ORDER BY id DESC LIMIT 1").bind(item["id"]).first()
+                await db.prepare(
+                    "INSERT INTO audit_log (event_type,item_id,actor,details_json) VALUES ('warehouse_video_allocated',?,'cloud_publisher',?)"
+                ).bind(int(item["id"]), json.dumps({"job_id": int(job["id"]), "slot_id": int(slot["id"]), "asset_id": int(item["asset_id"])})).run()
                 return _json({"claimed": True, "job_id": job["id"], "item": item}, 200, {"Cache-Control": "no-store"})
 
             if path == "/api/cloud-publisher/complete":
