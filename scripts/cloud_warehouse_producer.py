@@ -16,6 +16,10 @@ from cloud_youtube_publisher import CLOUD_URL, TOKEN, download
 
 HEADERS = {"Authorization": "Bearer " + TOKEN}
 
+class ComedyRejected(ValueError):
+    """The visual AI gate already quarantined this candidate."""
+
+
 class TooLongVideo(ValueError):
     def __init__(self, duration: float):
         self.duration = duration
@@ -39,48 +43,103 @@ def probe(path: Path):
     return duration, int(video.get("width") or 0), int(video.get("height") or 0)
 
 def comedy_contact_sheet(path: Path, duration: float) -> str:
-    """Build one three-frame JPEG contact sheet for the Cloudflare vision model."""
+    """Sample eight moments and build a 4x2 contact sheet for sequence-level review."""
+    fractions = (0.08, 0.20, 0.32, 0.44, 0.56, 0.68, 0.80, 0.92)
     with tempfile.TemporaryDirectory(prefix="reelbot-comedy-ai-") as td:
         frames = []
-        for index, fraction in enumerate((0.15, 0.50, 0.85)):
+        for index, fraction in enumerate(fractions):
             frame = Path(td) / f"frame-{index}.jpg"
-            timestamp = max(0.1, min(duration - 0.1, duration * fraction))
+            timestamp = max(0.05, min(duration - 0.05, duration * fraction))
             result = subprocess.run(
                 ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", str(timestamp),
-                 "-i", str(path), "-frames:v", "1", "-vf", "scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2",
+                 "-i", str(path), "-frames:v", "1",
+                 "-vf", "scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2",
                  "-q:v", "6", str(frame)],
                 capture_output=True, text=True, timeout=60,
             )
             if result.returncode or not frame.is_file() or frame.stat().st_size < 500:
-                raise ValueError("Could not sample readable video frames; refusing storage.")
+                raise ValueError(f"Could not decode sampled frame {index + 1}/8; refusing approval.")
             frames.append(frame)
         sheet = Path(td) / "contact-sheet.jpg"
+        inputs = []
+        for frame in frames:
+            inputs.extend(["-i", str(frame)])
+        layout = "0_0|320_0|640_0|960_0|0_180|320_180|640_180|960_180"
         result = subprocess.run(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-             "-i", str(frames[0]), "-i", str(frames[1]), "-i", str(frames[2]),
-             "-filter_complex", "hstack=inputs=3", "-frames:v", "1", "-q:v", "6", str(sheet)],
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
+             "-filter_complex", f"xstack=inputs=8:layout={layout}", "-frames:v", "1", "-q:v", "6", str(sheet)],
             capture_output=True, text=True, timeout=60,
         )
-        if result.returncode or not sheet.is_file():
-            raise ValueError("Could not compose AI contact sheet; refusing storage.")
+        if result.returncode or not sheet.is_file() or sheet.stat().st_size > 1_400_000:
+            raise ValueError("Could not build a safe-size 8-frame AI contact sheet.")
         return "data:image/jpeg;base64," + base64.b64encode(sheet.read_bytes()).decode("ascii")
 
 
-def verify_comedy(item: dict, source: Path, duration: float) -> dict:
-    """Mandatory visual category gate before any source file is stored in R2."""
+def verify_comedy(item: dict, source: Path, duration: float, asset_id: int = 0) -> dict:
+    """Mandatory sequence-level visual comedy gate before R2 storage or allocation."""
     image = comedy_contact_sheet(source, duration)
     response = requests.post(
         CLOUD_URL + "/api/ai/comedy-check",
-        json={"item_id": int(item["id"]), "title": str(item.get("title") or ""),
-              "category": str(item.get("category") or ""), "image": image},
+        json={"item_id": int(item["id"]), "asset_id": int(asset_id or item.get("asset_id") or 0),
+              "title": str(item.get("title") or ""), "category": str(item.get("category") or ""),
+              "image": image},
         headers={**HEADERS, "Origin": CLOUD_URL, "Content-Type": "application/json"},
         timeout=(20, 180),
     )
     response.raise_for_status()
     result = response.json()
-    if result.get("checked") is not True or result.get("passed") is not True:
-        raise ValueError("Comedy AI rejected this source: " + str(result.get("reason") or result.get("error") or "not comedy"))
+    if result.get("checked") is not True:
+        raise RuntimeError("Comedy AI did not return a verified decision.")
+    if result.get("passed") is not True:
+        raise ComedyRejected(str(result.get("reason") or "Visual content did not pass the comedy/category test."))
     return result
+
+
+def audit_existing_warehouse(limit: int = 3) -> int:
+    """Continuously inspect legacy R2 assets that have no final comedy AI verdict."""
+    response = requests.get(
+        CLOUD_URL + "/api/warehouse/ai-audit-candidates",
+        params={"limit": int(limit)}, headers=HEADERS, timeout=(10, 45),
+    )
+    response.raise_for_status()
+    items = response.json().get("items") or []
+    checked = 0
+    for item in items:
+        asset_id = int(item["asset_id"])
+        item_id = int(item["id"])
+        try:
+            with tempfile.TemporaryDirectory(prefix="reelbot-existing-audit-") as td:
+                source = Path(td) / "warehouse-video.mp4"
+                media = requests.get(
+                    CLOUD_URL + "/api/warehouse/agent-stream",
+                    params={"id": asset_id}, headers=HEADERS, stream=True, timeout=(20, 180),
+                )
+                media.raise_for_status()
+                size = 0
+                with source.open("wb") as stream:
+                    for chunk in media.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            size += len(chunk)
+                            if size > 90 * 1024 * 1024:
+                                raise ValueError("Stored asset exceeds the audit size limit.")
+                            stream.write(chunk)
+                if size < 1024:
+                    raise ValueError("Stored R2 object is empty or truncated.")
+                duration, width, height = probe(source)
+                if not (0 < duration < 60):
+                    raise ValueError(f"Stored asset duration failed recheck: {duration:.2f}s.")
+                result = verify_comedy(item, source, duration, asset_id=asset_id)
+                checked += 1
+                print(f"EXISTING_ASSET_COMEDY_PASS asset={asset_id} item={item_id}: {result.get('reason','')}")
+        except ComedyRejected as exc:
+            checked += 1
+            print(f"EXISTING_ASSET_COMEDY_REJECT asset={asset_id} item={item_id}: {exc}")
+        except Exception as exc:
+            print(f"EXISTING_ASSET_AUDIT_ERROR asset={asset_id}: {type(exc).__name__}: {str(exc)[:220]}")
+            # Avoid hammering the same broken object/model quota in one run.
+            break
+    print(f"EXISTING_ASSET_AUDIT checked={checked} candidates={len(items)}")
+    return checked
 
 
 def replenish_review_queue():
@@ -138,6 +197,12 @@ def replenish_review_queue():
     return saved_count
 
 def main():
+    # Audit a small bounded batch of older stored videos on every scheduled cycle.
+    # New candidates are independently inspected before their first R2 write below.
+    try:
+        audit_existing_warehouse(limit=3)
+    except Exception as audit_exc:
+        print(f"EXISTING_ASSET_AUDIT_LOOP_ERROR: {type(audit_exc).__name__}: {str(audit_exc)[:220]}")
     count_response = requests.get(CLOUD_URL + "/api/warehouse/candidates", headers=HEADERS, timeout=(10, 45))
     count_response.raise_for_status()
     initial = count_response.json()
@@ -280,6 +345,9 @@ def main():
                         print(f"INACCESSIBLE_SOURCE_NOT_QUARANTINED item={item_id}: HTTP {status}; {rejected.text[:180]}")
                 else:
                     print(f"TRANSIENT_STORAGE_FAILURE item={item_id}: {reason}; leaving candidate approved for next scheduled retry.")
+            except ComedyRejected as exc:
+                failed += 1
+                print(f"COMEDY_AI_REJECTED item={item_id}: {str(exc)[:220]}; AI already quarantined it, moving to replacement.")
             except ValueError as exc:
                 failed += 1
                 rejected = requests.post(
