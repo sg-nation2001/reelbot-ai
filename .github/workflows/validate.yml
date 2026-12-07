@@ -31,6 +31,10 @@ jobs:
         run: python -m py_compile cloudflare/worker.py
       - name: Compile Comedy AI review workspace module
         run: python -m py_compile cloudflare/comedy_ai_studio.py
+      - name: Compile professional home dashboard
+        run: python -m py_compile cloudflare/home_dashboard.py
+      - name: Compile all Cloudflare workspace modules
+        run: python -m compileall -q cloudflare
       - name: Compile YouTube upload studio Python module
         run: python -m py_compile cloudflare/youtube_studio.py
       - name: Compile automation control center Python module
@@ -39,7 +43,5 @@ jobs:
         run: python -m py_compile cloudflare/automation_scheduler.py
       - name: Compile REELBOT brand asset module
         run: python -m py_compile cloudflare/brand.py
-      - name: Compile PDF Studio Python module
-        run: python -m py_compile cloudflare/pdf_studio.py
       - name: Live Wikimedia Commons smoke check
         run: python scripts/live_discovery_check.py
