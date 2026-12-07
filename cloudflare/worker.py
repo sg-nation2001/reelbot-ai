@@ -2032,9 +2032,16 @@ class Default(WorkerEntrypoint):
                         if bucket is not None and job.get("object_key"):
                             try:
                                 await bucket.delete(job["object_key"])
-                                await db.prepare(
-                                    "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('uploaded_r2_object_deleted', ?, 'cloud_publisher', ?)"
-                                ).bind(job["review_item_id"], json.dumps({"video_id": video_id, "object_key": job["object_key"]})).run()
+                                remaining_object = await bucket.head(job["object_key"])
+                                if remaining_object is None:
+                                    await db.prepare("UPDATE video_assets SET last_error = 'r2_deleted', updated_at = ? WHERE id = ? AND status = 'uploaded'").bind(now, job["asset_id"]).run()
+                                    prior = await db.prepare("SELECT id FROM audit_log WHERE event_type = 'uploaded_r2_object_deleted' AND item_id = ? LIMIT 1").bind(job["review_item_id"]).first()
+                                    if not prior:
+                                        await db.prepare(
+                                            "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('uploaded_r2_object_deleted', ?, 'cloud_publisher', ?)"
+                                        ).bind(job["review_item_id"], json.dumps({"video_id": video_id, "object_key": job["object_key"]})).run()
+                                else:
+                                    await db.prepare("UPDATE video_assets SET last_error = 'r2_cleanup_pending: object still exists after delete verification', updated_at = ? WHERE id = ? AND status = 'uploaded'").bind(now, job["asset_id"]).run()
                             except Exception as cleanup_exc:
                                 await db.prepare(
                                     "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('uploaded_r2_cleanup_failed', ?, 'cloud_publisher', ?)"
@@ -2244,7 +2251,7 @@ class Default(WorkerEntrypoint):
                 deleted_count_row = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status = 'uploaded' AND last_error = 'r2_deleted'").first()
                 cleanup_failed_row = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE event_type = 'uploaded_r2_cleanup_failed'").first()
                 cleanup_pending_row = await db.prepare(
-                    "SELECT COUNT(*) AS n FROM video_assets WHERE status = 'uploaded' AND object_key IS NOT NULL AND object_key != '' AND last_error != 'r2_deleted'"
+                    "SELECT COUNT(*) AS n FROM video_assets WHERE status = 'uploaded' AND object_key IS NOT NULL AND object_key != '' AND COALESCE(last_error, '') != 'r2_deleted'"
                 ).first()
                 return _json({
                     "today": int(today["n"] if today else 0),
