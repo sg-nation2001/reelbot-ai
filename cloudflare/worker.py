@@ -1163,7 +1163,7 @@ class Default(WorkerEntrypoint):
                     "warehouse_download_started", "warehouse_download_completed",
                     "warehouse_download_failed", "warehouse_store_started",
                     "warehouse_asset_audit_started", "warehouse_asset_audit_completed",
-                    "warehouse_candidate_skipped"
+                    "warehouse_comedy_check_started", "warehouse_candidate_skipped"
                 }
                 if event_type not in allowed or item_id < 1:
                     return _json({"error": "Unsupported warehouse event or invalid item ID."}, 400)
