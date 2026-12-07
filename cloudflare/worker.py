@@ -1499,11 +1499,15 @@ class Default(WorkerEntrypoint):
                         obj = await bucket.head(asset["object_key"])
                     if obj is None:
                         deleted += 1
-                        await db.prepare(
-                            "INSERT OR IGNORE INTO audit_log (event_type, item_id, actor, details_json) VALUES ('uploaded_r2_object_deleted', ?, 'warehouse_cleanup', ?)"
-                        ).bind(asset["review_item_id"], json.dumps({"asset_id": asset["id"], "video_id": asset["youtube_video_id"], "object_key": asset["object_key"]})).run()
+                        await db.prepare("UPDATE video_assets SET last_error = 'r2_deleted', updated_at = ? WHERE id = ? AND status = 'uploaded'").bind(int(time.time()), asset["id"]).run()
+                        prior = await db.prepare("SELECT id FROM audit_log WHERE event_type = 'uploaded_r2_object_deleted' AND item_id = ? LIMIT 1").bind(asset["review_item_id"]).first()
+                        if not prior:
+                            await db.prepare(
+                                "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('uploaded_r2_object_deleted', ?, 'warehouse_cleanup', ?)"
+                            ).bind(asset["review_item_id"], json.dumps({"asset_id": asset["id"], "video_id": asset["youtube_video_id"], "object_key": asset["object_key"]})).run()
                     else:
                         pending += 1
+                        await db.prepare("UPDATE video_assets SET last_error = 'r2_cleanup_pending: object still exists after delete verification', updated_at = ? WHERE id = ? AND status = 'uploaded'").bind(int(time.time()), asset["id"]).run()
                         await db.prepare(
                             "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('uploaded_r2_cleanup_failed', ?, 'warehouse_cleanup', ?)"
                         ).bind(asset["review_item_id"], json.dumps({"asset_id": asset["id"], "video_id": asset["youtube_video_id"], "error": "R2 object still exists after delete verification"})).run()
@@ -2237,10 +2241,10 @@ class Default(WorkerEntrypoint):
                        FROM video_assets ORDER BY created_at DESC LIMIT 20"""
                 ).all()
                 stored_count_row = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing')").first()
-                deleted_count_row = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE event_type = 'uploaded_r2_object_deleted'").first()
+                deleted_count_row = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status = 'uploaded' AND last_error = 'r2_deleted'").first()
                 cleanup_failed_row = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE event_type = 'uploaded_r2_cleanup_failed'").first()
                 cleanup_pending_row = await db.prepare(
-                    "SELECT COUNT(*) AS n FROM video_assets WHERE status = 'uploaded' AND object_key IS NOT NULL AND object_key != ''"
+                    "SELECT COUNT(*) AS n FROM video_assets WHERE status = 'uploaded' AND object_key IS NOT NULL AND object_key != '' AND last_error != 'r2_deleted'"
                 ).first()
                 return _json({
                     "today": int(today["n"] if today else 0),
