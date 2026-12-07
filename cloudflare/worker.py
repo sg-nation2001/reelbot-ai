@@ -1630,7 +1630,7 @@ class Default(WorkerEntrypoint):
                     return _json({"error": "Only an existing stored-only warehouse asset can be prepared."}, 409)
                 comedy_gate = await db.prepare(
                     """SELECT event_type FROM audit_log WHERE item_id = ?
-                       AND event_type IN ('comedy_ai_pass','comedy_ai_rejected')
+                       AND event_type IN ('comedy_ai_pass','comedy_ai_rejected','comedy_ai_error')
                        ORDER BY id DESC LIMIT 1"""
                 ).bind(int(asset["review_item_id"])).first()
                 if not comedy_gate or comedy_gate.get("event_type") != "comedy_ai_pass":
