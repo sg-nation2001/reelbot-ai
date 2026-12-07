@@ -21,6 +21,7 @@ from automation_studio import AUTOMATION_HTML
 from system_monitor import MONITOR_HTML
 from pipeline_dashboard import PIPELINE_HTML
 from warehouse_studio import WAREHOUSE_HTML
+from live_operations import LIVE_OPERATIONS_HTML
 from automation_scheduler import calculate_daily_slots, WEEKDAYS
 from brand import LOGO_SVG
 
@@ -1163,6 +1164,8 @@ class Default(WorkerEntrypoint):
             return Response(PIPELINE_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/warehouse":
             return Response(WAREHOUSE_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+        if method == "GET" and path == "/live":
+            return Response(LIVE_OPERATIONS_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/editor":
             return Response(EDITOR_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/pdf":
@@ -2266,6 +2269,62 @@ class Default(WorkerEntrypoint):
                     }, 200, {"Cache-Control": "private, no-store"})
                 except Exception as exc:
                     return _json({"error": "Could not load Cloudflare R2 metrics: " + str(exc)[:180]}, 502)
+
+            if path == "/api/live/operations":
+                if not _same_origin(request):
+                    return _json({"error": "Invalid request origin"}, 403)
+                if not (getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "") or not await _owner_session(request, db):
+                    return _json({"error": "Please sign in with the REELBOT owner password."}, 401)
+                if method != "GET":
+                    return _json({"error": "Method not allowed."}, 405)
+                try:
+                    review = await db.prepare(
+                        """SELECT COUNT(*) AS candidates,
+                           SUM(CASE WHEN review_status='approved' THEN 1 ELSE 0 END) AS approved,
+                           SUM(CASE WHEN review_status='pending' THEN 1 ELSE 0 END) AS pending,
+                           SUM(CASE WHEN review_status='rejected' THEN 1 ELSE 0 END) AS rejected
+                           FROM review_items"""
+                    ).first()
+                    assets = await db.prepare(
+                        """SELECT COUNT(*) AS stored,
+                           SUM(CASE WHEN status IN ('ready','publishing','failed') THEN 1 ELSE 0 END) AS allocated,
+                           SUM(CASE WHEN status='uploaded' THEN 1 ELSE 0 END) AS published
+                           FROM video_assets"""
+                    ).first()
+                    cleanup = await db.prepare(
+                        "SELECT COUNT(*) AS n FROM audit_log WHERE event_type='uploaded_r2_cleanup_failed'"
+                    ).first()
+                    events = await db.prepare(
+                        """SELECT id,event_type,item_id,actor,details_json,created_at
+                           FROM audit_log ORDER BY id DESC LIMIT 100"""
+                    ).all()
+                    parsed_events = []
+                    for row in (events.results or []):
+                        try:
+                            details = json.loads(row.get("details_json") or "{}")
+                        except Exception:
+                            details = {}
+                        parsed_events.append({
+                            "id": row.get("id"), "event_type": row.get("event_type"),
+                            "item_id": row.get("item_id"), "actor": row.get("actor"),
+                            "details": details, "created_at": row.get("created_at")
+                        })
+                    return _json({
+                        "server_time": datetime.now(dt_timezone.utc).isoformat(),
+                        "counts": {
+                            "candidates": int((review or {}).get("candidates") or 0),
+                            "approved": int((review or {}).get("approved") or 0),
+                            "pending": int((review or {}).get("pending") or 0),
+                            "rejected": int((review or {}).get("rejected") or 0),
+                            "stored": int((assets or {}).get("stored") or 0),
+                            "allocated": int((assets or {}).get("allocated") or 0),
+                            "published": int((assets or {}).get("published") or 0),
+                            "cleanup_failed": int((cleanup or {}).get("n") or 0)
+                        },
+                        "events": parsed_events
+                    }, 200, {"Cache-Control": "private, no-store"})
+                except Exception as exc:
+                    return _json({"error": "Live operations query failed: " + str(exc)[:180]}, 500)
 
             if path == "/api/automation/monitoring":
                 if not _same_origin(request):
