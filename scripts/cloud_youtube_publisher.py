@@ -264,7 +264,7 @@ def main():
             })
             print("Publisher completion:", json.dumps(completion, sort_keys=True))
             try:
-                cleanup = api("/api/warehouse/cleanup-uploaded", method="POST", payload={})
+                cleanup = api("/api/warehouse/cleanup-uploaded", {})
                 print("R2 cleanup after upload:", json.dumps(cleanup, sort_keys=True))
             except Exception as cleanup_exc:
                 print("R2 cleanup after upload deferred:", str(cleanup_exc)[:300])
