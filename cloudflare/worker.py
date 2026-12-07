@@ -1472,6 +1472,48 @@ class Default(WorkerEntrypoint):
             except Exception as exc:
                 return _json({"error": "Warehouse retrieval failed: " + str(exc)[:200]}, 500)
 
+        if path == "/api/warehouse/cleanup-uploaded":
+            if method != "POST":
+                return _json({"error": "Method not allowed."}, 405)
+            expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+            supplied = request.headers.get("Authorization", "")
+            supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+            if not expected or not hmac.compare_digest(supplied, expected):
+                return _json({"error": "Invalid warehouse cleanup token."}, 401)
+            bucket = getattr(self.env, "VIDEO_BUCKET", None)
+            if bucket is None:
+                return _json({"error": "VIDEO_BUCKET R2 binding is not configured."}, 503)
+            rows = await db.prepare(
+                """SELECT id, review_item_id, object_key, youtube_video_id
+                   FROM video_assets
+                   WHERE status = 'uploaded' AND object_key IS NOT NULL AND object_key != ''
+                   ORDER BY published_at ASC LIMIT 100"""
+            ).all()
+            deleted = 0
+            pending = 0
+            for asset in (rows.results or []):
+                try:
+                    obj = await bucket.head(asset["object_key"])
+                    if obj is not None:
+                        await bucket.delete(asset["object_key"])
+                        obj = await bucket.head(asset["object_key"])
+                    if obj is None:
+                        deleted += 1
+                        await db.prepare(
+                            "INSERT OR IGNORE INTO audit_log (event_type, item_id, actor, details_json) VALUES ('uploaded_r2_object_deleted', ?, 'warehouse_cleanup', ?)"
+                        ).bind(asset["review_item_id"], json.dumps({"asset_id": asset["id"], "video_id": asset["youtube_video_id"], "object_key": asset["object_key"]})).run()
+                    else:
+                        pending += 1
+                        await db.prepare(
+                            "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('uploaded_r2_cleanup_failed', ?, 'warehouse_cleanup', ?)"
+                        ).bind(asset["review_item_id"], json.dumps({"asset_id": asset["id"], "video_id": asset["youtube_video_id"], "error": "R2 object still exists after delete verification"})).run()
+                except Exception as cleanup_exc:
+                    pending += 1
+                    await db.prepare(
+                        "INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('uploaded_r2_cleanup_failed', ?, 'warehouse_cleanup', ?)"
+                    ).bind(asset["review_item_id"], json.dumps({"asset_id": asset["id"], "video_id": asset["youtube_video_id"], "error": str(cleanup_exc)[:300]})).run()
+            return _json({"scanned": len(rows.results or []), "deleted_verified": deleted, "cleanup_pending": pending}, 200, {"Cache-Control": "no-store"})
+
         if path == "/api/warehouse/source-download":
             if method != "GET":
                 return _json({"error": "Method not allowed."}, 405)
@@ -2194,6 +2236,12 @@ class Default(WorkerEntrypoint):
                               youtube_video_id, published_at, last_error
                        FROM video_assets ORDER BY created_at DESC LIMIT 20"""
                 ).all()
+                stored_count_row = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing')").first()
+                deleted_count_row = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE event_type = 'uploaded_r2_object_deleted'").first()
+                cleanup_failed_row = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE event_type = 'uploaded_r2_cleanup_failed'").first()
+                cleanup_pending_row = await db.prepare(
+                    "SELECT COUNT(*) AS n FROM video_assets WHERE status = 'uploaded' AND object_key IS NOT NULL AND object_key != ''"
+                ).first()
                 return _json({
                     "today": int(today["n"] if today else 0),
                     "last_7_days": int(week["n"] if week else 0),
@@ -2201,8 +2249,11 @@ class Default(WorkerEntrypoint):
                     "latest": latest.results or [],
                     "discovery": {"last_discovery_at": int((discovery_runtime or {}).get("last_discovery_at", 0)), "total_candidates": int((discovered_total or {}).get("n", 0)), "approved_candidates": int((approved_total or {}).get("n", 0)), "pending_candidates": int((pending_total or {}).get("n", 0)), "rejected_candidates": int((rejected_total or {}).get("n", 0))},
                     "warehouse": {"implemented": bool(getattr(self.env, "VIDEO_BUCKET", None)), "capacity": 100,
-                                  "ready_count": int(((await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing','uploaded')").first()) or {}).get("n", 0)),
-                                  "stored_count": int(((await db.prepare("SELECT COUNT(*) AS n FROM video_assets").first()) or {}).get("n", 0)),
+                                  "ready_count": int((stored_count_row or {}).get("n", 0)),
+                                  "stored_count": int((stored_count_row or {}).get("n", 0)),
+                                  "deleted_count": int((deleted_count_row or {}).get("n", 0)),
+                                  "cleanup_pending_count": int((cleanup_pending_row or {}).get("n", 0)),
+                                  "cleanup_failed_events": int((cleanup_failed_row or {}).get("n", 0)),
                                   "storage": "cloudflare_r2" if getattr(self.env, "VIDEO_BUCKET", None) else "not_configured", "assets": warehouse_assets.results or []},
                     "scheduler": {"healthy": healthy, "last_tick_at": last_tick, "last_tick_age_seconds": tick_age, "status": tick_status, "last_error": tick_error},
                     "publisher": {"enabled": publisher_token_configured, "runtime": "github_actions", "poll_interval_minutes": 15, "daily_safety_cap": 99, "jobs": cloud_job_counts, "recent_jobs": recent_jobs},
