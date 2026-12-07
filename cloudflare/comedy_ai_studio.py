@@ -37,7 +37,7 @@ function render(){
  if(!filtered.length){$("grid").innerHTML='<div class="empty" style="grid-column:1/-1">No videos match this filter.</div>';return}
  for(const x of filtered){
   const v=verdict(x),r=x.comedy_result||{},card=document.createElement("article");card.className="card";
-  const thumb=document.createElement("video");thumb.className="preview";thumb.muted=true;thumb.playsInline=true;thumb.preload="metadata";thumb.src="/api/warehouse/stream?id="+encodeURIComponent(x.asset_id);
+  const thumb=document.createElement("div");thumb.className="preview";thumb.style.display="grid";thumb.style.placeItems="center";thumb.style.color="#91dfaa";thumb.style.font="12px ui-monospace,monospace";thumb.textContent="VIDEO · #"+x.asset_id;
   const body=document.createElement("div");body.className="body";
   const title=document.createElement("div");title.className="title";title.textContent=x.title||("Video #"+x.asset_id);
   const meta=document.createElement("div");meta.className="meta";meta.innerHTML='<span class="tag">'+esc(x.category||"uncategorised")+'</span><span class="tag">'+esc(x.status||"")+'</span><span class="tag '+(v==="pass"?"pass":v==="reject"?"reject":"")+'">'+(v==="pass"?"AI PASSED":v==="reject"?"AI REJECTED":"NOT CHECKED")+'</span>';
@@ -61,14 +61,14 @@ async function checkOne(x,button){
  if(busy)return;busy=true;if(button)button.disabled=true;$("batch").disabled=true;$("status").textContent="Sampling video frames and asking the vision model to verify comedy: "+(x.title||x.asset_id);
  try{
   const image=await contactSheet(x);const d=await api("/api/ai/comedy-check",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({asset_id:x.asset_id,item_id:x.review_item_id,title:x.title,category:x.category,image})});
-  $("status").textContent=(d.passed?"AI PASS · ":"AI REJECT · ")+d.reason;await load();
- }catch(e){$("status").textContent="CHECK FAILED (not approved): "+e.message}
+  $("status").textContent=(d.passed?"AI PASS · ":"AI REJECT · ")+d.reason;await load();return d;
+ }catch(e){$("status").textContent="CHECK FAILED (not approved): "+e.message;return null}
  finally{busy=false;$("batch").disabled=false;if(button)button.disabled=false}
 }
 async function batch(){
  if(busy)return;const pending=items.filter(x=>verdict(x)==="pending"&&x.status!=="publishing"&&x.status!=="uploaded");
  if(!pending.length){$("status").textContent="No unverified videos are waiting.";return}
- for(let i=0;i<pending.length;i++){if(!authenticated)break;$("status").textContent="AI batch "+(i+1)+"/"+pending.length;await checkOne(pending[i],null);if(!$("status").textContent.startsWith("AI PASS")&&!$("status").textContent.startsWith("AI REJECT"))break}
+ for(let i=0;i<pending.length;i++){if(!authenticated)break;$("status").textContent="AI batch "+(i+1)+"/"+pending.length;const result=await checkOne(pending[i],null);if(!result)break}
  await load()
 }
 $("refresh").addEventListener("click",load);$("batch").addEventListener("click",batch);$("search").addEventListener("input",render);$("filter").addEventListener("change",render);
