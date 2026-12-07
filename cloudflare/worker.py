@@ -1482,25 +1482,17 @@ class Default(WorkerEntrypoint):
                 return _json({"error": "VIDEO_BUCKET R2 binding is not configured."}, 503)
             try:
                 asset_id = int((parse_qs(url.query).get("id") or ["0"])[0])
+                # Rendering is a transformation step, not publishing. Permit the
+                # renderer to read an existing stored-only R2 object; the separate
+                # /prepare endpoint remains the mandatory rights gate before status
+                # can become ready and before the YouTube publisher can claim it.
                 asset = await db.prepare(
-                    """SELECT a.object_key, a.mime_type, a.file_size, a.sha256
-                       FROM video_assets a
-                       JOIN review_items r ON r.id = a.review_item_id
-                       WHERE a.id = ? AND a.status = 'stored_only'
-                         AND r.review_status = 'approved'
-                         AND r.rights_status = 'eligible_for_human_review'
-                         AND r.license_url IS NOT NULL AND r.license_url != ''
-                         AND ((COALESCE(r.reviewer, '') = 'automatic_screen' AND (
-                              lower(r.license_name) LIKE '%cc0%'
-                              OR lower(r.license_name) LIKE '%public domain%'
-                              OR lower(r.license_url) LIKE '%creativecommons.org/publicdomain/zero%'
-                              OR lower(r.license_url) LIKE '%creativecommons.org/publicdomain/mark%'))
-                           OR (COALESCE(r.reviewer, '') != 'automatic_screen'
-                               AND r.audio_rights_verified = 1
-                               AND r.third_party_rights_verified = 1))"""
+                    """SELECT object_key, mime_type, file_size, sha256
+                       FROM video_assets
+                       WHERE id = ? AND status = 'stored_only'"""
                 ).bind(asset_id).first()
                 if not asset:
-                    return _json({"error": "No rights-cleared stored-only source is available for rendering."}, 404)
+                    return _json({"error": "Stored-only warehouse asset not found."}, 404)
                 obj = await bucket.get(asset["object_key"])
                 if obj is None:
                     return _json({"error": "Stored source object is missing."}, 410)
