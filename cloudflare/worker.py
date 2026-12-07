@@ -20,6 +20,7 @@ from youtube_studio import YOUTUBE_UPLOAD_HTML
 from automation_studio import AUTOMATION_HTML
 from system_monitor import MONITOR_HTML
 from pipeline_dashboard import PIPELINE_HTML
+from warehouse_studio import WAREHOUSE_HTML
 from automation_scheduler import calculate_daily_slots, WEEKDAYS
 from brand import LOGO_SVG
 
@@ -1160,6 +1161,8 @@ class Default(WorkerEntrypoint):
             return Response(MONITOR_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/pipeline":
             return Response(PIPELINE_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+        if method == "GET" and path == "/warehouse":
+            return Response(WAREHOUSE_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/editor":
             return Response(EDITOR_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/pdf":
@@ -1769,6 +1772,78 @@ class Default(WorkerEntrypoint):
                 return _json({"authenticated": True}, 200, {"Set-Cookie": _session_cookie(token, SESSION_SECONDS), "Cache-Control": "no-store"})
             if method == "GET" and path == "/api/session":
                 return _json({"authenticated": True, "configured": False, "auth_required": False}, 200, {"Cache-Control": "no-store"})
+            if path in ("/api/warehouse/assets", "/api/warehouse/stream"):
+                if not _same_origin(request):
+                    return _json({"error": "Invalid request origin."}, 403)
+                if not (getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "") or not await _owner_session(request, db):
+                    return _json({"error": "Please sign in with the REELBOT owner password."}, 401, {"Cache-Control": "no-store"})
+                if method != "GET":
+                    return _json({"error": "Method not allowed."}, 405)
+                bucket = getattr(self.env, "VIDEO_BUCKET", None)
+                if bucket is None:
+                    return _json({"error": "VIDEO_BUCKET R2 binding is not configured."}, 503)
+                if path == "/api/warehouse/assets":
+                    try:
+                        rows = await db.prepare(
+                            """SELECT id, review_item_id, object_key, title, category, mime_type,
+                                      file_size, duration_seconds, width, height, status,
+                                      youtube_video_id, created_at, updated_at, published_at, last_error
+                               FROM video_assets
+                               WHERE status IN ('stored_only','ready','publishing','failed')
+                               ORDER BY created_at DESC LIMIT 500"""
+                        ).all()
+                        counts_result = await db.prepare(
+                            """SELECT status, COUNT(*) AS n FROM video_assets
+                               GROUP BY status"""
+                        ).all()
+                        counts = {str(x["status"]): int(x["n"]) for x in (counts_result.results or [])}
+                        items = []
+                        for row in (rows.results or []):
+                            items.append({
+                                "id": int(row["id"]), "review_item_id": int(row["review_item_id"]),
+                                "title": row.get("title") or "", "category": row.get("category") or "",
+                                "mime_type": row.get("mime_type") or "video/mp4",
+                                "file_size": int(row.get("file_size") or 0),
+                                "duration_seconds": float(row.get("duration_seconds") or 0),
+                                "width": int(row.get("width") or 0), "height": int(row.get("height") or 0),
+                                "status": str(row.get("status") or ""),
+                                "youtube_video_id": row.get("youtube_video_id"),
+                                "created_at": int(row.get("created_at") or 0),
+                                "updated_at": int(row.get("updated_at") or 0),
+                                "last_error": row.get("last_error") or ""
+                            })
+                        return _json({"items": items, "counts": counts,
+                                      "total": len(items), "source": "Cloudflare R2 + D1"},
+                                     200, {"Cache-Control": "no-store"})
+                    except Exception as exc:
+                        return _json({"error": "Could not load warehouse inventory: " + str(exc)[:180]}, 500)
+                try:
+                    query = parse_qs(url.query)
+                    asset_id = int((query.get("id") or ["0"])[0])
+                    if asset_id < 1:
+                        return _json({"error": "A valid warehouse asset ID is required."}, 400)
+                    asset = await db.prepare(
+                        """SELECT object_key, mime_type, file_size, title, status
+                           FROM video_assets WHERE id = ?"""
+                    ).bind(asset_id).first()
+                    if not asset or asset.get("status") == "uploaded":
+                        return _json({"error": "This video is no longer in the warehouse."}, 404)
+                    obj = await bucket.get(str(asset["object_key"]))
+                    if obj is None or getattr(obj, "body", None) is None:
+                        return _json({"error": "The stored video object is missing from R2."}, 404)
+                    headers = {
+                        "Content-Type": str(asset.get("mime_type") or "video/mp4"),
+                        "Content-Length": str(int(asset.get("file_size") or 0)),
+                        "Content-Disposition": "inline",
+                        "Cache-Control": "private, no-store",
+                        "Accept-Ranges": "none",
+                        "X-Content-Type-Options": "nosniff"
+                    }
+                    return Response(obj.body, status=200, headers=headers)
+                except ValueError:
+                    return _json({"error": "Invalid warehouse asset ID."}, 400)
+                except Exception as exc:
+                    return _json({"error": "Could not stream warehouse video: " + str(exc)[:180]}, 500)
             if method == "POST" and path == "/api/logout":
                 if not _same_origin(request):
                     return _json({"error": "Invalid request origin"}, 403)
