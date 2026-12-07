@@ -1168,12 +1168,15 @@ class Default(WorkerEntrypoint):
                 if event_type not in allowed or item_id < 1:
                     return _json({"error": "Unsupported warehouse event or invalid item ID."}, 400)
                 details = body.get("details") if isinstance(body.get("details"), dict) else {}
+                linked_item = await db.prepare("SELECT id FROM review_items WHERE id = ?").bind(item_id).first()
+                if not linked_item:
+                    return _json({"error": "Review item does not exist; event was not recorded."}, 404)
                 await db.prepare(
-                    "INSERT INTO audit_log (event_type,item_id,actor,details_json) VALUES (?,?,'cloud_warehouse_producer',?)"
-                ).bind(event_type, item_id, json.dumps(details)[:4000]).run()
+                    "INSERT INTO audit_log (event_type,item_id,actor,details_json) VALUES (?,?,?,?)"
+                ).bind(event_type, item_id, "cloud_warehouse_producer", json.dumps(details)[:4000]).run()
                 return _json({"recorded": True, "event_type": event_type})
             except Exception as exc:
-                return _json({"error": "Could not record warehouse event: " + str(exc)[:180]}, 500)
+                return _json({"error": "Could not record warehouse event: " + type(exc).__name__ + ": " + str(exc)[:180]}, 500)
 
         if path in ("/api/warehouse/ai-audit-candidates", "/api/warehouse/agent-stream"):
             expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
