@@ -1,0 +1,37 @@
+name: REELBOT Stored Video Renderer
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/warehouse_renderer.py"
+      - "cloudflare/worker.py"
+      - ".github/workflows/warehouse-renderer.yml"
+permissions:
+  contents: read
+concurrency:
+  group: reelbot-warehouse-renderer
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install FFmpeg and requests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          pip install requests
+      - name: Render existing rights-cleared warehouse originals
+        env:
+          REELBOT_CLOUD_URL: ${{ secrets.REELBOT_CLOUD_URL }}
+          REELBOT_AGENT_TOKEN: ${{ secrets.REELBOT_AGENT_TOKEN }}
+        run: python scripts/warehouse_renderer.py
