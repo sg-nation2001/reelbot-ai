@@ -102,7 +102,8 @@ def verify_comedy(item: dict, source: Path, duration: float, asset_id: int = 0) 
         headers={**HEADERS, "Origin": CLOUD_URL, "Content-Type": "application/json"},
         timeout=(20, 180),
     )
-    response.raise_for_status()
+    if not response.ok:
+        raise RuntimeError(f"Comedy AI endpoint HTTP {response.status_code}: {response.text[:300]}")
     result = response.json()
     if result.get("checked") is not True:
         raise RuntimeError("Comedy AI did not return a verified decision.")
@@ -155,10 +156,10 @@ def audit_existing_warehouse(limit: int = 3) -> int:
             print(f"EXISTING_ASSET_COMEDY_REJECT asset={asset_id} item={item_id}: {exc}")
         except Exception as exc:
             print(f"EXISTING_ASSET_AUDIT_ERROR asset={asset_id}: {type(exc).__name__}: {str(exc)[:220]}")
-            # Avoid hammering the same broken object/model quota in one run.
+            # Do not report a successful audit cycle when the model or media check failed.
             break
     print(f"EXISTING_ASSET_AUDIT checked={checked} candidates={len(items)}")
-    return checked
+    return -1 if items and checked < len(items) else checked
 
 
 def replenish_review_queue():
@@ -218,9 +219,11 @@ def replenish_review_queue():
 def main():
     # Audit a small bounded batch of older stored videos on every scheduled cycle.
     # New candidates are independently inspected before their first R2 write below.
+    audit_failed = False
     try:
-        audit_existing_warehouse(limit=3)
+        audit_failed = audit_existing_warehouse(limit=3) < 0
     except Exception as audit_exc:
+        audit_failed = True
         print(f"EXISTING_ASSET_AUDIT_LOOP_ERROR: {type(audit_exc).__name__}: {str(audit_exc)[:220]}")
     count_response = requests.get(CLOUD_URL + "/api/warehouse/candidates", headers=HEADERS, timeout=(10, 45))
     count_response.raise_for_status()
@@ -393,8 +396,11 @@ def main():
 
     final_count = ready + stored
     print(f"WAREHOUSE_RUN_SUMMARY stored_before={ready} stored_now={stored} stored_total={final_count}/100 attempted={attempted} overlength_rejected={rejected_long} failed={failed}")
+    if audit_failed:
+        print("WAREHOUSE_AI_AUDIT_BLOCKED: one or more existing videos could not be checked by the vision model. Check the Comedy AI page for model terms, quota or media errors; this run is not reported as a verified success.")
+        return 3
     if final_count >= 100:
-        print("WAREHOUSE_TARGET_REACHED: 100 verified original videos under 60 seconds are confirmed in R2.")
+        print("WAREHOUSE_TARGET_REACHED: 100 original videos under 60 seconds are stored in R2; comedy AI verdicts are tracked separately.")
         return 0
     if attempted == 0 and discovery_added == 0:
         print("WAREHOUSE_WAITING_FOR_SOURCE: discovery returned no newly saved, rights-eligible short video candidates.")
