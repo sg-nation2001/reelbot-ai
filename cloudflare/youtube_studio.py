@@ -30,7 +30,7 @@ a{color:#e9a36e}@media(max-width:600px){main{margin:12px auto;padding:0 10px}.pa
 </head>
 <body>
 <header><h1><b>REELBOT AI</b> · YouTube Shorts Upload</h1><p>Publish a locally exported Short to your own YouTube channel</p></header>
-<nav class="rb-topnav" aria-label="Main navigation"><a href="/">Home</a><a href="/">Discover</a><a href="/editor">Video Studio</a><a href="/pdf">PDF Studio</a><a href="/automation">Automation</a><a href="/pipeline">4 Stages</a><a href="/monitor">Monitor</a><a href="/youtube">YouTube</a></nav>
+<nav class="rb-topnav" aria-label="Main navigation"><a href="/">Home</a><a href="/discover">Discovery</a><a href="/automation">Automation</a><a href="/pipeline">4 Stages</a><a href="/monitor">Monitor</a><a href="/youtube">YouTube</a></nav>
 <main>
 <section class="panel">
 <h2>1. Connect your YouTube channel</h2>
@@ -42,7 +42,7 @@ a{color:#e9a36e}@media(max-width:600px){main{margin:12px auto;padding:0 10px}.pa
 </section>
 <section class="panel">
 <h2>2. Select your finished video</h2>
-<p class="muted">Export a vertical Short from the REELBOT Video Studio (WebM or MP4), then choose that file here. The video is uploaded directly from your browser to Google; it is not uploaded to REELBOT storage.</p>
+<p class="muted">Choose an already prepared vertical Short (WebM or MP4) from your device. The video is uploaded directly from your browser to Google; it is not uploaded to REELBOT storage.</p>
 <label for="video">Vertical Short (WebM or MP4)</label><input id="video" type="file" accept="video/mp4,video/*">
 <div id="fileInfo" class="muted" style="margin-top:7px">No file selected</div>
 <label for="title">YouTube title (max 100 characters)</label><input id="title" maxlength="100" placeholder="Your Short title #Shorts">
@@ -56,7 +56,7 @@ a{color:#e9a36e}@media(max-width:600px){main{margin:12px auto;padding:0 10px}.pa
 <div class="progress"><div id="progressBar"></div></div><div id="status" class="status" role="status" aria-live="polite"></div>
 <div id="result" class="muted"></div>
 </section>
-<section class="panel"><h2>Privacy & limitations</h2><p class="muted">The OAuth access token exists only in this page's memory and is discarded when you close or reload it. REELBOT does not store your Google refresh token or video. Read-only YouTube access is also requested so successful uploads can be verified for the monitoring dashboard. If the token expires, reconnect. YouTube may initially restrict uploads from unverified API projects to Private visibility until Google's required audit is completed.</p><p class="muted"><a href="/editor">← Back to Video Studio</a> · <a href="/">Back to REELBOT Home</a></p></section>
+<section class="panel"><h2>Privacy & limitations</h2><p class="muted">The OAuth access token exists only in this page's memory and is discarded when you close or reload it. REELBOT does not store your Google refresh token or video. Read-only YouTube access is also requested so successful uploads can be verified for the monitoring dashboard. If the token expires, reconnect. YouTube may initially restrict uploads from unverified API projects to Private visibility until Google's required audit is completed.</p><p class="muted"> · <a href="/">Back to REELBOT Home</a></p></section>
 </main>
 <script>
 (()=>{
@@ -106,7 +106,7 @@ $("upload").addEventListener("click",async()=>{
  const probe=document.createElement("video");probe.preload="metadata";const probeUrl=URL.createObjectURL(file);
  try{
   await new Promise((resolve,reject)=>{probe.onloadedmetadata=resolve;probe.onerror=()=>reject(new Error("Cannot read this video's format."));probe.src=probeUrl});
-  if(probe.videoHeight<=probe.videoWidth)throw new Error("REELBOT uploads Shorts only. Export a vertical 9:16 video from Video Studio.");
+  if(probe.videoHeight<=probe.videoWidth)throw new Error("REELBOT uploads Shorts only. Upload an already prepared vertical 9:16 video.");
   if(probe.duration>180)throw new Error("Shorts upload limit: this video is longer than 3 minutes.");
  }catch(e){URL.revokeObjectURL(probeUrl);status(e.message,true);return}
  URL.revokeObjectURL(probeUrl);
