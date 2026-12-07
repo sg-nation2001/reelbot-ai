@@ -16,6 +16,19 @@ from cloud_youtube_publisher import CLOUD_URL, TOKEN, download
 
 HEADERS = {"Authorization": "Bearer " + TOKEN}
 
+def report_event(event_type: str, item_id: int, **details) -> None:
+    """Best-effort telemetry; never let dashboard logging break the media pipeline."""
+    try:
+        requests.post(
+            CLOUD_URL + "/api/warehouse/agent-event",
+            json={"event_type": event_type, "item_id": int(item_id), "details": details},
+            headers={**HEADERS, "Origin": CLOUD_URL, "Content-Type": "application/json"},
+            timeout=(5, 12),
+        ).raise_for_status()
+    except Exception as exc:
+        print(f"WAREHOUSE_TELEMETRY_WARNING {event_type} item={item_id}: {type(exc).__name__}: {str(exc)[:120]}")
+
+
 class ComedyRejected(ValueError):
     """The visual AI gate already quarantined this candidate."""
 
@@ -111,6 +124,7 @@ def audit_existing_warehouse(limit: int = 3) -> int:
         asset_id = int(item["asset_id"])
         item_id = int(item["id"])
         try:
+            report_event("warehouse_asset_audit_started", item_id, asset_id=asset_id, status=item.get("status",""))
             with tempfile.TemporaryDirectory(prefix="reelbot-existing-audit-") as td:
                 source = Path(td) / "warehouse-video.mp4"
                 media = requests.get(
@@ -133,9 +147,11 @@ def audit_existing_warehouse(limit: int = 3) -> int:
                     raise ValueError(f"Stored asset duration failed recheck: {duration:.2f}s.")
                 result = verify_comedy(item, source, duration, asset_id=asset_id)
                 checked += 1
+                report_event("warehouse_asset_audit_completed", item_id, asset_id=asset_id, passed=True, reason=result.get("reason",""))
                 print(f"EXISTING_ASSET_COMEDY_PASS asset={asset_id} item={item_id}: {result.get('reason','')}")
         except ComedyRejected as exc:
             checked += 1
+            report_event("warehouse_asset_audit_completed", item_id, asset_id=asset_id, passed=False, reason=str(exc))
             print(f"EXISTING_ASSET_COMEDY_REJECT asset={asset_id} item={item_id}: {exc}")
         except Exception as exc:
             print(f"EXISTING_ASSET_AUDIT_ERROR asset={asset_id}: {type(exc).__name__}: {str(exc)[:220]}")
@@ -248,6 +264,7 @@ def main():
             processed_ids.add(item_id)
             attempted += 1
             try:
+                report_event("warehouse_download_started", item_id, title=str(item.get("title") or "")[:160], category=str(item.get("category") or ""))
                 media_url = str(item["media_url"])
                 suffix = Path(urlparse(media_url).path).suffix.lower()
                 mime_hint = str(item.get("mime_type") or "").split(";", 1)[0].strip().lower()
@@ -261,6 +278,7 @@ def main():
                 with tempfile.TemporaryDirectory(prefix="reelbot-storage-test-") as td:
                     source = Path(td) / ("original" + suffix)
                     size = download(media_url, source)
+                    report_event("warehouse_download_completed", item_id, size_bytes=size)
                     if size <= 1024:
                         quarantined = requests.post(
                             CLOUD_URL + "/api/warehouse/reject-invalid",
@@ -291,6 +309,7 @@ def main():
                     # Final duration guard, then mandatory visual comedy AI check BEFORE any R2 write.
                     if not (0 < duration < 60):
                         raise ValueError(f"Strict duration check failed: {duration:.3f}s")
+                    report_event("warehouse_comedy_check_started", item_id, duration_seconds=duration, width=width, height=height)
                     ai_result = verify_comedy(item, source, duration)
                     print(f"COMEDY_AI_PASS item={item_id}: {ai_result.get('reason','visual comedy confirmed')}")
                     digest = hashlib.sha256(source.read_bytes()).hexdigest()
@@ -308,6 +327,7 @@ def main():
                         "X-Video-Width": str(width), "X-Video-Height": str(height),
                         "X-Video-Extension": suffix.lstrip("."),
                     }
+                    report_event("warehouse_store_started", item_id, size_bytes=size, duration_seconds=duration, sha256=digest)
                     with source.open("rb") as stream:
                         saved = requests.post(CLOUD_URL + "/api/warehouse/store", data=stream,
                                               headers=headers, timeout=(20, 300))
