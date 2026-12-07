@@ -22,6 +22,7 @@ from system_monitor import MONITOR_HTML
 from pipeline_dashboard import PIPELINE_HTML
 from warehouse_studio import WAREHOUSE_HTML
 from live_operations import LIVE_OPERATIONS_HTML
+from comedy_ai_studio import COMEDY_AI_HTML
 from automation_scheduler import calculate_daily_slots, WEEKDAYS
 from brand import LOGO_SVG
 
@@ -1164,6 +1165,8 @@ class Default(WorkerEntrypoint):
             return Response(PIPELINE_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/warehouse":
             return Response(WAREHOUSE_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+        if method == "GET" and path == "/comedy-ai":
+            return Response(COMEDY_AI_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/live":
             return Response(LIVE_OPERATIONS_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/editor":
