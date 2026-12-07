@@ -354,6 +354,7 @@ def main():
                 failed += 1
                 status = exc.response.status_code if exc.response is not None else None
                 reason = f"Source media returned HTTP {status}: {str(exc)[:220]}"
+                report_event("warehouse_candidate_skipped", item_id, reason=reason[:220], http_status=status)
                 if status == 409:
                     # The Worker already recorded and rejected a SHA-256 duplicate.
                     print(f"DUPLICATE_MEDIA_REJECTED item={item_id}: {reason}; moving to next candidate.")
@@ -376,9 +377,11 @@ def main():
                     print(f"TRANSIENT_STORAGE_FAILURE item={item_id}: {reason}; leaving candidate approved for next scheduled retry.")
             except ComedyRejected as exc:
                 failed += 1
+                report_event("warehouse_candidate_skipped", item_id, reason=str(exc)[:220], stage="comedy_ai")
                 print(f"COMEDY_AI_REJECTED item={item_id}: {str(exc)[:220]}; AI already quarantined it, moving to replacement.")
             except ValueError as exc:
                 failed += 1
+                report_event("warehouse_candidate_skipped", item_id, reason=str(exc)[:220], stage="media_validation")
                 rejected = requests.post(
                     CLOUD_URL + "/api/warehouse/reject-invalid",
                     json={"item_id": item_id, "reason": str(exc)[:280]},
@@ -392,6 +395,7 @@ def main():
                     print(f"INVALID_SOURCE_NOT_QUARANTINED item={item_id}: {str(exc)[:220]}")
             except Exception as exc:
                 failed += 1
+                report_event("warehouse_candidate_skipped", item_id, reason=str(exc)[:220], error_type=type(exc).__name__)
                 print(f"STORAGE_FAILURE item={item_id}: {type(exc).__name__}: {str(exc)[:300]}")
 
     final_count = ready + stored
