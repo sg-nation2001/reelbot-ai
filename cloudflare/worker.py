@@ -1559,8 +1559,6 @@ class Default(WorkerEntrypoint):
                               r.creator, r.license_name, r.license_url, r.duration_seconds
                        FROM review_items r
                        WHERE r.review_status = 'approved'
-                         AND EXISTS (SELECT 1 FROM audit_log comedy WHERE comedy.item_id = r.id AND comedy.event_type = 'comedy_ai_pass')
-                         AND NOT EXISTS (SELECT 1 FROM audit_log rejected WHERE rejected.item_id = r.id AND rejected.event_type = 'comedy_ai_rejected' AND rejected.id > (SELECT COALESCE(MAX(passed.id), 0) FROM audit_log passed WHERE passed.item_id = r.id AND passed.event_type = 'comedy_ai_pass'))
                          AND r.rights_status = 'eligible_for_human_review'
                          AND r.license_url IS NOT NULL AND r.license_url != ''
                          AND (lower(r.license_name) LIKE '%cc0%'
@@ -2144,6 +2142,8 @@ class Default(WorkerEntrypoint):
                        FROM review_items r
                        JOIN video_assets a ON a.review_item_id = r.id AND a.status = 'ready'
                        WHERE r.review_status = 'approved'
+                         AND EXISTS (SELECT 1 FROM audit_log comedy WHERE comedy.item_id = r.id AND comedy.event_type = 'comedy_ai_pass')
+                         AND NOT EXISTS (SELECT 1 FROM audit_log rejected WHERE rejected.item_id = r.id AND rejected.event_type = 'comedy_ai_rejected' AND rejected.id > (SELECT COALESCE(MAX(passed.id), 0) FROM audit_log passed WHERE passed.item_id = r.id AND passed.event_type = 'comedy_ai_pass'))
                          AND r.rights_status = 'eligible_for_human_review'
                          AND (
                               (r.reviewer = 'automatic_screen' AND (
