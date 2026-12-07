@@ -16,11 +16,11 @@ footer{color:#718078;font-size:10px;line-height:1.6;padding:12px 0 25px}
 </style></head><body>
 <nav><a href="/">Home</a><a href="/automation">Automation</a><a href="/pipeline">4 Stages</a><a href="/warehouse">Video Warehouse</a><a href="/comedy-ai" class="active">Comedy AI</a><a href="/live">Live Operations</a><a href="/monitor">Monitor</a></nav>
 <main>
-<header class="head"><div><div class="eyebrow">FREE-TIER VISION FILTER · REAL VIDEO FRAMES</div><h1>Comedy AI Workspace</h1><div class="sub">Inspect stored videos with a vision model. Three frames are sampled from each clip and judged against its selected category.</div></div><div class="actions"><button id="refresh">↻ Refresh</button><button id="batch" class="primary">Run all unverified checks</button><button id="logout" hidden>Sign out</button></div></header>
+<header class="head"><div><div class="eyebrow">FREE-TIER VISION FILTER · REAL VIDEO FRAMES</div><h1>Comedy AI Workspace</h1><div class="sub">Inspect stored videos with a vision model. Eight frames are sampled across each clip and judged in sequence against its selected category.</div></div><div class="actions"><button id="refresh">↻ Refresh</button><button id="batch" class="primary">Run all unverified checks</button><button id="logout" hidden>Sign out</button></div></header>
 <section class="stats"><div class="stat"><small>Videos in queue</small><b id="total">—</b></div><div class="stat"><small>AI verified comedy</small><b id="passed">—</b></div><div class="stat"><small>Rejected as not comedy</small><b id="rejected">—</b></div><div class="stat"><small>Waiting for AI check</small><b id="pending">—</b></div></section>
 <section class="panel"><div class="sub"><b style="color:#dcebe0">AI engine:</b> Cloudflare Workers AI · Meta Llama 3.2 11B Vision</div><div class="sub">The free Workers AI allowance is limited to 10,000 Neurons per day and resets daily. Large batches can hit the free limit; this page stops and shows the real error rather than silently skipping checks.</div><div class="notice">First-time setup: Cloudflare requires acceptance of the model terms before its first use. Read the <a href="https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/LICENSE" target="_blank" rel="noopener">Meta Llama License</a> and <a href="https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/USE_POLICY.md" target="_blank" rel="noopener">Acceptable Use Policy</a>. Then, if you agree, use the button below to activate the model on this account.</div><div class="actions" style="margin-top:10px"><button id="acceptTerms">I agree · Enable free vision AI</button></div><div class="notice">A video must pass the visual comedy check before it can be stored or prepared for publishing. AI errors and uncertain results fail closed. A pass is a relevance screen only—not copyright clearance or a guarantee that every viewer will find the clip funny. Rejected warehouse files are quarantined from publishing; they are not permanently erased.</div></section>
 <section class="panel"><div class="toolbar"><input id="search" type="search" placeholder="Search title or category"><select id="filter"><option value="all">All videos</option><option value="pending">Needs AI check</option><option value="pass">AI passed</option><option value="reject">AI rejected</option></select></div><div class="status" id="status" role="status">Sign in to load your private video warehouse.</div><div class="grid" id="grid"></div></section>
-<footer>AI checks sample frames at approximately 15%, 50% and 85% of the video. The contact sheet is sent to Cloudflare Workers AI for visual classification. A frame-based check can miss events between sampled frames, so uncertain clips are rejected rather than automatically approved.</footer>
+<footer>AI checks sample eight frames at approximately 8%, 20%, 32%, 44%, 56%, 68%, 80% and 92% of the video. The contact sheet is sent to Cloudflare Workers AI for visual classification. A frame-based check can miss events between sampled frames, so uncertain clips are rejected rather than automatically approved.</footer>
 </main>
 <section id="login" class="panel login"><h2>Owner sign-in</h2><p class="sub">Sign in with your REELBOT owner password to inspect private warehouse videos.</p><form id="loginForm"><input id="password" type="password" autocomplete="current-password" placeholder="Owner password" required><button class="primary" type="submit">Sign in</button></form><div class="status" id="loginStatus" role="status"></div></section>
 <script>
@@ -37,24 +37,31 @@ function render(){
  if(!filtered.length){$("grid").innerHTML='<div class="empty" style="grid-column:1/-1">No videos match this filter.</div>';return}
  for(const x of filtered){
   const v=verdict(x),r=x.comedy_result||{},card=document.createElement("article");card.className="card";
-  const thumb=document.createElement("div");thumb.className="preview";thumb.style.display="grid";thumb.style.placeItems="center";thumb.style.color="#91dfaa";thumb.style.font="12px ui-monospace,monospace";thumb.textContent="VIDEO · #"+x.asset_id;
+  const thumb=document.createElement("video");thumb.className="preview";thumb.controls=true;thumb.preload="metadata";thumb.playsInline=true;thumb.src="/api/warehouse/stream?id="+encodeURIComponent(x.asset_id);thumb.setAttribute("aria-label","Preview video "+x.asset_id);
   const body=document.createElement("div");body.className="body";
   const title=document.createElement("div");title.className="title";title.textContent=x.title||("Video #"+x.asset_id);
   const meta=document.createElement("div");meta.className="meta";meta.innerHTML='<span class="tag">'+esc(x.category||"uncategorised")+'</span><span class="tag">'+esc(x.status||"")+'</span><span class="tag '+(v==="pass"?"pass":v==="reject"?"reject":"")+'">'+(v==="pass"?"AI PASSED":v==="reject"?"AI REJECTED":"NOT CHECKED")+'</span>';
   const reason=document.createElement("div");reason.className="reason";reason.textContent=r.reason||x.last_error||"No AI decision recorded yet.";
+  if(r.visual_summary){const summary=document.createElement("div");summary.className="reason";summary.textContent="AI saw: "+r.visual_summary;body.append(title,meta,reason,summary)}else body.append(title,meta,reason);
+  if(r.humor_evidence){const evidence=document.createElement("div");evidence.className="reason";evidence.textContent="Comedy evidence: "+r.humor_evidence;body.append(evidence)}
+  if(r.confidence!==undefined){const confidence=document.createElement("div");confidence.className="meta";confidence.textContent="AI confidence: "+r.confidence+"% · Category match: "+(r.category_match?"yes":"no");body.append(confidence)}
   const buttons=document.createElement("div");buttons.className="buttons";const check=document.createElement("button");check.textContent=v==="pending"?"▶ Run AI check":"↻ Recheck";check.disabled=x.status==="publishing"||x.status==="uploaded";check.addEventListener("click",()=>checkOne(x,check));buttons.append(check);
-  body.append(title,meta,reason,buttons);card.append(thumb,body);$("grid").append(card);
+  body.append(buttons);card.append(thumb,body);$("grid").append(card);
  }
 }
 function metrics(){const p=items.filter(x=>verdict(x)==="pass").length,r=items.filter(x=>verdict(x)==="reject").length;$("total").textContent=items.length;$("passed").textContent=p;$("rejected").textContent=r;$("pending").textContent=items.length-p-r}
 async function load(){if(!authenticated)return;$("status").textContent="Loading stored videos and previous AI decisions…";try{const d=await api("/api/ai/comedy-queue");items=d.items||[];metrics();render();$("status").textContent="Loaded "+items.length+" warehouse videos · "+new Date().toLocaleTimeString()}catch(e){$("status").textContent=e.message;if(/sign in|owner/i.test(e.message))setAuth(false)}}
 function waitEvent(el,name){return new Promise((resolve,reject)=>{const ok=()=>{clean();resolve()};const bad=()=>{clean();reject(Error("This video cannot be decoded by the browser."))};const clean=()=>{el.removeEventListener(name,ok);el.removeEventListener("error",bad)};el.addEventListener(name,ok,{once:true});el.addEventListener("error",bad,{once:true})})}
 async function contactSheet(x){
- const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload="auto";v.src="/api/warehouse/stream?id="+encodeURIComponent(x.asset_id);
+ const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload="auto";v.crossOrigin="same-origin";v.src="/api/warehouse/stream?id="+encodeURIComponent(x.asset_id);
  const loaded=waitEvent(v,"loadedmetadata");v.load();await loaded;
- if(!Number.isFinite(v.duration)||v.duration<=0)throw Error("Invalid video duration.");
- const w=960,h=180,canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;const ctx=canvas.getContext("2d",{willReadFrequently:false});
- for(let i=0;i<3;i++){const t=Math.max(0.1,Math.min(v.duration-0.1,v.duration*[0.15,0.5,0.85][i]));const seek=waitEvent(v,"seeked");v.currentTime=t;await seek;ctx.drawImage(v,i*320,0,320,180)}
+ if(!Number.isFinite(v.duration)||v.duration<=0||v.duration>=60)throw Error("Video duration is invalid or outside the Shorts limit.");
+ const canvas=document.createElement("canvas");canvas.width=1280;canvas.height=360;const ctx=canvas.getContext("2d");
+ const fractions=[0.08,0.20,0.32,0.44,0.56,0.68,0.80,0.92];
+ for(let i=0;i<fractions.length;i++){
+  const t=Math.max(0.05,Math.min(v.duration-0.05,v.duration*fractions[i]));const seek=waitEvent(v,"seeked");v.currentTime=t;await seek;
+  ctx.drawImage(v,(i%4)*320,Math.floor(i/4)*180,320,180);
+ }
  v.removeAttribute("src");v.load();return canvas.toDataURL("image/jpeg",0.72);
 }
 async function checkOne(x,button){
