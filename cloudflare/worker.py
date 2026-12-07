@@ -14,8 +14,6 @@ from urllib.parse import parse_qs, urlencode, urlparse, quote
 
 from workers import fetch
 from workers import WorkerEntrypoint, Response
-from studio import EDITOR_HTML
-from pdf_studio import PDF_STUDIO_HTML
 from youtube_studio import YOUTUBE_UPLOAD_HTML
 from automation_studio import AUTOMATION_HTML
 from system_monitor import MONITOR_HTML
@@ -25,6 +23,7 @@ from live_operations import LIVE_OPERATIONS_HTML
 from comedy_ai_studio import COMEDY_AI_HTML
 from automation_scheduler import calculate_daily_slots, WEEKDAYS
 from brand import LOGO_SVG
+from home_dashboard import HOME_DASHBOARD_HTML
 
 API = "https://commons.wikimedia.org/w/api.php"
 USER_AGENT = "REELBOT-AI/0.4 (rights-aware discovery; https://github.com/sg-nation2001/reelbot-ai)"
@@ -585,9 +584,9 @@ main{max-width:1240px}
 @media(hover:none){.card:hover{transform:none}.controls button,.item button,.save{touch-action:manipulation}}
 .rb-topnav{position:sticky;top:0;z-index:1000;display:flex;gap:7px;align-items:center;flex-wrap:nowrap;overflow-x:auto;padding:10px max(14px,calc((100vw - 1240px)/2));background:#0d1412f2;border-bottom:1px solid #355341;backdrop-filter:blur(14px);scrollbar-width:thin}.rb-topnav a{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;padding:9px 13px;border:1px solid #314638;border-radius:9px;background:#17231b;color:#dcebe0;text-decoration:none;font-size:12px;font-weight:700;white-space:nowrap}.rb-topnav a:hover{border-color:#91dfaa;background:#203528}.rb-topnav a:first-child{background:#284331;border-color:#53785c}@media(max-width:600px){.rb-topnav{gap:6px;padding:8px 10px}.rb-topnav a{padding:9px 11px;font-size:11px}}</style></head><body>
 <header><h1>REELBOT AI <span style="color:#f07824">/ Funny Shorts Studio</span></h1><p>Discover funny clips, inspect licence evidence, and manage your review queue.</p></header>
-<nav class="rb-topnav" aria-label="Main navigation"><a href="/">Home</a><a href="/">Discover</a><a href="/editor">Video Studio</a><a href="/pdf">PDF Studio</a><a href="/automation">Automation</a><a href="/pipeline">4 Stages</a><a href="/warehouse">Video Warehouse</a><a href="/monitor">Monitor</a><a href="/youtube">YouTube</a></nav>
+<nav class="rb-topnav" aria-label="Main navigation"><a href="/">Home</a><a href="/">Discover</a><a href="/automation">Automation</a><a href="/pipeline">4 Stages</a><a href="/warehouse">Video Warehouse</a><a href="/monitor">Monitor</a><a href="/youtube">YouTube</a></nav>
 <main>
-<div class="top"><strong>Discovery workspace</strong><div class="row"><button type="button" onclick="if(history.length>1){history.back()}else{location.href='/automation'}">← Back</button><a href="/editor">Video Studio</a><a href="/automation">Automation</a><a href="/youtube">YouTube Upload</a><span class="badge">Multi-source discovery</span><button id="logout">Sign out</button></div></div>
+<div class="top"><strong>Discovery workspace</strong><div class="row"><button type="button" onclick="if(history.length>1){history.back()}else{location.href='/automation'}">← Back</button><a href="/automation">Automation</a><a href="/youtube">YouTube Upload</a><span class="badge">Multi-source discovery</span><button id="logout">Sign out</button></div></div>
 <div class="notice">A search result is not copyright clearance. Verify the exact licence, attribution, audio/music, third-party and privacy rights. Only explicitly reusable material may proceed to review. REELBOT stores metadata and source links only: it does not copy video files or publish automatically.</div>
 <div class="notice">Open workspace — no password required. Anyone with the site link can access the review queue, so do not save private or sensitive material here.</div>
 <section id="app">
@@ -595,45 +594,7 @@ main{max-width:1240px}
 <section class="panel" id="discoveryRules" style="margin:12px 0"><div class="top"><strong>Discovery rules · choose what REELBOT finds</strong><button type="button" id="resetRules">Reset rules</button></div><p class="meta">Tick or untick rules to filter results. These checks are screening preferences, not copyright clearance.</p><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:9px;margin-top:12px">
 <label class="rule"><input type="checkbox" id="ruleA" checked> Category A · reuse-licence candidates</label><label class="rule"><input type="checkbox" id="ruleB" checked> Category B · YouTube / cross-channel references (reference only)</label><label class="rule"><input type="checkbox" id="ruleNoNC" checked> Exclude NonCommercial licences</label><label class="rule"><input type="checkbox" id="ruleNoND" checked> Exclude NoDerivatives licences</label><label class="rule"><input type="checkbox" id="ruleNeedLicence"> Require licence URL</label><label class="rule"><input type="checkbox" id="ruleNeedCreator"> Require creator/uploader name</label><label class="rule"><input type="checkbox" id="ruleNoUnknown" checked> Hide missing or unknown licences</label><label class="rule"><input type="checkbox" id="ruleNoYTImport" checked> Keep YouTube results reference-only</label><label class="rule"><input type="checkbox" id="ruleFlagBrand" checked> Flag channel names, logos and watermarks for review</label><label class="rule"><input type="checkbox" id="ruleAudio" checked> Require audio/music rights check</label><label class="rule"><input type="checkbox" id="ruleThird" checked> Require privacy and third-party check</label><label class="rule"><input type="checkbox" id="ruleAttribution" checked> Require attribution when licence requires it</label></div><div class="meta" id="rulesSummary" style="margin-top:10px">Both categories enabled. Category B cannot be imported or published without separate permission.</div></section><div id="status" role="status" aria-live="polite">Discovery ready · 8 categories available</div><div id="results" class="grid"><div class="empty">Choose a category and search to discover candidate videos.</div></div>
 <div id="queuePanel" class="panel hidden"><div class="top"><strong>Saved review queue</strong><button id="refreshQueue">Refresh</button></div><div id="queueItems" class="meta">Loading…</div></div>
-<section class="studio">
-  <div class="studio-box">
-    <h2>Video production studio</h2>
-    <div class="studio-help">Create vertical 9:16 Shorts from videos you own or are licensed to reuse. Files stay in your browser; nothing is uploaded to REELBOT.</div>
-    <div class="studio-fields">
-      <label>Add videos from your computer<input id="studioFiles" type="file" accept="video/*" multiple></label>
-      <label>Top headline<input id="studioTop" maxlength="90" placeholder="WAIT FOR IT…"></label>
-      <label>Caption / punchline<textarea id="studioCaption" maxlength="220" placeholder="Add your short caption here"></textarea></label>
-      <label>Creator credit<input id="studioCredit" maxlength="100" placeholder="Creator name (required when licence requires attribution)"></label>
-      <label>Background music / audio tracks (select multiple)<input id="studioMusicFile" type="file" accept="audio/*" multiple></label>
-      <label>Music volume <input id="studioMusicVolume" type="range" min="0" max="100" value="25"></label>
-      <label>Timed subtitles (.srt)<input id="studioSubtitleFile" type="file" accept=".srt,text/plain"></label>
-      <label>Clip transition <select id="studioTransition"><option value="fade">Fade to black</option><option value="cut">Hard cut</option></select></label>
-      <label>Canvas format <select id="studioRatio"><option value="9:16">Vertical 9:16 · Shorts/Reels</option><option value="1:1">Square 1:1</option><option value="16:9">Landscape 16:9</option></select></label>
-      <label>Video framing <select id="studioFit"><option value="cover">Fill frame (crop edges)</option><option value="contain">Fit entire video</option></select></label>
-      <label>Playback speed <select id="studioSpeed"><option value="0.5">0.5× slow</option><option value="0.75">0.75×</option><option value="1" selected>1× normal</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2× fast</option></select></label>
-      <label>Brightness <input id="studioBrightness" type="range" min="50" max="150" value="100"></label>
-      <label>Contrast <input id="studioContrast" type="range" min="50" max="150" value="100"></label>
-      <label>Saturation <input id="studioSaturation" type="range" min="0" max="200" value="100"></label>
-      <label>Text size <input id="studioTextSize" type="range" min="28" max="72" value="48"></label>
-      <label>Text colour <select id="studioTextColor"><option value="#ffffff">White</option><option value="#ffb36b">Warm orange</option><option value="#fff176">Yellow</option><option value="#b8e6ff">Ice blue</option></select></label>
-    </div>
-    <div class="row"><strong>Timeline</strong><span id="sceneCount" class="badge">0 clips</span></div>
-    <div class="studio-actions" style="margin:10px 0"><button id="studioPreviewPlay">Play preview</button><button id="studioPreviewStop">Stop preview</button><button id="studioPreviewNext">Next clip</button></div>
-    <div class="studio-help">Arrange clips in order. Use the up/down controls on each clip. Start and end values are seconds.</div>
-    <div id="studioScenes" class="meta"><div class="empty">Add a video to begin.</div></div>
-    <div class="studio-actions" style="margin-top:14px"><button id="studioClear">Clear timeline</button><button id="studioExport" class="primary">Export Short (WebM)</button><button id="studioMp4">Convert last export to MP4</button></div>
-    <div id="studioStatus" class="studio-status">Ready. Add at least one video.</div>
-  </div>
-  <div class="studio-box">
-    <h2>9:16 preview</h2>
-    <canvas id="studioCanvas" width="720" height="1280"></canvas>
-    <div class="studio-help">Live preview · Changes update the frame and are applied during export.</div>
-    <div class="studio-help">The export renders a vertical video with your headline, caption, creator credit and timed SRT subtitles. Trim clip start/end points, mix up to four background audio tracks, and choose fades or hard cuts. Export WebM, then optionally convert locally to H.264/AAC MP4 with FFmpeg.wasm (up to 120 MB input; first load is large).</div>
-    <video id="studioVideo" class="hidden" playsinline></video><audio id="studioMusic" class="hidden"></audio>
-    <div class="studio-fields"><label><input id="studioRights" type="checkbox"> I own these clips or have verified permission and licence terms for reuse.</label></div>
-    <a id="studioDownload" class="hidden" download="reelbot-short.webm">Download finished Short</a>
-  </div>
-</section>
+
 </section>
 <section class="panel">
  <div class="top"><strong>Publishing center</strong><span class="badge">Manual upload · account authorisation not connected</span></div>
@@ -1169,12 +1130,10 @@ class Default(WorkerEntrypoint):
             return Response(COMEDY_AI_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/live":
             return Response(LIVE_OPERATIONS_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
-        if method == "GET" and path == "/editor":
-            return Response(EDITOR_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
-        if method == "GET" and path == "/pdf":
-            return Response(PDF_STUDIO_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
-        if method == "GET" and path == "/":
+        if method == "GET" and path == "/discover":
             return Response(HOME, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store, max-age=0"})
+        if method == "GET" and path == "/":
+            return Response(HOME_DASHBOARD_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store, max-age=0"})
         if method == "GET" and path == "/api/categories":
             payload = {key: value[0] for key, value in FUNNY_CATEGORIES.items()}
             return Response(json.dumps(payload), headers={"content-type": "application/json; charset=utf-8"})
