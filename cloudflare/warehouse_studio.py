@@ -15,6 +15,33 @@ footer{padding:14px 0 24px;color:#718078;font-size:10px;line-height:1.6}
 @media(max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.shell{padding:12px}.head{margin:6px 0 14px}.brand{gap:9px}.head-actions{width:100%}.head-actions button{flex:1}.metrics{gap:8px;margin:12px 0}.metric{padding:11px}.metric b{font-size:21px}.toolbar{grid-template-columns:1fr 1fr}.toolbar input{grid-column:1/-1}.grid{grid-template-columns:minmax(0,1fr);gap:10px}.video{display:grid;grid-template-columns:39% minmax(0,1fr)}.thumb{height:100%;min-height:130px;aspect-ratio:auto}.play{width:40px;height:40px}.vbody{padding:11px}.vtitle{font-size:12px;min-height:0}.vdetails{grid-template-columns:1fr;gap:3px}.vmeta{margin:7px 0}.vactions{margin-top:7px}.vactions button{font-size:11px;padding:8px 5px}.tabs{display:grid;grid-template-columns:1fr 1fr}.tab{justify-content:center}.panel{padding:11px;border-radius:12px}.dialog{padding:11px}.player{max-height:68dvh}}
 @media(max-width:360px){.video{grid-template-columns:1fr}.thumb{aspect-ratio:16/9;min-height:0}.vdetails{grid-template-columns:1fr 1fr}}
+
+/* Compact tile layout: fit more videos on screen and reduce scrolling */
+.grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.video{display:flex;flex-direction:column}
+.thumb{aspect-ratio:16/9;min-height:0;height:auto}
+.vbody{padding:10px}
+.vtitle{font-size:12px;min-height:34px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.vmeta{margin:6px 0}
+.vdetails{grid-template-columns:1fr 1fr;gap:5px;font-size:9px;margin:7px 0}
+.vactions{margin-top:7px}
+.vactions button{min-height:34px;padding:7px;font-size:11px}
+.play{width:38px;height:38px;font-size:16px}
+@media(max-width:1000px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:650px){
+ .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .video{display:flex;flex-direction:column}
+ .thumb{aspect-ratio:16/9;min-height:0;height:auto}
+ .vbody{padding:8px}
+ .vtitle{font-size:11px;min-height:31px}
+ .vdetails{grid-template-columns:1fr;gap:3px;font-size:9px}
+ .vmeta{margin:5px 0}
+ .chip{font-size:9px;padding:3px 6px}
+ .vactions button{font-size:10px;padding:6px 3px;min-height:32px}
+ .play{width:34px;height:34px}
+}
+@media(max-width:350px){.grid{grid-template-columns:1fr 1fr}.vbody{padding:7px}.vdetails{font-size:8px}}
+
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 </style></head><body>
 <nav class="nav" aria-label="Main navigation"><a href="/">Home</a><a href="/">Discover</a><a href="/editor">Video Studio</a><a href="/pdf">PDF Studio</a><a href="/automation">Automation</a><a href="/pipeline">4 Stages</a><a href="/warehouse" class="active">Video Warehouse</a><a href="/monitor">Monitor</a><a href="/youtube">YouTube</a></nav>
