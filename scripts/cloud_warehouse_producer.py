@@ -40,7 +40,10 @@ def probe(path: Path):
         raise TooLongVideo(duration)
     if not video or duration <= 0:
         raise ValueError("Downloaded source is not a valid video under 60 seconds.")
-    return duration, int(video.get("width") or 0), int(video.get("height") or 0)
+    width, height = int(video.get("width") or 0), int(video.get("height") or 0)
+    if width < 160 or height < 90:
+        raise ValueError(f"Source resolution is too low for reliable content review: {width}x{height}.")
+    return duration, width, height
 
 def comedy_contact_sheet(path: Path, duration: float) -> str:
     """Sample eight moments and build a 4x2 contact sheet for sequence-level review."""
@@ -328,7 +331,7 @@ def main():
                 failed += 1
                 status = exc.response.status_code if exc.response is not None else None
                 reason = f"Source media returned HTTP {status}: {str(exc)[:220]}"
-                if status in (401, 403, 404, 410):
+                if status in (401, 403, 404, 409, 410):
                     # These are deterministic source failures, not transient retries.
                     # Quarantine this candidate so the next eligible candidate can
                     # fill the same warehouse slot in this run.
