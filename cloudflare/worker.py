@@ -1368,7 +1368,9 @@ class Default(WorkerEntrypoint):
                 ).bind(*category_keys).run()
                 if getattr(promoted, "meta", None):
                     print("warehouse_auto_admission_changes", promoted.meta.get("changes", 0))
-                count = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing','uploaded')").first()
+                # Warehouse capacity is physical R2 inventory, not historical
+                # YouTube upload records whose R2 objects have already been deleted.
+                count = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing')").first()
                 ready_count = int((count or {}).get("n", 0))
                 capacity = max(0, 100 - ready_count)
                 diagnostics = await db.prepare(
