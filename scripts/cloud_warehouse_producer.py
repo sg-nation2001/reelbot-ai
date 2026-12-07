@@ -331,7 +331,10 @@ def main():
                 failed += 1
                 status = exc.response.status_code if exc.response is not None else None
                 reason = f"Source media returned HTTP {status}: {str(exc)[:220]}"
-                if status in (401, 403, 404, 409, 410):
+                if status == 409:
+                    # The Worker already recorded and rejected a SHA-256 duplicate.
+                    print(f"DUPLICATE_MEDIA_REJECTED item={item_id}: {reason}; moving to next candidate.")
+                elif status in (401, 403, 404, 410):
                     # These are deterministic source failures, not transient retries.
                     # Quarantine this candidate so the next eligible candidate can
                     # fill the same warehouse slot in this run.
