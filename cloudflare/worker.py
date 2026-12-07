@@ -1144,23 +1144,37 @@ class Default(WorkerEntrypoint):
                     limit = max(1, min(5, int((query.get("limit") or ["3"])[0])))
                     rows = await db.prepare(
                         """SELECT a.id AS asset_id, a.review_item_id AS id, a.title, a.category,
-                                  a.duration_seconds, a.status
+                                  a.duration_seconds, a.status, a.object_key
                            FROM video_assets a JOIN review_items r ON r.id = a.review_item_id
                            WHERE a.status IN ('stored_only','ready','failed')
                              AND NOT EXISTS (
                                SELECT 1 FROM audit_log l
                                WHERE l.item_id = a.review_item_id
-                                 AND l.event_type IN ('comedy_ai_pass','comedy_ai_rejected')
+                                 AND l.event_type IN ('comedy_ai_pass','comedy_ai_rejected','comedy_ai_error')
                                  AND l.id = (
                                    SELECT MAX(last.id) FROM audit_log last
                                    WHERE last.item_id = a.review_item_id
-                                     AND last.event_type IN ('comedy_ai_pass','comedy_ai_rejected')
+                                     AND last.event_type IN ('comedy_ai_pass','comedy_ai_rejected','comedy_ai_error')
                                  )
                              )
                            ORDER BY a.created_at ASC LIMIT ?"""
                     ).bind(limit).all()
-                    return _json({"items": [dict(row) for row in (rows.results or [])],
-                                  "limit": limit, "source": "R2 warehouse assets without a final comedy verdict"},
+                    items = []
+                    for row in (rows.results or []):
+                        item = dict(row)
+                        head = await bucket.head(str(item.get("object_key") or ""))
+                        if head is None:
+                            reason = "R2 source object is missing; automatic AI audit skipped."
+                            await db.prepare(
+                                "INSERT INTO audit_log (event_type,item_id,actor,details_json) VALUES ('comedy_ai_error',?,'warehouse_audit',?)"
+                            ).bind(int(item["id"]), json.dumps({"asset_id": int(item["asset_id"]), "reason": reason, "retryable": False})).run()
+                            await db.prepare(
+                                "UPDATE video_assets SET status='failed',last_error=?,updated_at=? WHERE id=? AND status!='uploaded'"
+                            ).bind(reason, int(time.time()), int(item["asset_id"])).run()
+                            continue
+                        item.pop("object_key", None)
+                        items.append(item)
+                    return _json({"items": items, "limit": limit, "source": "R2 warehouse assets without a final comedy verdict"},
                                  200, {"Cache-Control": "no-store"})
                 if method != "GET":
                     return _json({"error": "Method not allowed."}, 405)
