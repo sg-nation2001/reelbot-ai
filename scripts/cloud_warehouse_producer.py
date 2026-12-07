@@ -101,6 +101,8 @@ def main():
     print("Eligibility diagnostics: " + json.dumps(diagnostics, sort_keys=True))
     stored = attempted = failed = rejected_long = 0
     processed_ids = set()
+    discovery_rounds = 0
+    discovery_added = 0
 
     # Re-query after rejecting an overlength source so the next approved candidate
     # takes its place in the same run. Never trust catalogue duration alone.
@@ -110,6 +112,20 @@ def main():
         payload = response.json()
         batch = [x for x in (payload.get("items") or []) if int(x.get("id") or 0) not in processed_ids]
         if not batch:
+            # The current queue can be exhausted by stale, duplicate, or inaccessible
+            # provider URLs. Discover replacements immediately instead of waiting for
+            # the next cron run or retrying the same candidate forever.
+            if discovery_rounds < 3:
+                discovery_rounds += 1
+                try:
+                    added = replenish_review_queue()
+                    discovery_added += added
+                    print(f"WAREHOUSE_DISCOVERY_ROUND {discovery_rounds}/3: newly_saved={added}")
+                    if added:
+                        processed_ids.clear()
+                        continue
+                except Exception as discovery_exc:
+                    print(f"DISCOVERY_REPLENISHMENT_FAILED: {type(discovery_exc).__name__}: {str(discovery_exc)[:240]}")
             break
         for item in batch:
             if ready + stored >= 100:
@@ -195,6 +211,40 @@ def main():
                     raise RuntimeError("Overlength source was not confirmed rejected.")
                 rejected_long += 1
                 print(f"DURATION_REJECTED item={item_id}: {exc.duration:.2f}s; removed from approved storage queue; fetching replacement.")
+            except requests.HTTPError as exc:
+                failed += 1
+                status = exc.response.status_code if exc.response is not None else None
+                reason = f"Source media returned HTTP {status}: {str(exc)[:220]}"
+                if status in (401, 403, 404, 410):
+                    # These are deterministic source failures, not transient retries.
+                    # Quarantine this candidate so the next eligible candidate can
+                    # fill the same warehouse slot in this run.
+                    rejected = requests.post(
+                        CLOUD_URL + "/api/warehouse/reject-invalid",
+                        json={"item_id": item_id, "reason": reason},
+                        headers={**HEADERS, "Content-Type": "application/json"},
+                        timeout=(10, 30),
+                    )
+                    rejected.raise_for_status()
+                    if rejected.json().get("rejected"):
+                        print(f"INACCESSIBLE_SOURCE_QUARANTINED item={item_id}: HTTP {status}; moving to replacement candidate.")
+                    else:
+                        print(f"INACCESSIBLE_SOURCE_NOT_QUARANTINED item={item_id}: HTTP {status}; {rejected.text[:180]}")
+                else:
+                    print(f"TRANSIENT_STORAGE_FAILURE item={item_id}: {reason}; leaving candidate approved for next scheduled retry.")
+            except ValueError as exc:
+                failed += 1
+                rejected = requests.post(
+                    CLOUD_URL + "/api/warehouse/reject-invalid",
+                    json={"item_id": item_id, "reason": str(exc)[:280]},
+                    headers={**HEADERS, "Content-Type": "application/json"},
+                    timeout=(10, 30),
+                )
+                rejected.raise_for_status()
+                if rejected.json().get("rejected"):
+                    print(f"INVALID_SOURCE_QUARANTINED item={item_id}: {str(exc)[:220]}; moving to replacement candidate.")
+                else:
+                    print(f"INVALID_SOURCE_NOT_QUARANTINED item={item_id}: {str(exc)[:220]}")
             except Exception as exc:
                 failed += 1
                 print(f"STORAGE_FAILURE item={item_id}: {type(exc).__name__}: {str(exc)[:300]}")
@@ -204,17 +254,11 @@ def main():
     if final_count >= 100:
         print("WAREHOUSE_TARGET_REACHED: 100 verified original videos under 60 seconds are confirmed in R2.")
         return 0
-    if attempted == 0:
-        print("WAREHOUSE_WAITING: no eligible approved candidates in the queue.")
-        try:
-            added = replenish_review_queue()
-            if added:
-                print(f"WAREHOUSE_AUTO_QUEUE_READY: {added} short reusable funny-video candidates were admitted automatically; the next producer run will store them after FFprobe confirms actual duration under 60 seconds.")
-            else:
-                print("WAREHOUSE_WAITING_FOR_SOURCE: no new qualifying short reusable funny-video candidates found.")
-        except Exception as exc:
-            print(f"DISCOVERY_REPLENISHMENT_FAILED: {type(exc).__name__}: {str(exc)[:240]}")
+    if attempted == 0 and discovery_added == 0:
+        print("WAREHOUSE_WAITING_FOR_SOURCE: discovery returned no newly saved, rights-eligible short video candidates.")
         return 0
+    if discovery_added:
+        print(f"WAREHOUSE_DISCOVERY_ADDED: {discovery_added} candidate(s) saved for the next producer cycle.")
     if failed and stored == 0:
         print(f"WAREHOUSE_INCOMPLETE: {100-final_count} slots remain; {failed} candidate(s) failed and no new object was stored. The next scheduled run will retry.")
         return 3
