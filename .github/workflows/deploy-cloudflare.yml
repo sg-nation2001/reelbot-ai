@@ -90,17 +90,10 @@ jobs:
         run: uv run pywrangler deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      - name: Configure and activate Cloudflare R2 metrics API token for usage dashboard
+      - name: Configure Cloudflare R2 metrics API token for usage dashboard
         shell: bash
         run: |
           set -euo pipefail
-          output="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | npx --yes wrangler@4 versions secret put CLOUDFLARE_API_TOKEN 2>&1)"
-          printf '%s\n' "$output"
-          version_id="$(printf '%s\n' "$output" | sed -nE 's/.*Created version ([0-9a-f-]{36}).*/\1/p' | tail -n 1)"
-          if [[ ! "$version_id" =~ ^[0-9a-f-]{36}$ ]]; then
-            echo "Could not identify the Worker version created with the metrics token." >&2
-            exit 1
-          fi
-          npx --yes wrangler@4 versions deploy "${version_id}@100%" --yes
+          printf '%s' "$CLOUDFLARE_API_TOKEN" | npx --yes wrangler@4 secret put CLOUDFLARE_API_TOKEN
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
