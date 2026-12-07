@@ -1086,9 +1086,12 @@ class Default(WorkerEntrypoint):
                 ).bind(item_id, object_key, title or approved["title"], category or approved["category"],
                        mime_type, size, digest, duration, width, height, now, now).run()
                 asset = await db.prepare("SELECT id, object_key, file_size, sha256, status FROM video_assets WHERE review_item_id = ?").bind(item_id).first()
-                await db.prepare(
-                    "INSERT INTO audit_log (event_type,item_id,actor,details_json) VALUES ('warehouse_object_stored',?,'cloud_warehouse_producer',?)"
-                ).bind(item_id, json.dumps({"asset_id": int(asset["id"]), "size_bytes": size, "duration_seconds": duration, "sha256": digest})).run()
+                try:
+                    await db.prepare(
+                        "INSERT INTO audit_log (event_type,item_id,actor,details_json) VALUES ('warehouse_object_stored',?,'cloud_warehouse_producer',?)"
+                    ).bind(item_id, json.dumps({"asset_id": int(asset["id"]), "size_bytes": size, "duration_seconds": duration, "sha256": digest})).run()
+                except Exception:
+                    pass  # Telemetry must never turn a confirmed R2 write into a false failure.
                 return _json({"stored": True, "storage_only": True, "asset": asset}, 201, {"Cache-Control": "no-store"})
             except Exception as exc:
                 return _json({"error": "Warehouse store failed: " + str(exc)[:240]}, 500)
@@ -2130,9 +2133,12 @@ class Default(WorkerEntrypoint):
                 except Exception:
                     return _json({"claimed": False, "reason": "already_claimed"})
                 job = await db.prepare("SELECT id FROM cloud_publish_jobs WHERE review_item_id = ? ORDER BY id DESC LIMIT 1").bind(item["id"]).first()
-                await db.prepare(
-                    "INSERT INTO audit_log (event_type,item_id,actor,details_json) VALUES ('warehouse_video_allocated',?,'cloud_publisher',?)"
-                ).bind(int(item["id"]), json.dumps({"job_id": int(job["id"]), "slot_id": int(slot["id"]), "asset_id": int(item["asset_id"])})).run()
+                try:
+                    await db.prepare(
+                        "INSERT INTO audit_log (event_type,item_id,actor,details_json) VALUES ('warehouse_video_allocated',?,'cloud_publisher',?)"
+                    ).bind(int(item["id"]), json.dumps({"job_id": int(job["id"]), "slot_id": int(slot["id"]), "asset_id": int(item["asset_id"])})).run()
+                except Exception:
+                    pass  # Telemetry must not block an already-created publishing claim.
                 return _json({"claimed": True, "job_id": job["id"], "item": item}, 200, {"Cache-Control": "no-store"})
 
             if path == "/api/cloud-publisher/complete":
