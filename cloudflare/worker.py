@@ -2479,14 +2479,19 @@ class Default(WorkerEntrypoint):
                         title = str(body.get("title") or job["title"] or "Untitled Short")[:100]
                         category = str(body.get("category_key") or job["category"] or "uncategorized")[:80]
                         video_url = "https://www.youtube.com/watch?v=" + quote(video_id, safe="")
-                        await db.batch([
+                        completion_statements = [
                             db.prepare("UPDATE cloud_publish_jobs SET status = 'uploaded', video_id = ?, completed_at = ?, error = '' WHERE id = ? AND status = 'uploading'").bind(video_id, now, job_id),
                             db.prepare("UPDATE video_assets SET status = 'uploaded', youtube_video_id = ?, published_at = ?, updated_at = ?, last_error = '' WHERE id = ?").bind(video_id, now, now, job["asset_id"]),
                             db.prepare("UPDATE automation_slots SET status = 'published', updated_at = ?, notes = ? WHERE id = ?").bind(now, "Published publicly to YouTube: " + video_url, job["slot_id"]),
                             db.prepare("INSERT OR IGNORE INTO youtube_uploads (video_id, title, category_key, privacy_status, uploaded_at, video_url) VALUES (?, ?, ?, 'public', ?, ?)").bind(video_id, title, category, now, video_url),
-                            db.prepare("INSERT OR IGNORE INTO youtube_upload_channels (video_id,channel_slot,uploaded_at) VALUES (?,?,?)").bind(video_id, int(job.get("channel_slot") or 1), now),
-                            db.prepare("INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('cloud_video_uploaded', ?, 'cloud_publisher', ?)").bind(job["review_item_id"], json.dumps({"video_id": video_id, "privacy_status": "public"})),
-                        ])
+                            db.prepare("INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('cloud_video_uploaded', ?, 'cloud_publisher', ?)").bind(job["review_item_id"], json.dumps({"video_id": video_id, "privacy_status": "public", "channel_slot": job.get("channel_slot")})),
+                        ]
+                        if int(job.get("channel_slot") or 0) in range(1, 11):
+                            completion_statements.insert(
+                                4,
+                                db.prepare("INSERT OR IGNORE INTO youtube_upload_channels (video_id,channel_slot,uploaded_at) VALUES (?,?,?)").bind(video_id, int(job["channel_slot"]), now)
+                            )
+                        await db.batch(completion_statements)
                         # Once YouTube has confirmed a public upload and the database
                         # has recorded it, remove only the R2 media object. Keep the
                         # video_assets row, YouTube ID, review record and audit trail.
