@@ -1261,7 +1261,7 @@ class Default(WorkerEntrypoint):
         if method == "GET" and path == "/monitor":
             return Response(_workspace_page(MONITOR_HTML, "/monitor"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/pipeline":
-            return Response(_workspace_page(PIPELINE_HTML, "/live"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+            return Response(_workspace_page(PIPELINE_HTML, "/pipeline"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/warehouse":
             return Response(_workspace_page(WAREHOUSE_HTML, "/warehouse"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/comedy-ai":
@@ -1271,7 +1271,7 @@ class Default(WorkerEntrypoint):
         if method == "GET" and path == "/operator":
             return Response(_workspace_page(OPERATOR_HTML, "/operator"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/discover":
-            return Response(HOME, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store, max-age=0"})
+            return Response(_workspace_page(HOME, "/discover"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store, max-age=0"})
         if method == "GET" and path == "/":
             return Response(_workspace_page(HOME_DASHBOARD_HTML, "/"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store, max-age=0"})
         if method == "GET" and path == "/api/categories":
