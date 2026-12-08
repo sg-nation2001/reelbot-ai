@@ -1351,8 +1351,12 @@ class Default(WorkerEntrypoint):
             db = self.env.DB
             # Ensure the Operator persistence tables exist even if a prior
             # deployment skipped the migration for this D1 environment.
-            await db.prepare("CREATE TABLE IF NOT EXISTS operator_tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','in_progress','done')), priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low','normal','high','urgent')), created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run()
-            await db.prepare("CREATE TABLE IF NOT EXISTS operator_chat_events (id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL CHECK (role IN ('user','assistant')), message TEXT NOT NULL, created_at INTEGER NOT NULL)").run()
+            try:
+                await db.prepare("CREATE TABLE IF NOT EXISTS operator_tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','in_progress','done')), priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low','normal','high','urgent')), created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run()
+                await db.prepare("CREATE TABLE IF NOT EXISTS operator_chat_events (id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL CHECK (role IN ('user','assistant')), message TEXT NOT NULL, created_at INTEGER NOT NULL)").run()
+            except Exception as exc:
+                print("OPERATOR_SCHEMA_BOOTSTRAP_ERROR: " + type(exc).__name__ + ": " + str(exc)[:240])
+                return _json({"error":"AI Operator database setup failed. Contact the owner administrator.","stage":"schema_bootstrap","error_type":type(exc).__name__},503)
             if path == "/api/operator/admin/setup" and method == "POST":
                 await db.prepare("CREATE TABLE IF NOT EXISTS operator_admin_config (id INTEGER PRIMARY KEY CHECK(id=1), admin_id TEXT NOT NULL, salt TEXT NOT NULL, password_hash TEXT NOT NULL, created_at INTEGER NOT NULL)").run()
                 existing_admin = await db.prepare("SELECT id FROM operator_admin_config WHERE id=1").first()
@@ -1399,11 +1403,19 @@ class Default(WorkerEntrypoint):
                                "admin_configured":admin_configured,
                                "admin_authenticated":await _admin_session(request,db)})
             if path == "/api/operator/history" and method == "GET":
-                rows = await db.prepare("SELECT id,role,message,created_at FROM operator_chat_events ORDER BY id DESC LIMIT 40").all()
-                return _json({"messages":list(reversed(rows.get("results") or []))},200,{"Cache-Control":"private, no-store"})
+                try:
+                    rows = await db.prepare("SELECT id,role,message,created_at FROM operator_chat_events ORDER BY id DESC LIMIT 40").all()
+                    return _json({"messages":list(reversed(rows.get("results") or []))},200,{"Cache-Control":"private, no-store"})
+                except Exception as exc:
+                    print("OPERATOR_HISTORY_ERROR: " + type(exc).__name__ + ": " + str(exc)[:240])
+                    return _json({"error":"Chat history could not be loaded.","stage":"history_query","error_type":type(exc).__name__},503)
             if path == "/api/operator/tasks" and method == "GET":
-                rows = await db.prepare("SELECT id,title,description,status,priority,created_at,updated_at FROM operator_tasks ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, updated_at DESC LIMIT 100").all()
-                return _json({"tasks": rows.get("results") or []})
+                try:
+                    rows = await db.prepare("SELECT id,title,description,status,priority,created_at,updated_at FROM operator_tasks ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, updated_at DESC LIMIT 100").all()
+                    return _json({"tasks": rows.get("results") or []})
+                except Exception as exc:
+                    print("OPERATOR_TASKS_READ_ERROR: " + type(exc).__name__ + ": " + str(exc)[:240])
+                    return _json({"error":"Task board could not be loaded.","stage":"tasks_query","error_type":type(exc).__name__},503)
             if path == "/api/operator/tasks" and method in ("POST", "PATCH"):
                 body = await request.json()
                 if method == "POST":
