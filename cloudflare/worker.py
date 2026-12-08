@@ -2401,27 +2401,31 @@ class Default(WorkerEntrypoint):
                 if media.scheme != "https" or not (media.hostname in allowed_hosts or (media.hostname or "").endswith(".archive.org") or (media.hostname or "").endswith(".pixabay.com")):
                     return _json({"claimed": False, "reason": "media_host_not_allowed"})
                 try:
+                    claim_insert = await db.prepare(
+                        """INSERT INTO cloud_publish_jobs (review_item_id, slot_id, status, claimed_at)
+                           VALUES (?, ?, 'uploading', ?)
+                           ON CONFLICT(review_item_id) DO UPDATE SET
+                             slot_id = excluded.slot_id,
+                             status = 'uploading',
+                             claimed_at = excluded.claimed_at,
+                             completed_at = NULL,
+                             error = ''
+                           WHERE cloud_publish_jobs.status = 'failed'"""
+                    ).bind(item["id"], slot["id"], now).run()
+                    if int(getattr(claim_insert, "meta", {}).get("changes", 0) or 0) < 1:
+                        return _json({"claimed": False, "reason": "already_claimed"})
+                    job = await db.prepare("SELECT id FROM cloud_publish_jobs WHERE review_item_id = ? ORDER BY id DESC LIMIT 1").bind(item["id"]).first()
                     await db.batch([
-                        db.prepare("""INSERT INTO cloud_publish_jobs (review_item_id, slot_id, status, claimed_at)
-                                      VALUES (?, ?, 'uploading', ?)
-                                      ON CONFLICT(review_item_id) DO UPDATE SET
-                                        slot_id = excluded.slot_id,
-                                        status = 'uploading',
-                                        claimed_at = excluded.claimed_at,
-                                        completed_at = NULL,
-                                        error = ''
-                                      WHERE cloud_publish_jobs.status = 'failed'""").bind(item["id"], slot["id"], now),
+                        db.prepare(
+                            """INSERT INTO youtube_publish_assignments (job_id,channel_slot,assigned_at)
+                               VALUES (?,?,?) ON CONFLICT(job_id) DO UPDATE SET
+                               channel_slot=excluded.channel_slot,assigned_at=excluded.assigned_at"""
+                        ).bind(int(job["id"]), channel_slot, now),
                         db.prepare("UPDATE automation_slots SET status = 'ready', updated_at = ?, notes = 'Claimed by cloud YouTube publisher for channel slot ' || ? || '.' WHERE id = ? AND status = 'waiting_for_content'").bind(now, channel_slot, slot["id"]),
                         db.prepare("UPDATE youtube_channels SET last_used_at = ? WHERE slot_number = ? AND enabled = 1").bind(now, channel_slot),
                     ])
                 except Exception:
                     return _json({"claimed": False, "reason": "already_claimed"})
-                job = await db.prepare("SELECT id FROM cloud_publish_jobs WHERE review_item_id = ? ORDER BY id DESC LIMIT 1").bind(item["id"]).first()
-                await db.prepare(
-                    """INSERT INTO youtube_publish_assignments (job_id,channel_slot,assigned_at)
-                       VALUES (?,?,?) ON CONFLICT(job_id) DO UPDATE SET
-                       channel_slot=excluded.channel_slot,assigned_at=excluded.assigned_at"""
-                ).bind(int(job["id"]), channel_slot, now).run()
                 try:
                     await db.prepare(
                         "INSERT INTO audit_log (event_type,item_id,actor,details_json) VALUES ('warehouse_video_allocated',?,'cloud_publisher',?)"
