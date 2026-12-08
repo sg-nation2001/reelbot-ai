@@ -28,6 +28,7 @@ _HARD_EXCLUDED = {
     "nude", "nudity", "genital", "penis", "vagina", "breast",
     "gore", "graphic", "corpse", "autopsy", "bloodshed",
     "weapon", "shooting", "suicide", "selfharm",
+    "birth", "anatomy", "medical", "surgery",
 }
 _CATEGORY_WORDS = {
     "animals_and_pets": {"animal", "animals", "pet", "pets", "dog", "dogs", "cat", "cats", "puppy", "kitten"},
