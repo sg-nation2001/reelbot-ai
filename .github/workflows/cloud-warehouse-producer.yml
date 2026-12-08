@@ -1,17 +1,9 @@
 name: REELBOT Cloud Video Warehouse Producer
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "scripts/cloud_warehouse_producer.py"
-      - ".github/workflows/cloud-warehouse-producer.yml"
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
-  workflow_run:
-    workflows: ["Deploy REELBOT AI to Cloudflare"]
-    types: [completed]
 
 permissions:
   contents: read
