@@ -1378,6 +1378,9 @@ class Default(WorkerEntrypoint):
                                "github_write_available": bool(str(getattr(self.env, "GITHUB_TOKEN", "") or "").strip()),
                                "admin_configured":admin_configured,
                                "admin_authenticated":await _admin_session(request,db)})
+            if path == "/api/operator/history" and method == "GET":
+                rows = await db.prepare("SELECT id,role,message,created_at FROM operator_chat_events ORDER BY id DESC LIMIT 40").all()
+                return _json({"messages":list(reversed(rows.get("results") or []))},200,{"Cache-Control":"private, no-store"})
             if path == "/api/operator/tasks" and method == "GET":
                 rows = await db.prepare("SELECT id,title,description,status,priority,created_at,updated_at FROM operator_tasks ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, updated_at DESC LIMIT 100").all()
                 return _json({"tasks": rows.get("results") or []})
@@ -1590,8 +1593,9 @@ class Default(WorkerEntrypoint):
                 channel_question = any(term in lower_message for term in ("channel","channels","connected account","connected accounts"))
                 if upload_question and snapshot.get("verified_uploading_answer"):
                     reply = snapshot["verified_uploading_answer"]
+                    await db.prepare("INSERT INTO operator_chat_events(role,message,created_at) VALUES('assistant',?,?)").bind(reply,int(time.time())).run()
                     return _json({"reply":reply,"model_ready":True,"tasks_changed":False,
-                                  "context_summary":"Authoritative answer from the YouTube upload ledger and publisher job records.",
+                                  "context_summary":"I checked the verified YouTube upload ledger and publisher job records.",
                                   "metrics_errors":snapshot["metrics_errors"]})
                 if channel_question:
                     channel_metric = snapshot.get("channels", {})
@@ -1601,8 +1605,9 @@ class Default(WorkerEntrypoint):
                         reply = f"D1 currently records {connected} connected YouTube channel(s), of which {enabled} are enabled for rotation. These are saved channel connections, not the number of channel slots available."
                     else:
                         reply = "I could not read the connected-channel table. The channel metric failed; I will not report zero as a verified count."
+                    await db.prepare("INSERT INTO operator_chat_events(role,message,created_at) VALUES('assistant',?,?)").bind(reply,int(time.time())).run()
                     return _json({"reply":reply,"model_ready":True,"tasks_changed":False,
-                                  "context_summary":"Connected-channel count read directly from youtube_channels.",
+                                  "context_summary":"I checked the saved YouTube channel connections.",
                                   "metrics_errors":snapshot["metrics_errors"]})
                 if ai is None:
                     return _json({"error":"Cloudflare Workers AI is not configured. Verified channel/upload status above remains available."},503)
@@ -1707,7 +1712,12 @@ class Default(WorkerEntrypoint):
                     return _json({"reply":reply,"model_ready":True,"tasks_changed":created>0,"tasks_created":created,
                                   "context_summary":"Live snapshot attached: review queue, warehouse, connected channels, automation and task board."})
                 except Exception as exc:
-                    return _json({"error":"AI Operator could not complete the request: "+str(exc)[:240]},503)
+                    safe_message = "I hit a temporary internal error while checking that. Please try again in a moment."
+                    try:
+                        await db.prepare("INSERT INTO operator_chat_events(role,message,created_at) VALUES('assistant',?,?)").bind(safe_message,int(time.time())).run()
+                    except Exception:
+                        pass
+                    return _json({"error":safe_message,"error_type":type(exc).__name__},503)
             return _json({"error":"Operator endpoint not found."},404)
 
         if path == "/api/warehouse/store":
