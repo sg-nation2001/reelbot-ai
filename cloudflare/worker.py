@@ -1351,15 +1351,32 @@ class Default(WorkerEntrypoint):
             if not (getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "") or not await _owner_session(request, self.env.DB):
                 return _json({"error": "Owner sign-in required."}, 401)
             db = self.env.DB
-            if path == "/api/operator/admin/login" and method == "POST":
-                admin_id = str(getattr(self.env, "REELBOT_ADMIN_ID", "") or "")
-                admin_password = str(getattr(self.env, "REELBOT_ADMIN_PASSWORD", "") or "")
-                if not admin_id or not admin_password:
-                    return _json({"error":"Admin credentials are not configured on the server yet."},503)
+            if path == "/api/operator/admin/setup" and method == "POST":
+                await db.prepare("CREATE TABLE IF NOT EXISTS operator_admin_config (id INTEGER PRIMARY KEY CHECK(id=1), admin_id TEXT NOT NULL, salt TEXT NOT NULL, password_hash TEXT NOT NULL, created_at INTEGER NOT NULL)").run()
+                existing_admin = await db.prepare("SELECT id FROM operator_admin_config WHERE id=1").first()
+                if existing_admin:
+                    return _json({"error":"Admin credentials are already set. Use the login form."},409)
                 body = await request.json()
-                supplied_id = str(body.get("admin_id") or "")
+                admin_id = str(body.get("admin_id") or "").strip()
+                admin_password = str(body.get("admin_password") or "")
+                if len(admin_id) < 4 or len(admin_id) > 80 or len(admin_password) < 12 or len(admin_password) > 256:
+                    return _json({"error":"Use an Admin ID of 4–80 characters and a password of at least 12 characters."},400)
+                salt = secrets.token_bytes(16)
+                password_hash = hashlib.pbkdf2_hmac("sha256",admin_password.encode("utf-8"),salt,160000)
+                await db.prepare("INSERT INTO operator_admin_config(id,admin_id,salt,password_hash,created_at) VALUES(1,?,?,?,?)").bind(admin_id,base64.b64encode(salt).decode("ascii"),base64.b64encode(password_hash).decode("ascii"),int(time.time())).run()
+                return _json({"ok":True,"configured":True},201,{"Cache-Control":"no-store"})
+            if path == "/api/operator/admin/login" and method == "POST":
+                await db.prepare("CREATE TABLE IF NOT EXISTS operator_admin_config (id INTEGER PRIMARY KEY CHECK(id=1), admin_id TEXT NOT NULL, salt TEXT NOT NULL, password_hash TEXT NOT NULL, created_at INTEGER NOT NULL)").run()
+                admin = await db.prepare("SELECT admin_id,salt,password_hash FROM operator_admin_config WHERE id=1").first()
+                if not admin:
+                    return _json({"error":"Create your Admin ID and password first."},409)
+                body = await request.json()
+                supplied_id = str(body.get("admin_id") or "").strip()
                 supplied_password = str(body.get("admin_password") or "")
-                if not hmac.compare_digest(supplied_id, admin_id) or not hmac.compare_digest(supplied_password, admin_password):
+                salt = base64.b64decode(admin["salt"])
+                expected = base64.b64decode(admin["password_hash"])
+                actual = hashlib.pbkdf2_hmac("sha256",supplied_password.encode("utf-8"),salt,160000)
+                if not hmac.compare_digest(supplied_id,admin["admin_id"]) or not hmac.compare_digest(actual,expected):
                     return _json({"error":"Admin ID or password is incorrect."},401)
                 await db.prepare("CREATE TABLE IF NOT EXISTS operator_admin_sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)").run()
                 token = secrets.token_urlsafe(36)
@@ -1373,7 +1390,8 @@ class Default(WorkerEntrypoint):
                 return _json({"ok":True},200,{"Set-Cookie":"rb_admin_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict","Cache-Control":"no-store"})
             if method == "GET" and path == "/api/operator/status":
                 await db.prepare("CREATE TABLE IF NOT EXISTS operator_admin_sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)").run()
-                admin_configured = bool(str(getattr(self.env,"REELBOT_ADMIN_ID","") or "") and str(getattr(self.env,"REELBOT_ADMIN_PASSWORD","") or ""))
+                await db.prepare("CREATE TABLE IF NOT EXISTS operator_admin_config (id INTEGER PRIMARY KEY CHECK(id=1), admin_id TEXT NOT NULL, salt TEXT NOT NULL, password_hash TEXT NOT NULL, created_at INTEGER NOT NULL)").run()
+                admin_configured = bool(await db.prepare("SELECT id FROM operator_admin_config WHERE id=1").first())
                 return _json({"ai_available": getattr(self.env, "AI", None) is not None,
                                "github_write_available": bool(str(getattr(self.env, "GITHUB_TOKEN", "") or "").strip()),
                                "admin_configured":admin_configured,
