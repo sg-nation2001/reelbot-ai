@@ -1372,6 +1372,10 @@ class Default(WorkerEntrypoint):
                 except Exception as exc:
                     snapshot["automation"] = {"available":False,"error":type(exc).__name__}
                     snapshot["metrics_errors"].append("automation")
+                await metric("background_monitor", """SELECT COUNT(*) AS active_incidents,
+                    SUM(CASE WHEN severity='critical' THEN 1 ELSE 0 END) AS critical,
+                    SUM(CASE WHEN severity='warning' THEN 1 ELSE 0 END) AS warnings,
+                    MAX(last_seen) AS last_check FROM system_monitor_incidents WHERE resolved_at IS NULL""")
                 await metric("tasks", """SELECT COUNT(*) AS total,
                     SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) AS open,
                     SUM(CASE WHEN status='in_progress' THEN 1 ELSE 0 END) AS in_progress,
@@ -2450,7 +2454,7 @@ class Default(WorkerEntrypoint):
                         except Exception:
                             preferences = {"critical": True, "warning": True, "info": False}
                         count = await db.prepare("SELECT COUNT(*) AS n FROM web_push_subscriptions").first()
-                        alerts = await db.prepare("SELECT severity,title,message,created_at FROM web_push_alerts ORDER BY created_at DESC LIMIT 30").all()
+                        alerts = await db.prepare("SELECT id,severity,title,message,alert_key,created_at,resolved_at FROM web_push_alerts ORDER BY created_at DESC LIMIT 30").all()
                         scheduler = {}
                         try:
                             scheduler = await db.prepare("SELECT last_tick_at,last_status,last_error FROM automation_runtime WHERE id=1").first() or {}
