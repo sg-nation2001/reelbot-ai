@@ -472,10 +472,16 @@ async def _owner_session(request, db):
         return False
     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
     now = int(time.time())
-    row = await db.prepare(
-        "SELECT token_hash FROM owner_sessions WHERE token_hash = ? AND expires_at > ?"
-    ).bind(digest, now).first()
-    return bool(row)
+    try:
+        row = await db.prepare(
+            "SELECT token_hash FROM owner_sessions WHERE token_hash = ? AND expires_at > ?"
+        ).bind(digest, now).first()
+        return bool(row)
+    except Exception as exc:
+        # D1 quota/availability errors must never escape the auth gate as a
+        # Worker JsException. Fail closed; callers will return sign-in required.
+        print("OWNER_SESSION_CHECK_ERROR: " + type(exc).__name__ + ": " + str(exc)[:180])
+        return False
 
 async def _admin_session(request, db):
     token = _cookie_value(request, "rb_admin_session")
