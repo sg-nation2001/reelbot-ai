@@ -1779,7 +1779,7 @@ class Default(WorkerEntrypoint):
                         """SELECT a.id AS asset_id, a.review_item_id AS id, a.title, a.category,
                                   a.duration_seconds, a.status, a.object_key
                            FROM video_assets a JOIN review_items r ON r.id = a.review_item_id
-                           WHERE a.status IN ('stored_only','ready','failed')
+                           WHERE a.status IN ('stored_only','ready')
                              AND NOT EXISTS (
                                SELECT 1 FROM audit_log l
                                WHERE l.item_id = a.review_item_id
@@ -1790,8 +1790,12 @@ class Default(WorkerEntrypoint):
                                      AND last.event_type IN ('comedy_ai_pass','comedy_ai_rejected')
                                  )
                              )
-                           ORDER BY a.created_at ASC LIMIT ?"""
-                    ).bind(limit).all()
+                             AND COALESCE((SELECT MAX(err.created_at) FROM audit_log err
+                               WHERE err.item_id=a.review_item_id AND err.event_type='comedy_ai_error'),0) < ?
+                           ORDER BY COALESCE((SELECT MAX(err.created_at) FROM audit_log err
+                               WHERE err.item_id=a.review_item_id AND err.event_type='comedy_ai_error'),0) ASC,
+                               a.created_at ASC LIMIT ?"""
+                    ).bind(int(time.time())-900,limit).all()
                     items = []
                     for row in (rows.results or []):
                         item = dict(row)
