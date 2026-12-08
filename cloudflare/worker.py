@@ -986,10 +986,16 @@ class Default(WorkerEntrypoint):
         # In Python WorkerEntrypoint, bindings are exposed on self.env.
         # The scheduled callback's env positional argument can be None.
         db = self.env.DB
-        try:
-            await _run_background_monitor(self.env)
-        except Exception as monitor_exc:
-            print("BACKGROUND_MONITOR_ERROR: " + type(monitor_exc).__name__ + ": " + str(monitor_exc)[:300])
+        # The monitor performs several aggregate reads over operational tables.
+        # Running it every minute exhausted the D1 free-tier row-read allowance on
+        # growing audit and publishing tables. Keep the scheduler heartbeat cadence,
+        # but run the heavier incident scan once per 15-minute UTC window.
+        monitor_minute = datetime.now(dt_timezone.utc).minute
+        if monitor_minute % 15 == 0:
+            try:
+                await _run_background_monitor(self.env)
+            except Exception as monitor_exc:
+                print("BACKGROUND_MONITOR_ERROR: " + type(monitor_exc).__name__ + ": " + str(monitor_exc)[:300])
         actual_tick = int(time.time())
         scheduled_value = getattr(controller, "scheduledTime", None) or actual_tick
         scheduled_epoch = float(scheduled_value)
