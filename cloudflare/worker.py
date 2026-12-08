@@ -1311,6 +1311,25 @@ class Default(WorkerEntrypoint):
                             "could not be read. Failed metrics: " + ", ".join(snapshot["metrics_errors"])
                         )
                 await db.prepare("INSERT INTO operator_chat_events(role,message,created_at) VALUES('user',?,?)").bind(message[:3000],int(time.time())).run()
+                # Answer factual channel/upload questions directly from D1, bypassing
+                # the language model so it cannot invent or misread account counts.
+                channel_question = any(term in lower_message for term in ("channel","channels","connected account","connected accounts"))
+                if upload_question and snapshot.get("verified_uploading_answer"):
+                    reply = snapshot["verified_uploading_answer"]
+                    return _json({"reply":reply,"model_ready":True,"tasks_changed":False,
+                                  "context_summary":"Authoritative answer from the YouTube upload ledger and publisher job records.",
+                                  "metrics_errors":snapshot["metrics_errors"]})
+                if channel_question:
+                    channel_metric = snapshot.get("channels", {})
+                    if channel_metric.get("available"):
+                        connected = int(channel_metric.get("connected") or 0)
+                        enabled = int(channel_metric.get("enabled") or 0)
+                        reply = f"D1 currently records {connected} connected YouTube channel(s), of which {enabled} are enabled for rotation. These are saved channel connections, not the number of channel slots available."
+                    else:
+                        reply = "I could not read the connected-channel table. The channel metric failed; I will not report zero as a verified count."
+                    return _json({"reply":reply,"model_ready":True,"tasks_changed":False,
+                                  "context_summary":"Connected-channel count read directly from youtube_channels.",
+                                  "metrics_errors":snapshot["metrics_errors"]})
                 system_prompt = (
                     "You are REELBOT AI Operator, the built-in operations assistant for a short-video workflow. "
                     "Use only the supplied live snapshot for claims about system state. If verified_uploading_answer exists, use it as the authoritative answer to upload questions. Distinguish verified public uploads from queued or uploading jobs. Explain exactly which metric failed rather than saying metrics are missing generically. "
@@ -1326,12 +1345,33 @@ class Default(WorkerEntrypoint):
                         "messages":[{"role":"system","content":system_prompt},{"role":"user","content":message}],
                         "max_tokens":900,"temperature":0.2
                     })
-                    raw = str(result.get("response") or result.get("result") or "").strip()
-                    start,end = raw.find("{"),raw.rfind("}")
-                    if start < 0 or end <= start:
-                        raise ValueError("AI response was not valid JSON.")
-                    answer = json.loads(raw[start:end+1])
+                    # Workers AI providers may append a second JSON block or wrap the
+                    # response in prose. Decode the first complete JSON object instead
+                    # of slicing from the first to the last brace (which caused
+                    # "Extra data: line 2 column 1" for valid first objects).
+                    raw_value = result.get("response") or result.get("result") or result
+                    if isinstance(raw_value, dict):
+                        answer = raw_value
+                        raw = ""
+                    else:
+                        raw = str(raw_value or "").strip()
+                        answer = {}
+                        decoder = json.JSONDecoder()
+                        for offset, char in enumerate(raw):
+                            if char != "{":
+                                continue
+                            try:
+                                candidate, consumed = decoder.raw_decode(raw[offset:])
+                                if isinstance(candidate, dict):
+                                    answer = candidate
+                                    break
+                            except (ValueError, json.JSONDecodeError):
+                                continue
                     reply = str(answer.get("reply") or "").strip()[:5000]
+                    if not reply:
+                        # A plain-text model response is still useful; do not turn
+                        # formatting drift into a complete chat failure.
+                        reply = raw.strip().strip("`").strip()[:5000]
                     if upload_question and snapshot.get("verified_uploading_answer"):
                         reply = snapshot["verified_uploading_answer"]
                     created = 0
