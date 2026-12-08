@@ -19,6 +19,15 @@ _NEGATIVE = {
     "tutorial", "howto", "lecture", "lesson", "course", "news",
     "documentary", "review", "unboxing", "advertisement", "advert",
     "commercial", "promotion", "promo", "webinar", "productdemo",
+    "birth", "medical", "surgery", "anatomy", "educational",
+}
+# Conservative title/description exclusions for material unsuitable for a
+# general-audience comedy channel. These are metadata screens, not moderation.
+_HARD_EXCLUDED = {
+    "sex", "sexual", "porn", "pornography", "explicit", "erotic",
+    "nude", "nudity", "genital", "penis", "vagina", "breast",
+    "gore", "graphic", "corpse", "autopsy", "bloodshed",
+    "weapon", "shooting", "suicide", "selfharm",
 }
 _CATEGORY_WORDS = {
     "animals_and_pets": {"animal", "animals", "pet", "pets", "dog", "dogs", "cat", "cats", "puppy", "kitten"},
@@ -91,9 +100,16 @@ def score_comedy_candidate(item: dict, selected_category: str = "") -> dict:
     }
 
 
+def is_hard_excluded_candidate(item: dict) -> bool:
+    """Reject obvious non-comedy/unsafe metadata before any automated queue."""
+    text = " ".join(str(item.get(key) or "") for key in ("title", "description", "tags"))
+    return bool(_tokens(text) & _HARD_EXCLUDED)
+
+
 def rank_comedy_candidates(items: list[dict], selected_category: str = "") -> list[dict]:
-    """Score candidates and return stable, highest-relevance-first ordering."""
-    ranked = [score_comedy_candidate(item, selected_category) for item in items]
+    """Filter hard exclusions, then return stable, highest-relevance-first ordering."""
+    safe_items = [item for item in items if not is_hard_excluded_candidate(item)]
+    ranked = [score_comedy_candidate(item, selected_category) for item in safe_items]
     return sorted(
         ranked,
         key=lambda item: (
