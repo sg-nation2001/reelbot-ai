@@ -1196,8 +1196,6 @@ class Default(WorkerEntrypoint):
                 if not message or len(message) > 3000:
                     return _json({"error":"Enter a message up to 3,000 characters."},400)
                 ai = getattr(self.env,"AI",None)
-                if ai is None:
-                    return _json({"error":"Cloudflare Workers AI is not configured."},503)
                 # Build a schema-accurate operational snapshot from the same tables used by the live dashboard.
                 # Every metric records whether its query succeeded; never silently turn a failed query into zero.
                 snapshot = {"service":"REELBOT AI","observed_at":int(time.time()),"owner_authenticated":True,
@@ -1330,6 +1328,8 @@ class Default(WorkerEntrypoint):
                     return _json({"reply":reply,"model_ready":True,"tasks_changed":False,
                                   "context_summary":"Connected-channel count read directly from youtube_channels.",
                                   "metrics_errors":snapshot["metrics_errors"]})
+                if ai is None:
+                    return _json({"error":"Cloudflare Workers AI is not configured. Verified channel/upload status above remains available."},503)
                 system_prompt = (
                     "You are REELBOT AI Operator, the built-in operations assistant for a short-video workflow. "
                     "Use only the supplied live snapshot for claims about system state. If verified_uploading_answer exists, use it as the authoritative answer to upload questions. Distinguish verified public uploads from queued or uploading jobs. Explain exactly which metric failed rather than saying metrics are missing generically. "
