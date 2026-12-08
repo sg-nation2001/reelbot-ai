@@ -29,3 +29,14 @@ def test_licence_rejection_lowers_rank_but_does_not_clear_any_candidate():
     )
     assert restricted["discovery_score"] < clean["discovery_score"]
     assert restricted["rights_status"] == "rejected"
+
+
+
+def test_hard_exclusions_remove_non_comedy_and_unsafe_metadata():
+    candidates = [
+        {"title": "Funny cat reaction", "source_url": "https://example.test/a"},
+        {"title": "Cat birth video", "source_url": "https://example.test/b"},
+        {"title": "Dog anatomy close-up", "source_url": "https://example.test/c"},
+    ]
+    ranked = rank_comedy_candidates(candidates, "animals_and_pets")
+    assert [item["source_url"] for item in ranked] == ["https://example.test/a"]
