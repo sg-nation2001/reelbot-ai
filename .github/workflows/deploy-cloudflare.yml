@@ -102,6 +102,41 @@ jobs:
         run: npx --yes wrangler@4 d1 execute reelbot-ai-db --remote --file=migrations/0015_read_path_indexes.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Provision or reuse REELBOT KV cache namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4 kv namespace list > /tmp/reelbot-kv-namespaces.json
+          KV_ID="$(python - <<'PY'
+          import json
+          rows=json.load(open('/tmp/reelbot-kv-namespaces.json'))
+          print(next((x['id'] for x in rows if x.get('title') == 'reelbot-ai-REELBOT_CACHE'), ''))
+          PY
+          )"
+          if [[ -z "$KV_ID" ]]; then
+            npx --yes wrangler@4 kv namespace create REELBOT_CACHE > /tmp/reelbot-kv-create.txt
+            KV_ID="$(python - <<'PY'
+          import re
+          text=open('/tmp/reelbot-kv-create.txt').read()
+          match=re.search(r'([a-f0-9]{32})', text)
+          if not match:
+              raise SystemExit('Could not extract the created KV namespace ID.')
+          print(match.group(1))
+          PY
+          )"
+          fi
+          python - "$KV_ID" <<'PY'
+          import json,sys
+          path='wrangler.jsonc'
+          config=json.load(open(path))
+          bindings=[x for x in config.get('kv_namespaces',[]) if x.get('binding') != 'REELBOT_CACHE']
+          bindings.append({'binding':'REELBOT_CACHE','id':sys.argv[1]})
+          config['kv_namespaces']=bindings
+          with open(path,'w') as f: json.dump(config,f,indent=2)
+          print('REELBOT_CACHE namespace bound for deployment.')
+          PY
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
