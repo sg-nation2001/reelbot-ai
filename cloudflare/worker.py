@@ -8,6 +8,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone as dt_timezone
@@ -2419,7 +2420,6 @@ class Default(WorkerEntrypoint):
                 category = (query.get("category") or [""])[0]
                 provider = (query.get("provider") or ["all"])[0]
                 custom_query = " ".join(str((query.get("q") or [""])[0]).split())[:120]
-                import re
                 custom_terms = re.sub(r"[^A-Za-z0-9 ]", " ", custom_query)
                 custom_terms = " ".join(custom_terms.split())
                 try:
