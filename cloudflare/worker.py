@@ -472,10 +472,16 @@ async def _owner_session(request, db):
         return False
     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
     now = int(time.time())
-    row = await db.prepare(
-        "SELECT token_hash FROM owner_sessions WHERE token_hash = ? AND expires_at > ?"
-    ).bind(digest, now).first()
-    return bool(row)
+    try:
+        row = await db.prepare(
+            "SELECT token_hash FROM owner_sessions WHERE token_hash = ? AND expires_at > ?"
+        ).bind(digest, now).first()
+        return bool(row)
+    except Exception as exc:
+        # D1 quota/availability errors must never escape the auth gate as a
+        # Worker JsException. Fail closed; callers will return sign-in required.
+        print("OWNER_SESSION_CHECK_ERROR: " + type(exc).__name__ + ": " + str(exc)[:180])
+        return False
 
 async def _admin_session(request, db):
     token = _cookie_value(request, "rb_admin_session")
@@ -986,10 +992,16 @@ class Default(WorkerEntrypoint):
         # In Python WorkerEntrypoint, bindings are exposed on self.env.
         # The scheduled callback's env positional argument can be None.
         db = self.env.DB
-        try:
-            await _run_background_monitor(self.env)
-        except Exception as monitor_exc:
-            print("BACKGROUND_MONITOR_ERROR: " + type(monitor_exc).__name__ + ": " + str(monitor_exc)[:300])
+        # The monitor performs several aggregate reads over operational tables.
+        # Running it every minute exhausted the D1 free-tier row-read allowance on
+        # growing audit and publishing tables. Keep the scheduler heartbeat cadence,
+        # but run the heavier incident scan once per 15-minute UTC window.
+        monitor_minute = datetime.now(dt_timezone.utc).minute
+        if monitor_minute % 15 == 0:
+            try:
+                await _run_background_monitor(self.env)
+            except Exception as monitor_exc:
+                print("BACKGROUND_MONITOR_ERROR: " + type(monitor_exc).__name__ + ": " + str(monitor_exc)[:300])
         actual_tick = int(time.time())
         scheduled_value = getattr(controller, "scheduledTime", None) or actual_tick
         scheduled_epoch = float(scheduled_value)
@@ -1442,8 +1454,17 @@ class Default(WorkerEntrypoint):
                 # Build a schema-accurate operational snapshot from the same tables used by the live dashboard.
                 # Every metric records whether its query succeeded; never silently turn a failed query into zero.
                 snapshot = {"service":"REELBOT AI","observed_at":int(time.time()),"owner_authenticated":True,
-                            "metrics_errors":[], "ai_binding_available":ai is not None}
+                            "metrics_errors":[], "ai_binding_available":ai is not None,
+                            "d1_quota_exhausted":False}
                 async def metric(key, sql, binds=()):
+                    # Once D1 reports its hard daily read ceiling, stop issuing
+                    # further snapshot queries. Repeating reads cannot recover
+                    # until the UTC reset or a plan upgrade.
+                    if snapshot.get("d1_quota_exhausted"):
+                        snapshot[key] = {"available":False,"error":"D1DailyReadLimit"}
+                        if key not in snapshot["metrics_errors"]:
+                            snapshot["metrics_errors"].append(key)
+                        return
                     try:
                         statement = db.prepare(sql)
                         if binds:
@@ -1451,8 +1472,12 @@ class Default(WorkerEntrypoint):
                         row = await statement.first()
                         snapshot[key] = {"available":True, **(row or {})}
                     except Exception as exc:
-                        snapshot[key] = {"available":False,"error":type(exc).__name__}
+                        detail = str(exc)
+                        quota = "exceeded D1's free tier daily row read limit" in detail or ("D1_ERROR" in detail and "daily row read limit" in detail)
+                        snapshot[key] = {"available":False,"error":"D1DailyReadLimit" if quota else type(exc).__name__}
                         snapshot["metrics_errors"].append(key)
+                        if quota:
+                            snapshot["d1_quota_exhausted"] = True
                 await metric("review_queue", """SELECT COUNT(*) AS total,
                     SUM(CASE WHEN review_status='approved' THEN 1 ELSE 0 END) AS approved,
                     SUM(CASE WHEN review_status='pending' THEN 1 ELSE 0 END) AS pending,
@@ -1498,6 +1523,26 @@ class Default(WorkerEntrypoint):
                 await metric("production_agent", """SELECT state,version,last_seen_at,queued_count,
                     rendered_count,generated_today,uploaded_today,failed_today,last_error
                     FROM production_agent_runtime WHERE id=1""")
+                if snapshot.get("d1_quota_exhausted"):
+                    # Do not continue into the additional direct queries below.
+                    # Give a truthful, deterministic answer and conserve remaining
+                    # Worker/D1 capacity until the provider quota resets.
+                    lower_message = message.lower()
+                    if any(term in lower_message for term in ("upload","uploaded","publishing","youtube")):
+                        reply = ("I cannot verify YouTube uploads right now because Cloudflare D1 has exhausted its daily row-read allowance. "
+                                 "I will not report unavailable metrics as zero. The free-tier allowance resets at 00:00 UTC; "
+                                 "otherwise the D1 plan must be upgraded.")
+                    elif any(term in lower_message for term in ("channel","channels","connected account","connected accounts")):
+                        reply = ("I cannot verify connected YouTube channels right now because Cloudflare D1 has exhausted its daily row-read allowance. "
+                                 "I will not report zero as a verified count. The free-tier allowance resets at 00:00 UTC; "
+                                 "otherwise the D1 plan must be upgraded.")
+                    else:
+                        reply = ("Live operational inspection is temporarily limited because Cloudflare D1 has exhausted its daily row-read allowance. "
+                                 "No changes were made. Try again after 00:00 UTC or upgrade the D1 plan.")
+                    return _json({"reply":reply,"model_ready":False,"tasks_changed":False,
+                                  "context_summary":"Stopped additional database reads after detecting the hard D1 daily row-read limit.",
+                                  "d1_quota_exhausted":True,"metrics_errors":snapshot["metrics_errors"]},
+                                 200, {"Cache-Control":"no-store"})
                 try:
                     settings_row = await db.prepare("SELECT settings_json,updated_at FROM automation_settings WHERE id=1").first()
                     settings = json.loads((settings_row or {}).get("settings_json") or "{}")
@@ -1615,10 +1660,17 @@ class Default(WorkerEntrypoint):
                                 "A queued or uploading job is not proof of a successful public YouTube upload."
                             )
                     else:
-                        snapshot["verified_uploading_answer"] = (
-                            "I cannot confirm upload status because one or more required live database metrics "
-                            "could not be read. Failed metrics: " + ", ".join(snapshot["metrics_errors"])
-                        )
+                        if snapshot.get("d1_quota_exhausted"):
+                            snapshot["verified_uploading_answer"] = (
+                                "I cannot verify current YouTube uploads because Cloudflare D1 has exhausted its daily row-read allowance. "
+                                "I am not treating unavailable metrics as zero. The free-tier allowance resets at 00:00 UTC; "
+                                "otherwise the D1 plan must be upgraded. Failed metrics: " + ", ".join(snapshot["metrics_errors"])
+                            )
+                        else:
+                            snapshot["verified_uploading_answer"] = (
+                                "I cannot confirm upload status because one or more required live database metrics "
+                                "could not be read. Failed metrics: " + ", ".join(snapshot["metrics_errors"])
+                            )
                 try:
                     await db.prepare("INSERT INTO operator_chat_events(role,message,created_at) VALUES('user',?,?)").bind(message[:3000],int(time.time())).run()
                 except Exception as exc:
@@ -1640,7 +1692,10 @@ class Default(WorkerEntrypoint):
                         enabled = int(channel_metric.get("enabled") or 0)
                         reply = f"D1 currently records {connected} connected YouTube channel(s), of which {enabled} are enabled for rotation. These are saved channel connections, not the number of channel slots available."
                     else:
-                        reply = "I could not read the connected-channel table. The channel metric failed; I will not report zero as a verified count."
+                        if snapshot.get("d1_quota_exhausted"):
+                            reply = "I cannot verify connected channels because Cloudflare D1 has exhausted its daily row-read allowance. I will not report zero as a verified count. The free-tier allowance resets at 00:00 UTC; otherwise the D1 plan must be upgraded."
+                        else:
+                            reply = "I could not read the connected-channel table. The channel metric failed; I will not report zero as a verified count."
                     await db.prepare("INSERT INTO operator_chat_events(role,message,created_at) VALUES('assistant',?,?)").bind(reply,int(time.time())).run()
                     return _json({"reply":reply,"model_ready":True,"tasks_changed":False,
                                   "context_summary":"I checked the saved YouTube channel connections.",

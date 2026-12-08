@@ -16,6 +16,23 @@ from cloud_youtube_publisher import CLOUD_URL, TOKEN, download
 
 HEADERS = {"Authorization": "Bearer " + TOKEN}
 
+
+class D1QuotaExhausted(RuntimeError):
+    """Cloudflare D1 daily row-read quota is exhausted; retrying cannot help."""
+
+
+def raise_if_d1_quota(response: requests.Response, operation: str) -> None:
+    body = (getattr(response, "text", "") or "")[:1600]
+    if "exceeded D1's free tier daily row read limit" in body or (
+        "D1_ERROR" in body and "daily row read limit" in body
+    ):
+        raise D1QuotaExhausted(
+            f"{operation}: Cloudflare D1 daily row-read quota is exhausted. "
+            "The producer stopped without repeating database-heavy requests. "
+            "Wait for the UTC reset or upgrade the D1 plan before retrying."
+        )
+
+
 def report_event(event_type: str, item_id: int, **details) -> None:
     """Best-effort telemetry; never let dashboard logging break the media pipeline."""
     try:
@@ -120,6 +137,7 @@ def audit_existing_warehouse(limit: int = 3) -> int:
         CLOUD_URL + "/api/warehouse/ai-audit-candidates",
         params={"limit": int(limit)}, headers=HEADERS, timeout=(10, 45),
     )
+    raise_if_d1_quota(response, "Load warehouse AI audit candidates")
     response.raise_for_status()
     items = response.json().get("items") or []
     checked = 0
@@ -134,6 +152,7 @@ def audit_existing_warehouse(limit: int = 3) -> int:
                     CLOUD_URL + "/api/warehouse/agent-stream",
                     params={"id": asset_id}, headers=HEADERS, stream=True, timeout=(20, 180),
                 )
+                raise_if_d1_quota(media, "Stream existing warehouse asset")
                 media.raise_for_status()
                 size = 0
                 with source.open("wb") as stream:
@@ -172,6 +191,7 @@ def replenish_review_queue():
     params = {"provider": "all", "limit": "10"}
     response = requests.get(CLOUD_URL + "/api/discover", params=params,
                             headers={"Accept": "application/json"}, timeout=(15, 120))
+    raise_if_d1_quota(response, "Refresh comedy discovery candidates")
     response.raise_for_status()
     payload = response.json()
     found = payload.get("items") or []
@@ -229,6 +249,7 @@ def main():
         audit_failed = True
         print(f"EXISTING_ASSET_AUDIT_LOOP_ERROR: {type(audit_exc).__name__}: {str(audit_exc)[:220]}")
     count_response = requests.get(CLOUD_URL + "/api/warehouse/candidates", headers=HEADERS, timeout=(10, 45))
+    raise_if_d1_quota(count_response, "Load warehouse candidate queue")
     if not count_response.ok:
         raise RuntimeError(f"Warehouse candidate API HTTP {count_response.status_code}: {count_response.text[:700]}")
     initial = count_response.json()
@@ -245,6 +266,7 @@ def main():
     # takes its place in the same run. Never trust catalogue duration alone.
     while ready + stored < 100:
         response = requests.get(CLOUD_URL + "/api/warehouse/candidates", headers=HEADERS, timeout=(10, 45))
+        raise_if_d1_quota(response, "Refresh warehouse candidate queue")
         response.raise_for_status()
         payload = response.json()
         batch = [x for x in (payload.get("items") or []) if int(x.get("id") or 0) not in processed_ids]
@@ -425,4 +447,8 @@ def main():
     return 0
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except D1QuotaExhausted as exc:
+        print("WAREHOUSE_BLOCKED_D1_QUOTA: " + str(exc), flush=True)
+        raise SystemExit(78)
