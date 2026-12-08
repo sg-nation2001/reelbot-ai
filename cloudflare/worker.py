@@ -653,8 +653,8 @@ main{max-width:1240px}
 <nav class="rb-topnav" aria-label="Main navigation"><a href="/">Overview</a><a href="/discover" class="active">Discovery</a><a href="/comedy-ai">Comedy AI</a><a href="/warehouse">Warehouse</a><a href="/automation">Automation</a><a href="/pipeline">Pipeline</a><a href="/youtube">YouTube</a><a href="/live">Live Operations</a><a href="/monitor">System Monitor</a></nav>
 <main>
 <div class="top"><strong>Discovery workspace</strong><div class="row"><button type="button" onclick="if(history.length>1){history.back()}else{location.href='/automation'}">← Back</button><a href="/automation">Automation</a><a href="/youtube">YouTube Upload</a><span class="badge">Multi-source discovery</span><button id="logout">Sign out</button></div></div>
-<div class="notice">A search result is not copyright clearance. Verify the exact licence, attribution, audio/music, third-party and privacy rights. Only explicitly reusable material may proceed to review. REELBOT stores metadata and source links only: it does not copy video files or publish automatically.</div>
-<div class="notice">Open workspace — no password required. Anyone with the site link can access the review queue, so do not save private or sensitive material here.</div>
+<div class="notice">A search result is only a candidate, not copyright clearance. The cloud producer rechecks source eligibility and actual duration, then runs visual comedy AI before R2 storage. Publishing requires an enabled automation schedule, a ready warehouse asset, verified rights and an authorized YouTube channel.</div>
+<div class="notice">Discovery search is public. Owner-only automation, warehouse inventory, channel credentials and publishing controls require owner sign-in.</div>
 <section id="app">
 <div class="controls"><input id="searchQuery" type="search" maxlength="120" placeholder="Search topics: funny dog, football fails, reactions…" aria-label="Search video topics"><select id="category"><option value="">All funny categories</option><option value="animals_and_pets">Animals and pets</option><option value="funny_human_moments">Funny human moments</option><option value="unexpected_fails">Unexpected fails</option><option value="pranks_and_reactions">Pranks and reactions</option><option value="comedy_and_skits">Comedy and skits</option><option value="funny_babies_and_children">Funny babies and children</option><option value="funny_sports_moments">Funny sports moments</option><option value="memes_and_voiceover_comedy">Memes and voiceover comedy</option></select><select id="provider"><option value="all">All enabled sources</option><option value="commons">Wikimedia Commons</option><option value="archive">Internet Archive</option><option value="pixabay">Pixabay (API key required)</option><option value="youtube">YouTube CC references (API key required)</option></select><select id="limit"><option value="3">3 per category</option><option value="5" selected>5 per category</option><option value="10">10 per category</option></select><button class="primary" id="search">Find funny videos</button><button id="queue">Review queue</button><button onclick="location.href='/automation'">Automation Control Center</button></div>
 <section class="panel" id="discoveryRules" style="margin:12px 0"><div class="top"><strong>Discovery rules · choose what REELBOT finds</strong><button type="button" id="resetRules">Reset rules</button></div><p class="meta">Tick or untick rules to filter results. These checks are screening preferences, not copyright clearance.</p><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:9px;margin-top:12px">
@@ -663,8 +663,8 @@ main{max-width:1240px}
 
 </section>
 <section class="panel">
- <div class="top"><strong>Publishing center</strong><span class="badge">Manual upload · account authorisation not connected</span></div>
- <p class="meta">Your finished MP4 stays on your device. Download it first, then use the official upload page. REELBOT will not post anything automatically.</p>
+ <div class="top"><strong>Publishing center</strong><span class="badge">Cloud publisher · YouTube channel authorization required</span></div>
+ <p class="meta">The cloud publisher can upload only eligible, verified, scheduled assets after you enable automation and connect a YouTube channel. Use the official upload pages for any manual posts.</p>
  <div class="controls">
   <a href="https://studio.youtube.com/" target="_blank" rel="noopener noreferrer">YouTube Studio ↗</a>
   <a href="https://www.tiktok.com/upload" target="_blank" rel="noopener noreferrer">TikTok Upload ↗</a>
@@ -672,7 +672,7 @@ main{max-width:1240px}
  </div>
  <div class="meta">Before posting: check creator permission and attribution, music rights, privacy, platform rules, caption, visibility and final video playback. Instagram Reels automatic publishing needs a publicly accessible video URL; this zero-cloud-storage version does not upload your video to a hosting service.</div>
 </section>
-</main><footer>REELBOT AI · Human approval required · No automatic downloading or publishing · Creator attribution and watermarks must be preserved.</footer>
+</main><footer>REELBOT AI · Rights-aware discovery · Visual comedy verification · Durable video storage · Authorized scheduled publishing.</footer>
 <script>
 const $=id=>document.getElementById(id);let items=[];
 const safe=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -712,6 +712,7 @@ function render(){
   const watchUrl=item.source_url||(videoId?"https://www.youtube.com/watch?v="+videoId:"https://www.youtube.com/");
   const thumbnail=item.thumbnail_url||(videoId?"https://img.youtube.com/vi/"+videoId+"/hqdefault.jpg":"");
   const risk=riskAssessment(item);
+  const score=Number(item.discovery_score||0);
   let preview;
   if(isYouTube){
    preview='<a class="preview yt-preview" style="position:relative;display:block;overflow:hidden;aspect-ratio:16/9;background:#101214" href="'+safe(watchUrl)+'" target="_blank" rel="noopener noreferrer" aria-label="Open original YouTube watch page">'+
