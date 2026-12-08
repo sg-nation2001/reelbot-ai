@@ -3,12 +3,6 @@ on:
   schedule:
     - cron: "37 * * * *"
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "scripts/warehouse_renderer.py"
-      - "cloudflare/worker.py"
-      - ".github/workflows/warehouse-renderer.yml"
 permissions:
   contents: read
 concurrency:
