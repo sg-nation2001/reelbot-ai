@@ -1613,11 +1613,11 @@ class Default(WorkerEntrypoint):
                     reply = str(answer.get("reply") or "").strip()[:5000]
                     if not reply:
                         plain = raw.strip().strip(chr(96)).strip()
-                        if re.match(r"(?is)^reply\\s*:", plain):
-                            plain = re.sub(r"(?is)^reply\\s*:\\s*", "", plain, count=1)
+                        if re.match(r"(?is)^reply\s*:", plain):
+                            plain = re.sub(r"(?is)^reply\s*:\s*", "", plain, count=1)
                         reply = plain[:5000] or "I checked the available information, but I couldn't produce a clear answer. Please try asking that another way."
                     # Hide internal task payloads even when the model appended them to a valid reply.
-                    reply = re.split(r"(?is)\\s*(?:tasks_to_create|tasks to create|task_payload)\\s*[:=]", reply, maxsplit=1)[0]
+                    reply = re.split(r"(?is)\s*(?:tasks_to_create|tasks to create|task_payload)\s*[:=]", reply, maxsplit=1)[0]
                     reply = re.sub(r"(?is)```(?:json)?|```", "", reply).strip().strip(chr(34) + ",")
                     if upload_question and snapshot.get("verified_uploading_answer"):
                         reply = snapshot["verified_uploading_answer"]
