@@ -780,12 +780,122 @@ $("resetRules").addEventListener("click",()=>{const d={ruleA:true,ruleB:true,rul
 })();
 </script></body></html>"""
 
+
+async def _run_background_monitor(env):
+    """Independent scheduled monitor. It records evidence and alerts; it never repairs or mutates pipeline state."""
+    db = env.DB
+    now = int(time.time())
+    await db.prepare("""CREATE TABLE IF NOT EXISTS system_monitor_incidents (
+        alert_key TEXT PRIMARY KEY, severity TEXT NOT NULL, component TEXT NOT NULL,
+        title TEXT NOT NULL, message TEXT NOT NULL, first_seen INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL, occurrences INTEGER NOT NULL DEFAULT 1,
+        resolved_at INTEGER
+    )""").run()
+    await db.prepare("""CREATE TABLE IF NOT EXISTS web_push_alerts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, severity TEXT NOT NULL,
+        title TEXT NOT NULL, message TEXT NOT NULL, alert_key TEXT,
+        created_at INTEGER NOT NULL, resolved_at INTEGER
+    )""").run()
+    findings = []
+    def add(key, severity, component, title, message):
+        findings.append({"key": key, "severity": severity, "component": component,
+                         "title": title, "message": message[:700]})
+    if getattr(env, "AI", None) is None:
+        add("vision_ai_binding_missing", "critical", "Comedy AI", "Vision AI binding is unavailable",
+            "Cloudflare Workers AI binding is missing. Comedy verification cannot run until it is restored and the Worker is redeployed.")
+    try:
+        runtime = await db.prepare("SELECT last_tick_at,last_status,last_error FROM automation_runtime WHERE id=1").first()
+        if runtime:
+            age = max(0, now - int(runtime.get("last_tick_at") or 0))
+            if runtime.get("last_status") == "error" or runtime.get("last_error"):
+                add("scheduler_error", "critical", "Scheduler", "Automation scheduler reported an error",
+                    "Last status: " + str(runtime.get("last_status")) + "; heartbeat age: " + str(age) + "s; error: " + str(runtime.get("last_error") or "not supplied"))
+            elif age > 180:
+                add("scheduler_stale", "warning", "Scheduler", "Automation heartbeat is stale",
+                    "Last scheduler heartbeat is " + str(age) + " seconds old; expected a minute-level heartbeat.")
+    except Exception as exc:
+        add("scheduler_telemetry_unavailable", "warning", "Scheduler", "Scheduler telemetry could not be read",
+            type(exc).__name__ + ": " + str(exc)[:300])
+    try:
+        backlog = await db.prepare("""SELECT COUNT(*) AS total, MIN(a.created_at) AS oldest_at
+            FROM video_assets a WHERE a.status IN ('stored_only','ready')
+              AND NOT EXISTS (SELECT 1 FROM audit_log l WHERE l.item_id=a.review_item_id
+                AND l.event_type IN ('comedy_ai_pass','comedy_ai_rejected'))""").first()
+        pending = int((backlog or {}).get("total") or 0)
+        if pending:
+            oldest = int((backlog or {}).get("oldest_at") or now)
+            age = max(0, now-oldest)
+            recent = await db.prepare("""SELECT MAX(created_at) AS last_event FROM audit_log
+                WHERE event_type IN ('warehouse_asset_audit_completed','comedy_ai_pass','comedy_ai_rejected','comedy_ai_error')""").first()
+            last_event = int((recent or {}).get("last_event") or 0)
+            quiet = now-last_event if last_event else age
+            if pending >= 20 and quiet > 600:
+                add("comedy_ai_backlog_stalled", "critical", "Comedy AI", "Comedy AI verification backlog is stalled",
+                    str(pending) + " stored videos have no final AI verdict. Oldest asset age: " + str(age) + "s; last verification event age: " + str(quiet) + "s. Check model activation, Workers AI errors and the warehouse audit workflow.")
+            else:
+                add("comedy_ai_backlog", "warning", "Comedy AI", "Videos are waiting for visual verification",
+                    str(pending) + " stored videos have no final AI verdict. This is a queue count, not proof that verification is running.")
+    except Exception as exc:
+        add("warehouse_audit_telemetry_unavailable", "warning", "Warehouse", "Warehouse audit telemetry could not be read",
+            type(exc).__name__ + ": " + str(exc)[:300])
+    try:
+        jobs = await db.prepare("""SELECT SUM(CASE WHEN status='failed' AND claimed_at >= ? THEN 1 ELSE 0 END) AS failed_24h,
+            SUM(CASE WHEN status='uploading' AND claimed_at < ? THEN 1 ELSE 0 END) AS stuck FROM cloud_publish_jobs""").bind(now-86400, now-1200).first()
+        failed = int((jobs or {}).get("failed_24h") or 0)
+        stuck = int((jobs or {}).get("stuck") or 0)
+        if failed:
+            add("publisher_failures", "warning", "Publisher", "Publisher jobs have failed",
+                str(failed) + " publisher job(s) failed in the last 24 hours. Inspect stored errors before retrying.")
+        if stuck:
+            add("publisher_jobs_stuck", "critical", "Publisher", "Publisher jobs are stuck in uploading state",
+                str(stuck) + " job(s) remained in uploading state for more than 20 minutes. Reconcile YouTube IDs before retrying to avoid duplicates.")
+    except Exception as exc:
+        add("publisher_telemetry_unavailable", "warning", "Publisher", "Publisher telemetry could not be read",
+            type(exc).__name__ + ": " + str(exc)[:300])
+    try:
+        settings_row = await db.prepare("SELECT settings_json FROM automation_settings WHERE id=1").first()
+        settings = json.loads((settings_row or {}).get("settings_json") or "{}")
+        if settings.get("automation_enabled") and not settings.get("emergency_stop"):
+            channels = await db.prepare("SELECT COUNT(*) AS n FROM youtube_channels WHERE enabled=1").first()
+            if int((channels or {}).get("n") or 0) == 0:
+                add("no_enabled_youtube_channel", "critical", "YouTube", "No enabled YouTube channel is connected",
+                    "Automatic publishing is enabled but D1 contains zero enabled YouTube channels. Connect and authorize a channel.")
+    except Exception as exc:
+        add("automation_config_unavailable", "warning", "Automation", "Automation configuration could not be inspected",
+            type(exc).__name__ + ": " + str(exc)[:300])
+    active_keys = {item["key"] for item in findings}
+    for item in findings:
+        existing = await db.prepare("SELECT resolved_at FROM system_monitor_incidents WHERE alert_key=?").bind(item["key"]).first()
+        reopened = not existing or existing.get("resolved_at") is not None
+        await db.prepare("""INSERT INTO system_monitor_incidents
+            (alert_key,severity,component,title,message,first_seen,last_seen,occurrences,resolved_at)
+            VALUES(?,?,?,?,?,?,?,1,NULL) ON CONFLICT(alert_key) DO UPDATE SET
+            severity=excluded.severity,component=excluded.component,title=excluded.title,
+            message=excluded.message,last_seen=excluded.last_seen,
+            occurrences=system_monitor_incidents.occurrences+1,resolved_at=NULL""").bind(
+            item["key"],item["severity"],item["component"],item["title"],item["message"],now,now).run()
+        if reopened:
+            await db.prepare("INSERT INTO web_push_alerts(severity,title,message,alert_key,created_at,resolved_at) VALUES(?,?,?,?,?,NULL)").bind(
+                item["severity"],item["title"],item["message"],item["key"],now).run()
+    rows = await db.prepare("SELECT alert_key FROM system_monitor_incidents WHERE resolved_at IS NULL").all()
+    for row in (rows.results or []):
+        key = str(row.get("alert_key") or "")
+        if key not in active_keys:
+            await db.prepare("UPDATE system_monitor_incidents SET resolved_at=?,last_seen=? WHERE alert_key=? AND resolved_at IS NULL").bind(now,now,key).run()
+            await db.prepare("UPDATE web_push_alerts SET resolved_at=? WHERE alert_key=? AND resolved_at IS NULL").bind(now,key).run()
+    return {"checked_at": now, "active_incidents": len(findings), "incidents": findings}
+
+
 class Default(WorkerEntrypoint):
     async def scheduled(self, controller, env, ctx):
         """Run one idempotent timetable tick and persist an observable heartbeat."""
         # In Python WorkerEntrypoint, bindings are exposed on self.env.
         # The scheduled callback's env positional argument can be None.
         db = self.env.DB
+        try:
+            await _run_background_monitor(self.env)
+        except Exception as monitor_exc:
+            print("BACKGROUND_MONITOR_ERROR: " + type(monitor_exc).__name__ + ": " + str(monitor_exc)[:300])
         actual_tick = int(time.time())
         scheduled_value = getattr(controller, "scheduledTime", None) or actual_tick
         scheduled_epoch = float(scheduled_value)
@@ -1124,6 +1234,21 @@ class Default(WorkerEntrypoint):
 
         db = self.env.DB
 
+        if path.startswith("/api/monitor/"):
+            if not _same_origin(request) or not (getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "") or not await _owner_session(request, db):
+                return _json({"error": "Owner sign-in required."}, 401, {"Cache-Control": "no-store"})
+            if method != "GET":
+                return _json({"error": "Method not allowed."}, 405)
+            try:
+                active = await db.prepare("SELECT alert_key,severity,component,title,message,first_seen,last_seen,occurrences FROM system_monitor_incidents WHERE resolved_at IS NULL ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END,last_seen DESC").all()
+                history = await db.prepare("SELECT id,severity,title,message,alert_key,created_at,resolved_at FROM web_push_alerts ORDER BY created_at DESC LIMIT 50").all()
+                return _json({"monitor": "independent_scheduled_worker", "active_incidents": active.results or [],
+                              "history": history.results or [], "checked_at": int(time.time()),
+                              "delivery": "in_app_and_browser_while_site_is_open",
+                              "remote_push_configured": False}, 200, {"Cache-Control": "private, no-store"})
+            except Exception as exc:
+                return _json({"error": "Background monitor data unavailable: " + str(exc)[:180]}, 500)
+
         if path.startswith("/api/operator/"):
             if not _same_origin(request):
                 return _json({"error": "Invalid request origin."}, 403)
@@ -1247,6 +1372,18 @@ class Default(WorkerEntrypoint):
                 except Exception as exc:
                     snapshot["automation"] = {"available":False,"error":type(exc).__name__}
                     snapshot["metrics_errors"].append("automation")
+                await metric("background_monitor", """SELECT COUNT(*) AS active_incidents,
+                    SUM(CASE WHEN severity='critical' THEN 1 ELSE 0 END) AS critical,
+                    SUM(CASE WHEN severity='warning' THEN 1 ELSE 0 END) AS warnings,
+                    MAX(last_seen) AS last_check FROM system_monitor_incidents WHERE resolved_at IS NULL""")
+                try:
+                    monitor_rows = await db.prepare("""SELECT severity,component,title,message,last_seen,occurrences
+                        FROM system_monitor_incidents WHERE resolved_at IS NULL
+                        ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END,last_seen DESC LIMIT 12""").all()
+                    snapshot["active_monitor_incidents"] = monitor_rows.get("results") or []
+                except Exception as exc:
+                    snapshot["active_monitor_incidents"] = []
+                    snapshot["metrics_errors"].append("active_monitor_incidents")
                 await metric("tasks", """SELECT COUNT(*) AS total,
                     SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) AS open,
                     SUM(CASE WHEN status='in_progress' THEN 1 ELSE 0 END) AS in_progress,
@@ -1350,7 +1487,7 @@ class Default(WorkerEntrypoint):
                 if ai is None:
                     return _json({"error":"Cloudflare Workers AI is not configured. Verified channel/upload status above remains available."},503)
                 system_prompt = (
-                    "You are REELBOT AI Operator, the built-in operations assistant for a short-video workflow. "
+                    "You are REELBOT AI Operator, the built-in operations assistant for a short-video workflow. The independent Background Monitor only observes, records incidents and sends alerts; it never repairs or changes state. You are a separate owner-directed assistant. You may diagnose monitor incidents and propose repair steps, but never claim to have executed a repair, edited code, changed production settings or deployed unless a separately authorized action and verified result exist. Any code or production change requires explicit owner approval before execution. "
                     "Use only the supplied live snapshot for claims about system state. If verified_uploading_answer exists, use it as the authoritative answer to upload questions. Distinguish verified public uploads from queued or uploading jobs. Explain exactly which metric failed rather than saying metrics are missing generically. "
                     "Never claim a task, deployment, upload, AI verification, channel connection, or code change succeeded unless the snapshot proves it. "
                     "You are an operations agent, not a passive advice bot. When the owner asks to inspect, fix, repair, resolve, handle, or take care of a problem, identify concrete next actions and return them as tasks_to_create even if the owner did not use the words 'create task'. "
@@ -1654,19 +1791,23 @@ class Default(WorkerEntrypoint):
                         """SELECT a.id AS asset_id, a.review_item_id AS id, a.title, a.category,
                                   a.duration_seconds, a.status, a.object_key
                            FROM video_assets a JOIN review_items r ON r.id = a.review_item_id
-                           WHERE a.status IN ('stored_only','ready','failed')
+                           WHERE a.status IN ('stored_only','ready')
                              AND NOT EXISTS (
                                SELECT 1 FROM audit_log l
                                WHERE l.item_id = a.review_item_id
-                                 AND l.event_type IN ('comedy_ai_pass','comedy_ai_rejected','comedy_ai_error')
+                                 AND l.event_type IN ('comedy_ai_pass','comedy_ai_rejected')
                                  AND l.id = (
                                    SELECT MAX(last.id) FROM audit_log last
                                    WHERE last.item_id = a.review_item_id
-                                     AND last.event_type IN ('comedy_ai_pass','comedy_ai_rejected','comedy_ai_error')
+                                     AND last.event_type IN ('comedy_ai_pass','comedy_ai_rejected')
                                  )
                              )
-                           ORDER BY a.created_at ASC LIMIT ?"""
-                    ).bind(limit).all()
+                             AND COALESCE((SELECT MAX(err.created_at) FROM audit_log err
+                               WHERE err.item_id=a.review_item_id AND err.event_type='comedy_ai_error'),0) < ?
+                           ORDER BY COALESCE((SELECT MAX(err.created_at) FROM audit_log err
+                               WHERE err.item_id=a.review_item_id AND err.event_type='comedy_ai_error'),0) ASC,
+                               a.created_at ASC LIMIT ?"""
+                    ).bind(int(time.time())-900,limit).all()
                     items = []
                     for row in (rows.results or []):
                         item = dict(row)
@@ -1765,6 +1906,8 @@ class Default(WorkerEntrypoint):
             ai = getattr(self.env, "AI", None)
             if ai is None:
                 return _json({"error": "Workers AI binding is not configured. Enable the AI binding and redeploy."}, 503)
+            item_id = 0
+            asset_id = 0
             try:
                 body = await request.json()
                 item_id = int(body.get("item_id") or 0)
@@ -1861,7 +2004,15 @@ class Default(WorkerEntrypoint):
                               "humor_evidence": humor_evidence, "model": "@cf/meta/llama-3.2-11b-vision-instruct",
                               "item_id": item_id, "asset_id": asset_id}, 200, {"Cache-Control": "no-store"})
             except Exception as exc:
-                return _json({"error": "Comedy AI check failed closed: " + str(exc)[:220]}, 503)
+                error_message = (str(exc) or type(exc).__name__)[:500]
+                if item_id > 0:
+                    try:
+                        await db.prepare("INSERT INTO audit_log (event_type,item_id,actor,details_json) VALUES ('comedy_ai_error',?,'cloudflare_workers_ai',?)").bind(
+                            item_id, json.dumps({"asset_id": asset_id, "reason": error_message, "retryable": True,
+                                                 "model": "@cf/meta/llama-3.2-11b-vision-instruct"})).run()
+                    except Exception as log_exc:
+                        print("COMEDY_AI_ERROR_LOG_FAILED: " + type(log_exc).__name__ + ": " + str(log_exc)[:180])
+                return _json({"error": "Comedy AI check failed closed: " + error_message[:220]}, 503)
 
         if path == "/api/warehouse/candidates":
             if method != "GET":
@@ -2321,7 +2472,7 @@ class Default(WorkerEntrypoint):
                         except Exception:
                             preferences = {"critical": True, "warning": True, "info": False}
                         count = await db.prepare("SELECT COUNT(*) AS n FROM web_push_subscriptions").first()
-                        alerts = await db.prepare("SELECT severity,title,message,created_at FROM web_push_alerts ORDER BY created_at DESC LIMIT 30").all()
+                        alerts = await db.prepare("SELECT id,severity,title,message,alert_key,created_at,resolved_at FROM web_push_alerts ORDER BY created_at DESC LIMIT 30").all()
                         scheduler = {}
                         try:
                             scheduler = await db.prepare("SELECT last_tick_at,last_status,last_error FROM automation_runtime WHERE id=1").first() or {}

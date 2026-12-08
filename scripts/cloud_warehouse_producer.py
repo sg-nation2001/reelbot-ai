@@ -159,8 +159,8 @@ def audit_existing_warehouse(limit: int = 3) -> int:
         except Exception as exc:
             report_event("warehouse_candidate_skipped", item_id, asset_id=asset_id, reason=str(exc)[:220], stage="existing_asset_audit", error_type=type(exc).__name__)
             print(f"EXISTING_ASSET_AUDIT_ERROR asset={asset_id}: {type(exc).__name__}: {str(exc)[:220]}")
-            # Do not report a successful audit cycle when the model or media check failed.
-            break
+            # Continue with the next candidate; one model/API failure must not starve the entire warehouse queue.
+            continue
     print(f"EXISTING_ASSET_AUDIT checked={checked} candidates={len(items)}")
     return -1 if items and checked < len(items) else checked
 
