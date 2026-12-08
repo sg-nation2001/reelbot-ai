@@ -1430,8 +1430,17 @@ class Default(WorkerEntrypoint):
                 # Build a schema-accurate operational snapshot from the same tables used by the live dashboard.
                 # Every metric records whether its query succeeded; never silently turn a failed query into zero.
                 snapshot = {"service":"REELBOT AI","observed_at":int(time.time()),"owner_authenticated":True,
-                            "metrics_errors":[], "ai_binding_available":ai is not None}
+                            "metrics_errors":[], "ai_binding_available":ai is not None,
+                            "d1_quota_exhausted":False}
                 async def metric(key, sql, binds=()):
+                    # Once D1 reports its hard daily read ceiling, stop issuing
+                    # further snapshot queries. Repeating reads cannot recover
+                    # until the UTC reset or a plan upgrade.
+                    if snapshot.get("d1_quota_exhausted"):
+                        snapshot[key] = {"available":False,"error":"D1DailyReadLimit"}
+                        if key not in snapshot["metrics_errors"]:
+                            snapshot["metrics_errors"].append(key)
+                        return
                     try:
                         statement = db.prepare(sql)
                         if binds:
@@ -1439,8 +1448,12 @@ class Default(WorkerEntrypoint):
                         row = await statement.first()
                         snapshot[key] = {"available":True, **(row or {})}
                     except Exception as exc:
-                        snapshot[key] = {"available":False,"error":type(exc).__name__}
+                        detail = str(exc)
+                        quota = "exceeded D1's free tier daily row read limit" in detail or ("D1_ERROR" in detail and "daily row read limit" in detail)
+                        snapshot[key] = {"available":False,"error":"D1DailyReadLimit" if quota else type(exc).__name__}
                         snapshot["metrics_errors"].append(key)
+                        if quota:
+                            snapshot["d1_quota_exhausted"] = True
                 await metric("review_queue", """SELECT COUNT(*) AS total,
                     SUM(CASE WHEN review_status='approved' THEN 1 ELSE 0 END) AS approved,
                     SUM(CASE WHEN review_status='pending' THEN 1 ELSE 0 END) AS pending,
@@ -1603,10 +1616,17 @@ class Default(WorkerEntrypoint):
                                 "A queued or uploading job is not proof of a successful public YouTube upload."
                             )
                     else:
-                        snapshot["verified_uploading_answer"] = (
-                            "I cannot confirm upload status because one or more required live database metrics "
-                            "could not be read. Failed metrics: " + ", ".join(snapshot["metrics_errors"])
-                        )
+                        if snapshot.get("d1_quota_exhausted"):
+                            snapshot["verified_uploading_answer"] = (
+                                "I cannot verify current YouTube uploads because Cloudflare D1 has exhausted its daily row-read allowance. "
+                                "I am not treating unavailable metrics as zero. The free-tier allowance resets at 00:00 UTC; "
+                                "otherwise the D1 plan must be upgraded. Failed metrics: " + ", ".join(snapshot["metrics_errors"])
+                            )
+                        else:
+                            snapshot["verified_uploading_answer"] = (
+                                "I cannot confirm upload status because one or more required live database metrics "
+                                "could not be read. Failed metrics: " + ", ".join(snapshot["metrics_errors"])
+                            )
                 try:
                     await db.prepare("INSERT INTO operator_chat_events(role,message,created_at) VALUES('user',?,?)").bind(message[:3000],int(time.time())).run()
                 except Exception as exc:
@@ -1628,7 +1648,10 @@ class Default(WorkerEntrypoint):
                         enabled = int(channel_metric.get("enabled") or 0)
                         reply = f"D1 currently records {connected} connected YouTube channel(s), of which {enabled} are enabled for rotation. These are saved channel connections, not the number of channel slots available."
                     else:
-                        reply = "I could not read the connected-channel table. The channel metric failed; I will not report zero as a verified count."
+                        if snapshot.get("d1_quota_exhausted"):
+                            reply = "I cannot verify connected channels because Cloudflare D1 has exhausted its daily row-read allowance. I will not report zero as a verified count. The free-tier allowance resets at 00:00 UTC; otherwise the D1 plan must be upgraded."
+                        else:
+                            reply = "I could not read the connected-channel table. The channel metric failed; I will not report zero as a verified count."
                     await db.prepare("INSERT INTO operator_chat_events(role,message,created_at) VALUES('assistant',?,?)").bind(reply,int(time.time())).run()
                     return _json({"reply":reply,"model_ready":True,"tasks_changed":False,
                                   "context_summary":"I checked the saved YouTube channel connections.",
