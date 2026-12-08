@@ -1,5 +1,4 @@
--- Applied by the Cloudflare deployment workflow when this migration is introduced.
--- Ten independently connected YouTube channels for REELBOT's cloud publisher.
+-- Idempotent ten-channel YouTube connection schema. Safe to apply on every deployment.
 CREATE TABLE IF NOT EXISTS youtube_channels (
   slot_number INTEGER PRIMARY KEY CHECK (slot_number BETWEEN 1 AND 10),
   channel_id TEXT NOT NULL UNIQUE,
@@ -20,5 +19,15 @@ CREATE TABLE IF NOT EXISTS youtube_oauth_states (
   expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_youtube_oauth_states_expiry ON youtube_oauth_states(expires_at);
-ALTER TABLE cloud_publish_jobs ADD COLUMN channel_slot INTEGER;
-ALTER TABLE youtube_uploads ADD COLUMN channel_slot INTEGER;
+CREATE TABLE IF NOT EXISTS youtube_publish_assignments (
+  job_id INTEGER PRIMARY KEY,
+  channel_slot INTEGER NOT NULL CHECK (channel_slot BETWEEN 1 AND 10),
+  assigned_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_youtube_publish_assignments_channel ON youtube_publish_assignments(channel_slot);
+CREATE TABLE IF NOT EXISTS youtube_upload_channels (
+  video_id TEXT PRIMARY KEY,
+  channel_slot INTEGER NOT NULL CHECK (channel_slot BETWEEN 1 AND 10),
+  uploaded_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_youtube_upload_channels_slot ON youtube_upload_channels(channel_slot, uploaded_at DESC);
