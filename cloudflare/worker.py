@@ -3816,20 +3816,16 @@ class Default(WorkerEntrypoint):
         try:
             response = await self._fetch_impl(request)
             if cache_key and response.status == 200:
+                body = await response.text()
                 try:
-                    body = await response.text()
                     await cache.put(cache_key, body, expiration_ttl=20)
-                    return Response(body, status=response.status, headers={
-                        "content-type": "application/json; charset=utf-8",
-                        "cache-control": "private, no-store",
-                        "x-reelbot-cache": "MISS",
-                    })
                 except Exception as cache_exc:
                     print("REELBOT_KV_CACHE_WRITE_WARNING: " + type(cache_exc).__name__ + ": " + str(cache_exc)[:180])
-                    return Response(body, status=response.status, headers={
-                        "content-type": "application/json; charset=utf-8",
-                        "cache-control": "private, no-store",
-                    })
+                return Response(body, status=response.status, headers={
+                    "content-type": "application/json; charset=utf-8",
+                    "cache-control": "private, no-store",
+                    "x-reelbot-cache": "MISS",
+                })
             return response
         except Exception as exc:
             try:
