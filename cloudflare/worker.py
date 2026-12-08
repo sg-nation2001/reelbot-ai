@@ -1176,7 +1176,7 @@ class Default(WorkerEntrypoint):
                 pass
             raise
 
-    async def fetch(self, request):
+    async def _fetch_impl(self, request):
         url = urlparse(request.url)
         method, path = request.method, url.path
         if method == "GET" and path == "/brand.svg":
@@ -3784,3 +3784,21 @@ class Default(WorkerEntrypoint):
                     return _json({"error": "Could not update this review item"}, 400)
 
         return _json({"error": "Not found"}, 404)
+
+
+    async def fetch(self, request):
+        """Last-resort boundary: log unexpected route exceptions and return JSON."""
+        try:
+            return await self._fetch_impl(request)
+        except Exception as exc:
+            try:
+                import traceback
+                print("UNHANDLED_WORKER_FETCH_ERROR: " + type(exc).__name__ + ": " + str(exc)[:500])
+                print(traceback.format_exc()[-5000:])
+            except Exception:
+                pass
+            return _json({
+                "error": "REELBOT encountered an internal server error. The failure has been logged.",
+                "error_type": type(exc).__name__,
+                "stage": "worker_request"
+            }, 500, {"Cache-Control": "no-store"})
