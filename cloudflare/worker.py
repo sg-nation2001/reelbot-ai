@@ -1349,6 +1349,10 @@ class Default(WorkerEntrypoint):
             if not (getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "") or not await _owner_session(request, self.env.DB):
                 return _json({"error": "Owner sign-in required."}, 401)
             db = self.env.DB
+            # Ensure the Operator persistence tables exist even if a prior
+            # deployment skipped the migration for this D1 environment.
+            await db.prepare("CREATE TABLE IF NOT EXISTS operator_tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','in_progress','done')), priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low','normal','high','urgent')), created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run()
+            await db.prepare("CREATE TABLE IF NOT EXISTS operator_chat_events (id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL CHECK (role IN ('user','assistant')), message TEXT NOT NULL, created_at INTEGER NOT NULL)").run()
             if path == "/api/operator/admin/setup" and method == "POST":
                 await db.prepare("CREATE TABLE IF NOT EXISTS operator_admin_config (id INTEGER PRIMARY KEY CHECK(id=1), admin_id TEXT NOT NULL, salt TEXT NOT NULL, password_hash TEXT NOT NULL, created_at INTEGER NOT NULL)").run()
                 existing_admin = await db.prepare("SELECT id FROM operator_admin_config WHERE id=1").first()
@@ -1603,7 +1607,11 @@ class Default(WorkerEntrypoint):
                             "I cannot confirm upload status because one or more required live database metrics "
                             "could not be read. Failed metrics: " + ", ".join(snapshot["metrics_errors"])
                         )
-                await db.prepare("INSERT INTO operator_chat_events(role,message,created_at) VALUES('user',?,?)").bind(message[:3000],int(time.time())).run()
+                try:
+                    await db.prepare("INSERT INTO operator_chat_events(role,message,created_at) VALUES('user',?,?)").bind(message[:3000],int(time.time())).run()
+                except Exception as exc:
+                    snapshot["metrics_errors"].append("chat_history_write")
+                    snapshot["chat_history_write_error"] = type(exc).__name__
                 # Answer factual channel/upload questions directly from D1, bypassing
                 # the language model so it cannot invent or misread account counts.
                 channel_question = any(term in lower_message for term in ("channel","channels","connected account","connected accounts"))
