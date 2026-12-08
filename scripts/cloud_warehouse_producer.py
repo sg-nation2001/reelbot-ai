@@ -220,14 +220,8 @@ def replenish_review_queue():
     return saved_count
 
 def main():
-    # Audit a small bounded batch of older stored videos on every scheduled cycle.
-    # New candidates are independently inspected before their first R2 write below.
-    audit_failed = False
-    try:
-        audit_failed = audit_existing_warehouse(limit=1) < 0
-    except Exception as audit_exc:
-        audit_failed = True
-        print(f"EXISTING_ASSET_AUDIT_LOOP_ERROR: {type(audit_exc).__name__}: {str(audit_exc)[:220]}")
+    # One-shot, manually dispatched warehouse-fill job. Existing stored assets
+    # are not rescanned in the background. Each new candidate is checked before R2.
     count_response = requests.get(CLOUD_URL + "/api/warehouse/candidates", headers=HEADERS, timeout=(10, 45))
     if not count_response.ok:
         raise RuntimeError(f"Warehouse candidate API HTTP {count_response.status_code}: {count_response.text[:700]}")
