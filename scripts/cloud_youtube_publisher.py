@@ -30,8 +30,17 @@ def api(path, payload=None):
             if response.status_code not in (408, 425, 429) and response.status_code < 500:
                 response.raise_for_status()
                 return response.json()
+            response_text = response.text[:1200]
+            # Cloudflare D1 free-tier exhaustion is a hard daily quota, not a
+            # transient 5xx. Retrying the same Worker endpoint only burns time
+            # and creates more load; stop this run with a precise operator message.
+            if "exceeded D1's free tier daily row read limit" in response_text or "D1_ERROR" in response_text and "daily row read limit" in response_text:
+                raise RuntimeError(
+                    "D1_DAILY_READ_LIMIT: Cloudflare D1 has exhausted its daily row-read allowance. "
+                    "No publishing state was changed by this retry loop. Wait for the UTC reset or upgrade D1, then rerun."
+                )
             last_error = RuntimeError(
-                "Queue API returned HTTP " + str(response.status_code) + ": " + response.text[:500]
+                "Queue API returned HTTP " + str(response.status_code) + ": " + response_text[:500]
             )
             retry_after = response.headers.get("Retry-After", "")
             try:
