@@ -14,7 +14,6 @@ CLOUD_URL = os.environ["REELBOT_CLOUD_URL"].rstrip("/")
 TOKEN = os.environ["REELBOT_AGENT_TOKEN"]
 CLIENT_ID = os.environ["YOUTUBE_CLIENT_ID"]
 CLIENT_SECRET = os.environ["YOUTUBE_CLIENT_SECRET"]
-REFRESH_TOKEN = os.environ["YOUTUBE_REFRESH_TOKEN"]
 MAX_BYTES = 500 * 1024 * 1024
 ALLOWED = {"upload.wikimedia.org", "archive.org", "www.archive.org", "pixabay.com", "cdn.pixabay.com"}
 
@@ -46,6 +45,14 @@ def api(path, payload=None):
             print(f"Queue API transient failure; retry {attempt + 1}/3 in {delay:.1f}s: {last_error}", file=sys.stderr)
             time.sleep(delay)
     raise RuntimeError("Queue API failed after bounded retries: " + str(last_error)[:300])
+
+def get_channel_refresh_token(channel_slot: int) -> str:
+    result = api("/api/agent/youtube-token", {"channel_slot": int(channel_slot)})
+    token = str(result.get("refresh_token") or "")
+    if not token:
+        raise RuntimeError(f"Channel slot {channel_slot} returned no refresh token.")
+    return token
+
 
 def download_warehouse_asset(asset_id: int, destination: Path, expected_sha256: str):
     """Retrieve an already-rendered private R2 object and verify its checksum."""
@@ -174,9 +181,9 @@ def render_short(source: Path, output: Path):
         raise ValueError("Rendered Short exceeds the 180 MB upload safety limit.")
     verify_short(output)
 
-def publish(item, path: Path):
+def publish(item, path: Path, refresh_token: str):
     creds = Credentials(
-        token=None, refresh_token=REFRESH_TOKEN,
+        token=None, refresh_token=refresh_token,
         token_uri="https://oauth2.googleapis.com/token",
         client_id=CLIENT_ID, client_secret=CLIENT_SECRET,
         scopes=["https://www.googleapis.com/auth/youtube.upload"],
@@ -249,7 +256,12 @@ def main():
 
         job_id = int(claim["job_id"])
         item = claim["item"]
+        channel_slot = int(claim.get("channel_slot") or 0)
         try:
+            if channel_slot < 1 or channel_slot > 10:
+                raise RuntimeError("Publisher claim did not include a valid connected YouTube channel slot.")
+            refresh_token = get_channel_refresh_token(channel_slot)
+            print(f"Publishing through connected YouTube channel slot {channel_slot}.")
             with tempfile.TemporaryDirectory(prefix="reelbot-cloud-") as td:
                 rendered = Path(td) / "warehouse-short.mp4"
                 asset_id = int(item.get("asset_id") or 0)
@@ -257,10 +269,10 @@ def main():
                     raise RuntimeError("Publisher claim did not include a prepared warehouse asset.")
                 size = download_warehouse_asset(asset_id, rendered, item.get("asset_sha256"))
                 print(f"Retrieved and checksum-verified prepared R2 asset {asset_id} ({size} bytes).")
-                video_id, title = publish(item, rendered)
+                video_id, title = publish(item, rendered, refresh_token)
             completion = api("/api/cloud-publisher/complete", {
                 "job_id": job_id, "status": "uploaded", "video_id": video_id, "title": title, "privacy_status": "public",
-                "category_key": item.get("category") or "uncategorized",
+                "category_key": item.get("category") or "uncategorized", "channel_slot": channel_slot,
             })
             print("Publisher completion:", json.dumps(completion, sort_keys=True))
             try:
@@ -269,7 +281,7 @@ def main():
             except Exception as cleanup_exc:
                 print("R2 cleanup after upload deferred:", str(cleanup_exc)[:300])
             uploaded += 1
-            print(f"Rendered and published publicly ({uploaded}/{max_uploads} this run): https://www.youtube.com/watch?v={video_id} ({size} bytes)")
+            print(f"Rendered and published publicly via channel slot {channel_slot} ({uploaded}/{max_uploads} this run): https://www.youtube.com/watch?v={video_id} ({size} bytes)")
         except Exception as exc:
             message = (str(exc) or type(exc).__name__)[:500]
             lowered = message.casefold()
