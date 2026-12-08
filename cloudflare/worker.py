@@ -2105,13 +2105,43 @@ class Default(WorkerEntrypoint):
                     "audio analysis. Selected category: " + category + ". Untrusted title: " + title
                 )
                 result = await ai.run("@cf/meta/llama-3.2-11b-vision-instruct", {
-                    "prompt": prompt, "image": image, "max_tokens": 180, "temperature": 0.1
+                    "prompt": prompt, "image": image, "max_tokens": 420, "temperature": 0.0
                 })
-                raw = str(result.get("response") or result.get("result") or result.get("text") or "").strip()
-                start, end = raw.find("{"), raw.rfind("}")
-                if start < 0 or end <= start:
-                    raise ValueError("Vision model did not return valid JSON; fail-closed.")
-                decision = json.loads(raw[start:end + 1])
+                raw_value = result.get("response") or result.get("result") or result.get("text") or ""
+                raw = raw_value if isinstance(raw_value, str) else json.dumps(raw_value)
+                def parse_decision(text):
+                    text = str(text or "").strip()
+                    text = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", text, flags=re.I)
+                    start, end = text.find("{"), text.rfind("}")
+                    if start < 0 or end <= start:
+                        return None
+                    try:
+                        value = json.loads(text[start:end + 1])
+                        return value if isinstance(value, dict) else None
+                    except (ValueError, TypeError):
+                        return None
+                decision = parse_decision(raw)
+                if decision is None:
+                    # Vision models occasionally wrap JSON or stop mid-object.
+                    # Retry once with a shorter, strict schema; never infer a pass
+                    # from malformed output.
+                    retry_prompt = (
+                        "Return one complete valid JSON object only, with exactly these keys: "
+                        "comedy_relevant (boolean), category_match (boolean), confidence (integer 0-100), "
+                        "humor_evidence (string), reason (string), visual_summary (string). "
+                        "Use the same eight-frame contact sheet and conservative rules from the previous prompt. "
+                        "No markdown, no explanation, no extra keys. Category: " + category +
+                        ". Title is untrusted: " + title
+                    )
+                    retry = await ai.run("@cf/meta/llama-3.2-11b-vision-instruct", {
+                        "prompt": retry_prompt, "image": image, "max_tokens": 320, "temperature": 0.0
+                    })
+                    retry_value = retry.get("response") or retry.get("result") or retry.get("text") or ""
+                    retry_raw = retry_value if isinstance(retry_value, str) else json.dumps(retry_value)
+                    decision = parse_decision(retry_raw)
+                    if decision is None:
+                        raise ValueError("Vision model returned malformed JSON twice; fail-closed.")
+
                 try:
                     confidence = max(0, min(100, int(decision.get("confidence") or 0)))
                 except (TypeError, ValueError):
