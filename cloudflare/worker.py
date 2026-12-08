@@ -98,6 +98,11 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
  .rb-drawer-group>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
  .rb-drawer-link{display:flex;align-items:center;gap:8px;min-height:42px;padding:9px;border:1px solid var(--rb-line);border-radius:9px;background:#1b1c17;color:#d9d8ce;text-decoration:none;font-size:11px}
  .rb-drawer-link span{color:var(--rb-orange)}.rb-drawer-link.active{border-color:#9a6038;background:#2a211a;color:#f2b184}
+ body main>*,body .layout>*,body .wrap>*{min-width:0}
+ body .grid>*,body .metrics>*,body .stages>*,body .links>*{min-width:0}
+ body table{display:block;max-width:100%;overflow-x:auto}
+ body pre,body .terminal,body .live-terminal{max-width:100%;overflow-x:auto}
+ body input,body select,body textarea{max-width:100%;min-width:0}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.rb-mobile-drawer{transition:none}}
 </style>
