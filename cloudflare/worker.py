@@ -479,6 +479,16 @@ async def _owner_session(request, db):
     ).bind(digest, now).first()
     return bool(row)
 
+async def _admin_session(request, db):
+    token = _cookie_value(request, "rb_admin_session")
+    if not token or len(token) > 200:
+        return False
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    row = await db.prepare(
+        "SELECT token_hash FROM operator_admin_sessions WHERE token_hash = ? AND expires_at > ?"
+    ).bind(digest, int(time.time())).first()
+    return bool(row)
+
 def _session_cookie(token, max_age):
     return COOKIE + "=" + token + "; Path=/; Max-Age=" + str(max_age) + "; HttpOnly; Secure; SameSite=Strict"
 
@@ -1341,9 +1351,32 @@ class Default(WorkerEntrypoint):
             if not (getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "") or not await _owner_session(request, self.env.DB):
                 return _json({"error": "Owner sign-in required."}, 401)
             db = self.env.DB
+            if path == "/api/operator/admin/login" and method == "POST":
+                admin_id = str(getattr(self.env, "REELBOT_ADMIN_ID", "") or "")
+                admin_password = str(getattr(self.env, "REELBOT_ADMIN_PASSWORD", "") or "")
+                if not admin_id or not admin_password:
+                    return _json({"error":"Admin credentials are not configured on the server yet."},503)
+                body = await request.json()
+                supplied_id = str(body.get("admin_id") or "")
+                supplied_password = str(body.get("admin_password") or "")
+                if not hmac.compare_digest(supplied_id, admin_id) or not hmac.compare_digest(supplied_password, admin_password):
+                    return _json({"error":"Admin ID or password is incorrect."},401)
+                await db.prepare("CREATE TABLE IF NOT EXISTS operator_admin_sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)").run()
+                token = secrets.token_urlsafe(36)
+                now = int(time.time())
+                await db.prepare("INSERT INTO operator_admin_sessions(token_hash,expires_at,created_at) VALUES(?,?,?)").bind(hashlib.sha256(token.encode("utf-8")).hexdigest(),now+1800,now).run()
+                return _json({"ok":True,"expires_in":1800},200,{"Set-Cookie":"rb_admin_session="+token+"; Path=/; Max-Age=1800; HttpOnly; Secure; SameSite=Strict","Cache-Control":"no-store"})
+            if path == "/api/operator/admin/logout" and method == "POST":
+                token = _cookie_value(request,"rb_admin_session")
+                if token:
+                    await db.prepare("DELETE FROM operator_admin_sessions WHERE token_hash=?").bind(hashlib.sha256(token.encode("utf-8")).hexdigest()).run()
+                return _json({"ok":True},200,{"Set-Cookie":"rb_admin_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict","Cache-Control":"no-store"})
             if method == "GET" and path == "/api/operator/status":
+                admin_configured = bool(str(getattr(self.env,"REELBOT_ADMIN_ID","") or "") and str(getattr(self.env,"REELBOT_ADMIN_PASSWORD","") or ""))
                 return _json({"ai_available": getattr(self.env, "AI", None) is not None,
-                               "github_write_available": bool(str(getattr(self.env, "GITHUB_TOKEN", "") or "").strip())})
+                               "github_write_available": bool(str(getattr(self.env, "GITHUB_TOKEN", "") or "").strip()),
+                               "admin_configured":admin_configured,
+                               "admin_authenticated":await _admin_session(request,db)})
             if path == "/api/operator/tasks" and method == "GET":
                 rows = await db.prepare("SELECT id,title,description,status,priority,created_at,updated_at FROM operator_tasks ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, updated_at DESC LIMIT 100").all()
                 return _json({"tasks": rows.get("results") or []})
