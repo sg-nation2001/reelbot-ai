@@ -49,7 +49,6 @@ Free services have usage limits. Cloudflare Workers Free currently has request/C
 
 ## Shorts channel planning and monitoring
 
-- The Video Studio is locked to vertical 9:16 output and adds an optional REELBOT AI brand text overlay to exported clips. This adds our branding; it does not erase or conceal another creator's watermark.
 - Automation settings let the owner select Shorts niches. When no explicit category is supplied, discovery uses those saved category preferences.
 - The one-time favourite planner stores a specific future date/time, niche and user-written video brief. The minute scheduler marks the brief due. The local production agent can generate original narration from sampled frames of an approved/owner-confirmed source, then render a 9:16 MP4 with Piper and FFmpeg. One-time briefs are not yet automatically converted into production jobs.
 - The YouTube uploader rejects non-vertical files and videos longer than three minutes, adds #Shorts, and offers a rule-based title/tag helper. The helper uses the selected niche and filename; it is not an AI copywriting model.

@@ -20,7 +20,7 @@ Last verified: 2026-12-05
 - Eight discovery categories and multilingual search terms.
 - Owner sign-in and private review queue backed by Cloudflare D1.
 - Review decisions with audio/music and third-party/privacy confirmation gates; Creative Commons attribution text is required where applicable.
-- Browser-based local video editor at `/editor`: multi-clip timeline, trimming, reordering, crop/fit, speed, brightness/contrast, overlays, SRT subtitles, scene-change suggestions, Whisper Tiny transcription, WebM export and optional local FFmpeg.wasm MP4 conversion.
+- Legacy browser video-editing and PDF-editing pages are not part of the production workspace; the unused modules were removed. Video preparation is handled by the cloud warehouse renderer, and stored assets are managed in Video Warehouse.
 - Local editing files remain in the browser; no video file is uploaded to REELBOT.
 
 ## Important limits
