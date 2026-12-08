@@ -1028,16 +1028,21 @@ class Default(WorkerEntrypoint):
             state = (query.get("state") or [""])[0]
             session_token = _cookie_value(request, COOKIE)
             session_hash = hashlib.sha256(session_token.encode("utf-8")).hexdigest() if session_token else ""
-            if not code or not state or not session_hash or not await _owner_session(request, db):
-                return _redirect("/youtube/channels?error=owner_session_required")
+            if not code or not state:
+                return _redirect("/youtube/channels?error=oauth_callback_incomplete")
             try:
                 state_hash = hashlib.sha256(state.encode("utf-8")).hexdigest()
                 state_row = await db.prepare(
                     "SELECT slot_number,session_hash,expires_at FROM youtube_oauth_states WHERE state_hash = ?"
                 ).bind(state_hash).first()
                 await db.prepare("DELETE FROM youtube_oauth_states WHERE expires_at < ?").bind(int(time.time())).run()
-                if not state_row or int(state_row["expires_at"]) < int(time.time()) or not hmac.compare_digest(str(state_row["session_hash"]), session_hash):
+                if not state_row or int(state_row["expires_at"]) < int(time.time()):
                     return _redirect("/youtube/channels?error=oauth_state_expired")
+                # The owner cookie is SameSite=Strict and may be omitted on Google's
+                # cross-site top-level redirect. The one-time, high-entropy state is
+                # bound to the owner session at initiation and is the callback proof.
+                if session_hash and not hmac.compare_digest(str(state_row["session_hash"]), session_hash):
+                    return _redirect("/youtube/channels?error=oauth_session_mismatch")
                 slot_number = int(state_row["slot_number"])
                 await db.prepare("DELETE FROM youtube_oauth_states WHERE state_hash = ?").bind(state_hash).run()
                 client_id, client_secret = _youtube_oauth_client(self.env)
@@ -2015,7 +2020,9 @@ class Default(WorkerEntrypoint):
                                 "last_error": str(row["last_error"] or "") if row else ""
                             })
                         client_id, client_secret = _youtube_oauth_client(self.env)
-                        return _json({"channels": channels, "oauth_configured": bool(client_id and client_secret)}, 200, {"Cache-Control": "no-store"})
+                        redirect_uri = urlparse(request.url)._replace(path="/youtube/oauth/callback", query="", fragment="").geturl()
+                        return _json({"channels": channels, "oauth_configured": bool(client_id and client_secret),
+                                      "redirect_uri": redirect_uri}, 200, {"Cache-Control": "no-store"})
                     except Exception as exc:
                         return _json({"error": "Could not load YouTube channels: " + str(exc)[:180]}, 500)
                 if method == "POST" and path == "/api/youtube/oauth/start":
