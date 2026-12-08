@@ -757,7 +757,8 @@ $("queueItems").addEventListener("click",async e=>{const b=e.target.closest("but
   const rawFound=data.items||[];const found=typeof applyDiscoveryRules==="function"?applyDiscoveryRules(rawFound):rawFound;
   const checked=data.providers_checked||[];
   const errors=data.provider_errors||[];
-  status.textContent="Found "+found.length+" candidates"+(checked.length?" · Sources: "+checked.join(", "):"");
+  const excluded=Number(data.excluded_by_safety_filters||0);
+  status.textContent="Found "+found.length+" candidates"+(excluded?" · "+excluded+" excluded by safety filters":"")+(checked.length?" · Sources: "+checked.join(", "):"");
   if(errors.length)status.textContent+=" · "+errors.length+" source(s) unavailable";
   results.innerHTML="";
   if(!found.length){
