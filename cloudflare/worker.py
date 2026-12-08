@@ -1198,32 +1198,122 @@ class Default(WorkerEntrypoint):
                 ai = getattr(self.env,"AI",None)
                 if ai is None:
                     return _json({"error":"Cloudflare Workers AI is not configured."},503)
-                # Build a bounded, read-only operational snapshot. Never expose secrets or OAuth tokens.
-                snapshot = {"service":"REELBOT AI","observed_at":int(time.time()),"owner_authenticated":True}
-                queries = {
-                    "review_queue":"SELECT COUNT(*) AS total, SUM(CASE WHEN review_status='approved' THEN 1 ELSE 0 END) AS approved, SUM(CASE WHEN review_status='pending' THEN 1 ELSE 0 END) AS pending FROM review_items",
-                    "warehouse":"SELECT COUNT(*) AS total, SUM(CASE WHEN status='stored' THEN 1 ELSE 0 END) AS stored, SUM(CASE WHEN status='uploaded' THEN 1 ELSE 0 END) AS uploaded FROM video_assets",
-                    "channels":"SELECT COUNT(*) AS connected, SUM(CASE WHEN enabled=1 THEN 1 ELSE 0 END) AS enabled FROM youtube_channels",
-                    "tasks":"SELECT COUNT(*) AS total, SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) AS open, SUM(CASE WHEN status='in_progress' THEN 1 ELSE 0 END) AS in_progress, SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done FROM operator_tasks"
-                }
-                for key,sql in queries.items():
+                # Build a schema-accurate operational snapshot from the same tables used by the live dashboard.
+                # Every metric records whether its query succeeded; never silently turn a failed query into zero.
+                snapshot = {"service":"REELBOT AI","observed_at":int(time.time()),"owner_authenticated":True,
+                            "metrics_errors":[], "ai_binding_available":ai is not None}
+                async def metric(key, sql, binds=()):
                     try:
-                        snapshot[key] = await db.prepare(sql).first() or {}
+                        statement = db.prepare(sql)
+                        if binds:
+                            statement = statement.bind(*binds)
+                        row = await statement.first()
+                        snapshot[key] = {"available":True, **(row or {})}
                     except Exception as exc:
-                        snapshot[key] = {"available":False,"reason":"table_or_metric_unavailable"}
+                        snapshot[key] = {"available":False,"error":type(exc).__name__}
+                        snapshot["metrics_errors"].append(key)
+                await metric("review_queue", """SELECT COUNT(*) AS total,
+                    SUM(CASE WHEN review_status='approved' THEN 1 ELSE 0 END) AS approved,
+                    SUM(CASE WHEN review_status='pending' THEN 1 ELSE 0 END) AS pending,
+                    SUM(CASE WHEN review_status='rejected' THEN 1 ELSE 0 END) AS rejected
+                    FROM review_items""")
+                await metric("warehouse", """SELECT COUNT(*) AS total,
+                    SUM(CASE WHEN status='stored_only' THEN 1 ELSE 0 END) AS stored_only,
+                    SUM(CASE WHEN status='ready' THEN 1 ELSE 0 END) AS ready,
+                    SUM(CASE WHEN status='publishing' THEN 1 ELSE 0 END) AS publishing,
+                    SUM(CASE WHEN status='uploaded' THEN 1 ELSE 0 END) AS uploaded,
+                    SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed
+                    FROM video_assets""")
+                await metric("channels", """SELECT COUNT(*) AS connected,
+                    SUM(CASE WHEN enabled=1 THEN 1 ELSE 0 END) AS enabled
+                    FROM youtube_channels""")
+                await metric("verified_uploads", """SELECT COUNT(*) AS total,
+                    SUM(CASE WHEN uploaded_at >= ? THEN 1 ELSE 0 END) AS today,
+                    MAX(uploaded_at) AS latest_upload_at
+                    FROM youtube_uploads""", (int(time.time()) - 86400,))
+                await metric("publisher_jobs", """SELECT COUNT(*) AS total,
+                    SUM(CASE WHEN status='uploading' THEN 1 ELSE 0 END) AS uploading,
+                    SUM(CASE WHEN status='uploaded' THEN 1 ELSE 0 END) AS uploaded,
+                    SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed,
+                    MAX(claimed_at) AS latest_claim_at
+                    FROM cloud_publish_jobs""")
+                await metric("schedule_slots", """SELECT COUNT(*) AS total,
+                    SUM(CASE WHEN status='ready' THEN 1 ELSE 0 END) AS ready,
+                    SUM(CASE WHEN status='published' THEN 1 ELSE 0 END) AS published,
+                    SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed,
+                    SUM(CASE WHEN status='waiting_for_content' THEN 1 ELSE 0 END) AS waiting_for_content
+                    FROM automation_slots""")
+                await metric("production_agent", """SELECT state,version,last_seen_at,queued_count,
+                    rendered_count,generated_today,uploaded_today,failed_today,last_error
+                    FROM production_agent_runtime WHERE id=1""")
                 try:
-                    snapshot["automation"] = await db.prepare("SELECT enabled,mode,daily_limit FROM automation_settings LIMIT 1").first() or {"configured":False}
-                except Exception:
-                    snapshot["automation"] = {"available":False}
+                    settings_row = await db.prepare("SELECT settings_json,updated_at FROM automation_settings WHERE id=1").first()
+                    settings = json.loads((settings_row or {}).get("settings_json") or "{}")
+                    snapshot["automation"] = {"available":True,"mode":settings.get("mode","manual"),
+                        "enabled":bool(settings.get("enabled", settings.get("mode") not in ("manual","off"))),
+                        "daily_limit":settings.get("daily_limit"),"timezone":settings.get("timezone"),
+                        "emergency_stop":bool(settings.get("emergency_stop",False)),
+                        "updated_at":(settings_row or {}).get("updated_at")}
+                except Exception as exc:
+                    snapshot["automation"] = {"available":False,"error":type(exc).__name__}
+                    snapshot["metrics_errors"].append("automation")
+                await metric("tasks", """SELECT COUNT(*) AS total,
+                    SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) AS open,
+                    SUM(CASE WHEN status='in_progress' THEN 1 ELSE 0 END) AS in_progress,
+                    SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done FROM operator_tasks""")
                 try:
                     recent = await db.prepare("SELECT title,description,status,priority FROM operator_tasks ORDER BY updated_at DESC LIMIT 12").all()
                     snapshot["recent_tasks"] = recent.get("results") or []
                 except Exception:
                     snapshot["recent_tasks"] = []
+                try:
+                    recent_uploads = await db.prepare("SELECT video_id,title,privacy_status,uploaded_at,video_url FROM youtube_uploads ORDER BY uploaded_at DESC LIMIT 5").all()
+                    snapshot["recent_verified_uploads"] = recent_uploads.get("results") or []
+                except Exception:
+                    snapshot["recent_verified_uploads"] = []
+                try:
+                    recent_jobs = await db.prepare("""SELECT id,status,error,claimed_at,completed_at,video_id
+                        FROM cloud_publish_jobs ORDER BY claimed_at DESC LIMIT 8""").all()
+                    snapshot["recent_publisher_jobs"] = recent_jobs.get("results") or []
+                except Exception:
+                    snapshot["recent_publisher_jobs"] = []
+                # A direct factual answer is generated from verified database records, not guessed by the LLM.
+                lower_message = message.lower()
+                upload_question = any(term in lower_message for term in ("upload","uploaded","publishing","youtube"))
+                if upload_question:
+                    uploads = snapshot.get("verified_uploads", {})
+                    jobs = snapshot.get("publisher_jobs", {})
+                    warehouse = snapshot.get("warehouse", {})
+                    channels = snapshot.get("channels", {})
+                    if uploads.get("available") and jobs.get("available") and warehouse.get("available") and channels.get("available"):
+                        total_uploads = int(uploads.get("total") or 0)
+                        active_jobs = int(jobs.get("uploading") or 0)
+                        failed_jobs = int(jobs.get("failed") or 0)
+                        ready_assets = int(warehouse.get("ready") or 0)
+                        connected_channels = int(channels.get("connected") or 0)
+                        if total_uploads:
+                            snapshot["verified_uploading_answer"] = (
+                                f"Yes. The database records {total_uploads} verified YouTube upload(s), "
+                                f"{int(uploads.get('today') or 0)} in the last 24 hours. "
+                                f"There are {active_jobs} active publisher job(s), {failed_jobs} failed job(s), "
+                                f"{ready_assets} ready warehouse asset(s), and {connected_channels} connected channel(s)."
+                            )
+                        else:
+                            snapshot["verified_uploading_answer"] = (
+                                "No successful YouTube uploads are recorded in the verified upload ledger yet. "
+                                f"There are {active_jobs} active publisher job(s), {failed_jobs} failed job(s), "
+                                f"{ready_assets} ready warehouse asset(s), and {connected_channels} connected channel(s). "
+                                "A queued or uploading job is not proof of a successful public YouTube upload."
+                            )
+                    else:
+                        snapshot["verified_uploading_answer"] = (
+                            "I cannot confirm upload status because one or more required live database metrics "
+                            "could not be read. Failed metrics: " + ", ".join(snapshot["metrics_errors"])
+                        )
                 await db.prepare("INSERT INTO operator_chat_events(role,message,created_at) VALUES('user',?,?)").bind(message[:3000],int(time.time())).run()
                 system_prompt = (
                     "You are REELBOT AI Operator, the built-in operations assistant for a short-video workflow. "
-                    "Use only the supplied live snapshot for claims about system state. Explain uncertainty and missing metrics. "
+                    "Use only the supplied live snapshot for claims about system state. If verified_uploading_answer exists, use it as the authoritative answer to upload questions. Distinguish verified public uploads from queued or uploading jobs. Explain exactly which metric failed rather than saying metrics are missing generically. "
                     "Never claim a task, deployment, upload, AI verification, channel connection, or code change succeeded unless the snapshot proves it. "
                     "You may propose a prioritized plan. For task creation, only create tasks when the user's message explicitly asks to create/add/make a task or task list. "
                     "Return ONLY valid JSON with keys reply (string), tasks_to_create (array of objects with title, description, priority). "
