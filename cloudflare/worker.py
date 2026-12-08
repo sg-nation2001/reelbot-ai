@@ -2375,7 +2375,8 @@ class Default(WorkerEntrypoint):
                             "alerts": alerts.results or [],
                             "scheduler": scheduler,
                             "push_sender_configured": False,
-                            "push_sender_status": "Web Push sender is not implemented yet; browser receiver setup and local test notifications are available."
+                            "push_sender_status": "Web Push sender is not implemented yet; browser receiver setup and local test notifications are available.",
+                            "vapid_public_key": str(getattr(self.env, "WEB_PUSH_VAPID_PUBLIC_KEY", "") or "")
                         }, 200, {"Cache-Control": "no-store"})
                     if method == "POST" and path == "/api/notifications/settings":
                         body = await request.json()
