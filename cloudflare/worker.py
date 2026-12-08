@@ -982,181 +982,39 @@ async def _run_background_monitor(env):
 
 class Default(WorkerEntrypoint):
     async def scheduled(self, controller, env, ctx):
-        """Run one idempotent timetable tick and persist an observable heartbeat."""
-        # In Python WorkerEntrypoint, bindings are exposed on self.env.
-        # The scheduled callback's env positional argument can be None.
+        """Create due publishing slots only; do not run discovery or warehouse scans."""
         db = self.env.DB
-        try:
-            await _run_background_monitor(self.env)
-        except Exception as monitor_exc:
-            print("BACKGROUND_MONITOR_ERROR: " + type(monitor_exc).__name__ + ": " + str(monitor_exc)[:300])
         actual_tick = int(time.time())
         scheduled_value = getattr(controller, "scheduledTime", None) or actual_tick
         scheduled_epoch = float(scheduled_value)
-        # Cloudflare scheduledTime is epoch milliseconds in some runtimes and
-        # epoch seconds in the Python scheduled-event payload. Normalize both.
         if scheduled_epoch > 10_000_000_000:
             scheduled_epoch /= 1000
         try:
-            # One heartbeat write per minute (at the end of the tick), not two.
-            # The free D1 daily row-write budget is shared by discovery and publishing.
             row = await db.prepare("SELECT settings_json FROM automation_settings WHERE id = 1").first()
             if not row:
-                await db.prepare(
-                    """INSERT INTO automation_runtime (id,last_tick_at,last_status,last_error)
-                       VALUES (1,?,'idle','')
-                       ON CONFLICT(id) DO UPDATE SET last_tick_at=excluded.last_tick_at,
-                         last_status='idle',last_error=''"""
-                ).bind(actual_tick).run()
                 return
-
             settings = json.loads(row["settings_json"])
-            # Keep scheduler and publisher on the same timezone. Missing or
-            # blank stored timezone values must use the UI's Asia/Kolkata default.
+            if (not settings.get("automation_enabled", False)
+                    or settings.get("mode") != "automatic"
+                    or settings.get("emergency_stop")):
+                return
             timezone = str(settings.get("timezone") or "Asia/Kolkata")
-            settings["timezone"] = timezone
             utc_now = datetime.fromtimestamp(scheduled_epoch, tz=dt_timezone.utc)
             offset = timedelta(hours=5, minutes=30) if timezone == "Asia/Kolkata" else timedelta(0)
             local_now = utc_now + offset
             local_date = local_now.date()
             local_time = local_now.strftime("%H:%M")
-            india_now = utc_now + timedelta(hours=5, minutes=30)
-            india_date = india_now.date().isoformat()
-            india_time = india_now.strftime("%H:%M")
-
-            await db.prepare(
-                "UPDATE automation_custom_slots SET status = 'generation_blocked', updated_at = ? WHERE status = 'scheduled' AND (requested_date < ? OR (requested_date = ? AND requested_time <= ?))"
-            ).bind(actual_tick, india_date, india_date, india_time).run()
-
-            if settings.get("automation_enabled", False) and settings.get("mode") == "automatic" and not settings.get("emergency_stop"):
-                # Fully Automated: discover and queue only conservative CC0/Public Domain
-                # candidates. Unknown, restrictive and attribution-dependent licences remain
-                # outside the automatic publishing path.
+            slots = calculate_daily_slots(settings, local_date)
+            due_slots = [slot_time for slot_time in slots if slot_time <= local_time]
+            for slot_time in due_slots:
+                slot_key = local_date.isoformat() + ":" + slot_time + ":" + timezone
                 await db.prepare(
-                    "CREATE TABLE IF NOT EXISTS automation_discovery_runtime (id INTEGER PRIMARY KEY, last_discovery_at INTEGER NOT NULL DEFAULT 0)"
+                    "INSERT OR IGNORE INTO automation_slots (slot_key, local_date, local_time, timezone, mode, status, created_at, updated_at, notes) VALUES (?, ?, ?, ?, 'automatic', 'waiting_for_content', ?, ?, ?)"
+                ).bind(
+                    slot_key, local_date.isoformat(), slot_time, timezone,
+                    actual_tick, actual_tick,
+                    "Scheduled publishing slot. Discovery and warehouse processing remain idle outside the upload workflow."
                 ).run()
-                discovery_row = await db.prepare(
-                    "SELECT last_discovery_at FROM automation_discovery_runtime WHERE id = 1"
-                ).first()
-                last_discovery = int((discovery_row or {}).get("last_discovery_at", 0))
-                if actual_tick - last_discovery >= 900:
-                    selected = [key for key in (settings.get("selected_categories") or list(FUNNY_CATEGORIES)) if key in FUNNY_CATEGORIES]
-                    if not selected:
-                        selected = list(FUNNY_CATEGORIES)
-                    import asyncio
-                    # Search Commons and Internet Archive; Commons-only discovery
-                    # was leaving the recurring publisher with an empty queue.
-                    async def discover_category(key):
-                        terms = FUNNY_CATEGORIES[key][1]
-                        archive_terms = terms.replace('"', '')
-                        # Search topical clips plus explicit open-license terms.
-                        # The previous loop searched only a small topical sample,
-                        # so public-domain clips were rarely surfaced.
-                        commons_queries = await asyncio.gather(
-                            _search_commons(terms, 20),
-                            _search_commons(terms + ' CC0', 20),
-                            _search_commons(terms + ' "public domain"', 20),
-                            return_exceptions=True,
-                        )
-                        archive_queries = await asyncio.gather(
-                            _search_archive(
-                                'mediatype:movies AND (title:(' + archive_terms + ') OR subject:(' + archive_terms + '))',
-                                20,
-                            ),
-                            _search_archive(
-                                'mediatype:movies AND licenseurl:"https://creativecommons.org/publicdomain/zero/1.0/"',
-                                20,
-                            ),
-                            _search_archive(
-                                'mediatype:movies AND licenseurl:"https://creativecommons.org/publicdomain/mark/1.0/"',
-                                20,
-                            ),
-                            return_exceptions=True,
-                        )
-                        provider_successes = 0
-                        candidates = []
-                        errors = []
-                        for provider_name, results in (
-                            ("Wikimedia Commons", commons_queries),
-                            ("Internet Archive", archive_queries),
-                        ):
-                            provider_ok = False
-                            for result in results:
-                                if isinstance(result, Exception):
-                                    errors.append(provider_name + ": " + str(result)[:180])
-                                    continue
-                                provider_ok = True
-                                candidates.extend(result)
-                            if provider_ok:
-                                provider_successes += 1
-                        if provider_successes == 0:
-                            raise RuntimeError("All discovery providers failed for " + key + ": " + " | ".join(errors))
-                        return candidates
-
-                    batches = await asyncio.gather(
-                        *[discover_category(key) for key in selected],
-                        return_exceptions=True,
-                    )
-                    successful_searches = 0
-                    candidate_write_budget = 20
-                    candidate_writes = 0
-                    for key, batch in zip(selected, batches):
-                        if isinstance(batch, Exception):
-                            continue
-                        successful_searches += 1
-                        for candidate in batch:
-                            if candidate_writes >= candidate_write_budget:
-                                break
-                            licence = str(candidate.get("license_name") or "").strip()
-                            licence_url = str(candidate.get("license_url") or "").strip()
-                            licence_status, licence_reason = _license(licence + " " + licence_url)
-                            duration = _duration_seconds(candidate.get("duration_seconds"))
-                            # Admit only sources whose published terms explicitly permit reuse.
-                            # No per-item manual approval; actual media duration is rechecked by FFprobe.
-                            if licence_status != "eligible_for_human_review" or not licence_url or duration <= 0 or duration >= 60:
-                                continue
-                            source_url = str(candidate.get("source_url") or "")
-                            media_url = str(candidate.get("media_url") or "")
-                            if not source_url or not media_url:
-                                continue
-                            await db.prepare(
-                                """INSERT OR IGNORE INTO review_items
-                                   (title, category, source_url, media_url, mime_type, creator,
-                                    license_name, license_url, duration_seconds, rights_status, rights_notes,
-                                    audio_rights_verified, third_party_rights_verified,
-                                    review_status, reviewer, reviewer_notes, reviewed_at)
-                                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'eligible_for_human_review', ?,
-                                           0, 0, 'approved', 'automatic_screen',
-                                           ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"""
-                            ).bind(
-                                str(candidate.get("title") or "Reusable funny Short")[:500], key,
-                                source_url, media_url, str(candidate.get("mime_type") or "video/mp4")[:100],
-                                str(candidate.get("creator") or "Unknown creator")[:1000], str(candidate.get("license_name") or "")[:200],
-                                licence_url, duration,
-                                "Automatic admission based on source licence metadata permitting reuse. Actual media duration is independently checked before R2 storage; embedded third-party content remains source-dependent.",
-                                "Automatically admitted by source-licence screening; no manual per-video approval required."
-                            ).run()
-                            candidate_writes += 1
-                        if candidate_writes >= candidate_write_budget:
-                            break
-                    # Retry on the next scheduler tick if all providers failed.
-                    if successful_searches:
-                        await db.prepare(
-                            "INSERT INTO automation_discovery_runtime (id, last_discovery_at) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET last_discovery_at = excluded.last_discovery_at"
-                        ).bind(actual_tick).run()
-
-                slots = calculate_daily_slots(settings, local_date)
-                due_slots = [slot_time for slot_time in slots if slot_time <= local_time]
-                for slot_time in due_slots:
-                    slot_key = local_date.isoformat() + ":" + slot_time + ":" + timezone
-                    await db.prepare(
-                        "INSERT OR IGNORE INTO automation_slots (slot_key, local_date, local_time, timezone, mode, status, created_at, updated_at, notes) VALUES (?, ?, ?, ?, 'automatic', 'waiting_for_content', ?, ?, ?)"
-                    ).bind(
-                        slot_key, local_date.isoformat(), slot_time, timezone,
-                        actual_tick, actual_tick,
-                        "Fully Automated slot created by cloud timetable; eligible auto-screened content is assigned by the publisher."
-                    ).run()
-
             await db.prepare(
                 """INSERT INTO automation_runtime (id,last_tick_at,last_status,last_error)
                    VALUES (1,?,'ok','')
