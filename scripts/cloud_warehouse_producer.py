@@ -229,7 +229,8 @@ def main():
         audit_failed = True
         print(f"EXISTING_ASSET_AUDIT_LOOP_ERROR: {type(audit_exc).__name__}: {str(audit_exc)[:220]}")
     count_response = requests.get(CLOUD_URL + "/api/warehouse/candidates", headers=HEADERS, timeout=(10, 45))
-    count_response.raise_for_status()
+    if not count_response.ok:
+        raise RuntimeError(f"Warehouse candidate API HTTP {count_response.status_code}: {count_response.text[:700]}")
     initial = count_response.json()
     ready = int(initial.get("ready_count") or 0)
     diagnostics = initial.get("diagnostics") or {}
