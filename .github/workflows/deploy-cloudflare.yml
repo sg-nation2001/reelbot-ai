@@ -114,12 +114,15 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Configure Google OAuth credentials for channel connections
-        if: ${{ secrets.YOUTUBE_CLIENT_ID != '' && secrets.YOUTUBE_CLIENT_SECRET != '' }}
         shell: bash
         run: |
           set -euo pipefail
-          printf '%s' "$GOOGLE_OAUTH_CLIENT_ID" | npx --yes wrangler@4 secret put GOOGLE_OAUTH_CLIENT_ID
-          printf '%s' "$GOOGLE_OAUTH_CLIENT_SECRET" | npx --yes wrangler@4 secret put GOOGLE_OAUTH_CLIENT_SECRET
+          if [[ -n "$GOOGLE_OAUTH_CLIENT_ID" && -n "$GOOGLE_OAUTH_CLIENT_SECRET" ]]; then
+            printf '%s' "$GOOGLE_OAUTH_CLIENT_ID" | npx --yes wrangler@4 secret put GOOGLE_OAUTH_CLIENT_ID
+            printf '%s' "$GOOGLE_OAUTH_CLIENT_SECRET" | npx --yes wrangler@4 secret put GOOGLE_OAUTH_CLIENT_SECRET
+          else
+            echo "Google OAuth credentials are not present in GitHub secrets; channel connection OAuth will remain disabled."
+          fi
         env:
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
