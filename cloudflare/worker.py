@@ -1372,6 +1372,7 @@ class Default(WorkerEntrypoint):
                     await db.prepare("DELETE FROM operator_admin_sessions WHERE token_hash=?").bind(hashlib.sha256(token.encode("utf-8")).hexdigest()).run()
                 return _json({"ok":True},200,{"Set-Cookie":"rb_admin_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict","Cache-Control":"no-store"})
             if method == "GET" and path == "/api/operator/status":
+                await db.prepare("CREATE TABLE IF NOT EXISTS operator_admin_sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)").run()
                 admin_configured = bool(str(getattr(self.env,"REELBOT_ADMIN_ID","") or "") and str(getattr(self.env,"REELBOT_ADMIN_PASSWORD","") or ""))
                 return _json({"ai_available": getattr(self.env, "AI", None) is not None,
                                "github_write_available": bool(str(getattr(self.env, "GITHUB_TOKEN", "") or "").strip()),
