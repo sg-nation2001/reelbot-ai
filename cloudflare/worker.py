@@ -31,47 +31,83 @@ from notification_studio import NOTIFICATIONS_HTML, NOTIFICATION_SW_JS
 from comedy_ranker import rank_comedy_candidates
 
 
-# Shared visual shell: one navigation and design system across every workspace page.
+# Shared responsive navigation and layout shell for every workspace page.
 def _workspace_page(html, active):
-    links = [
-        ("/", "Overview", "⌂"), ("/discover", "Discovery", "⌕"),
-        ("/comedy-ai", "AI Verification", "✳"), ("/warehouse", "Video Warehouse", "▦"),
-        ("/automation", "Publishing", "◷"), ("/youtube/channels", "Channels", "◎"),
-        ("/operator", "AI Operator", "✧"), ("/monitor", "Background Monitor", "◉"),
-        ("/settings", "Notifications", "♧"),
+    groups = [
+        ("WORKSPACE", [("/", "Overview", "⌂"), ("/discover", "Discovery", "⌕"),
+         ("/comedy-ai", "AI Verification", "✳"), ("/warehouse", "Video Warehouse", "▦")]),
+        ("PUBLISHING", [("/automation", "Automation & Schedule", "◷"),
+         ("/youtube", "YouTube Upload", "▶"), ("/youtube/channels", "Channel Connections", "◎")]),
+        ("SYSTEM", [("/live", "Live Operations", "⌁"), ("/monitor", "Background Monitor", "◉"),
+         ("/pipeline", "Infrastructure & Usage", "▤"), ("/operator", "AI Operator", "✧"),
+         ("/settings", "Notifications & Settings", "♧")]),
     ]
-    desktop = "".join('<a class="rb-link' + (' active' if href == active else '') + '" href="' + href + '"><span>' + icon + '</span>' + label + '</a>' for href,label,icon in links)
-    mobile_links = [("/", "Home", "⌂"), ("/discover", "Discover", "⌕"), ("/warehouse", "Warehouse", "▦"), ("/operator", "AI", "✧"), ("/monitor", "Monitor", "◉")]
-    mobile = "".join('<a class="rb-mobile-link' + (' active' if href == active else '') + '" href="' + href + '"><span>' + icon + '</span><small>' + label + '</small></a>' for href,label,icon in mobile_links)
+    mobile_primary = [("/", "Home", "⌂"), ("/discover", "Discover", "⌕"),
+                     ("/warehouse", "Warehouse", "▦"), ("/operator", "AI", "✧"),
+                     ("/monitor", "Monitor", "◉")]
+    def link(href, label, icon, cls):
+        current = href == active
+        return ('<a class="' + cls + (' active' if current else '') + '" href="' + href + '"' +
+                (' aria-current="page"' if current else '') + '><span aria-hidden="true">' +
+                icon + '</span>' + label + '</a>')
+    sidebar = "".join('<section><div class="rb-group">' + title + '</div><div class="rb-links">' +
+        "".join(link(href, label, icon, "rb-link") for href, label, icon in items) +
+        '</div></section>' for title, items in groups)
+    drawer = "".join('<section class="rb-drawer-group"><h2>' + title + '</h2><div>' +
+        "".join(link(href, label, icon, "rb-drawer-link") for href, label, icon in items) +
+        '</div></section>' for title, items in groups)
+    mobile = "".join(link(href, label, icon, "rb-mobile-link") for href, label, icon in mobile_primary)
+    page_name = (active.strip("/") or "overview").replace("/", " / ").replace("-", " ").upper()
     shell = """<style id="reelbot-workspace-system">
-:root{--rb-bg:#10110f;--rb-panel:#191a16;--rb-panel2:#20211c;--rb-line:#30312b;--rb-text:#f1f0e9;--rb-muted:#a09f94;--rb-orange:#e9894b;--rb-green:#8bc69a;--rb-red:#e98278}
-html{background:var(--rb-bg)!important}body{background-color:var(--rb-bg)!important;color:var(--rb-text)!important;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif!important;padding:68px 0 28px 248px!important;min-height:100vh}
-body>nav:not(.rb-mobile-nav),body>.nav{display:none!important}
-.rb-sidebar{position:fixed;z-index:100;left:0;top:0;bottom:0;width:232px;background:#151612;border-right:1px solid var(--rb-line);padding:20px 14px;display:flex;flex-direction:column;gap:18px}
-.rb-brand{display:flex;align-items:center;gap:10px;padding:3px 8px 18px;border-bottom:1px solid var(--rb-line)}
-.rb-brand-mark{width:34px;height:34px;border-radius:11px;background:var(--rb-orange);color:#21140d;display:grid;place-items:center;font-weight:900;font-size:17px}
-.rb-brand b{font-size:13px;letter-spacing:.04em}.rb-brand small{display:block;color:var(--rb-muted);font-size:9px;margin-top:3px}
-.rb-group{font-size:9px;color:#77776d;text-transform:uppercase;letter-spacing:.16em;font-weight:800;padding:0 9px;margin:2px 0 7px}
-.rb-links{display:flex;flex-direction:column;gap:4px}.rb-link{display:flex;align-items:center;gap:11px;padding:10px 11px;border-radius:9px;color:#b7b6ab;font-size:11px;font-weight:650;transition:background .15s,color .15s}.rb-link span{width:17px;text-align:center;font-size:15px;color:#929185}.rb-link:hover{background:#22231e;color:#fff}.rb-link.active{background:#34271e;color:#f2b184}.rb-link.active span{color:var(--rb-orange)}
-.rb-sidebar-foot{margin-top:auto;border-top:1px solid var(--rb-line);padding:13px 9px 2px;color:#858478;font-size:9px;line-height:1.6}
-.rb-topbar{height:54px;position:fixed;z-index:90;left:232px;right:0;top:0;background:#10110feF;border-bottom:1px solid var(--rb-line);backdrop-filter:blur(16px);display:flex;align-items:center;justify-content:space-between;padding:0 25px}
-.rb-topbar span{font-size:10px;color:var(--rb-muted)}.rb-topbar a{font-size:10px;color:var(--rb-orange);font-weight:750}
-body main,body .wrap,body .container{max-width:1500px!important}
-h1,h2,h3{letter-spacing:-.025em}
-button,.btn,[type=button],[type=submit]{border-radius:9px!important}
-input,select,textarea{border-radius:9px!important;background:#171814!important;border-color:#383930!important;color:var(--rb-text)!important}
+:root{--rb-bg:#10110f;--rb-line:#30352d;--rb-text:#f1f0e9;--rb-muted:#a09f94;--rb-orange:#e9894b}
+*,*::before,*::after{box-sizing:border-box}
+html{background:var(--rb-bg)!important;min-height:100%;scroll-behavior:smooth}
+body{background:var(--rb-bg)!important;color:var(--rb-text)!important;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif!important;padding:68px 0 36px 252px!important;min-height:100vh;overflow-x:hidden!important}
+body nav:not(.rb-mobile-nav){display:none!important}
+.rb-sidebar{position:fixed;z-index:100;inset:0 auto 0 0;width:236px;background:#151612;border-right:1px solid var(--rb-line);padding:18px 12px;display:flex;flex-direction:column;gap:14px;overflow-y:auto}
+.rb-brand{display:flex;align-items:center;gap:10px;padding:3px 8px 16px;border-bottom:1px solid var(--rb-line)}
+.rb-brand-mark{width:34px;height:34px;flex:0 0 34px;border-radius:11px;background:var(--rb-orange);color:#21140d;display:grid;place-items:center;font-weight:900}
+.rb-brand b{font-size:13px}.rb-brand small{display:block;color:var(--rb-muted);font-size:9px;margin-top:3px}
+.rb-group{font-size:9px;color:#858477;text-transform:uppercase;letter-spacing:.16em;font-weight:800;padding:0 9px;margin:3px 0 6px}
+.rb-links{display:flex;flex-direction:column;gap:3px}
+.rb-link{display:flex;align-items:center;gap:10px;padding:9px 10px;min-height:36px;border-radius:9px;color:#b7b6ab;font-size:11px;font-weight:650;text-decoration:none}
+.rb-link span{width:17px;flex:0 0 17px;text-align:center;font-size:15px;color:#929185}
+.rb-link.active{background:#34271e;color:#f2b184}.rb-link.active span{color:var(--rb-orange)}.rb-link:hover{background:#22231e;color:#fff}
+.rb-sidebar-foot{margin-top:auto;border-top:1px solid var(--rb-line);padding:12px 9px 2px;color:#858478;font-size:9px;line-height:1.6}
+.rb-topbar{height:54px;position:fixed;z-index:90;left:236px;right:0;top:0;background:#10110fee;border-bottom:1px solid var(--rb-line);backdrop-filter:blur(16px);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 clamp(16px,2.5vw,32px)}
+.rb-topbar-label{font-size:10px;color:var(--rb-muted);letter-spacing:.1em;font-weight:750}
+.rb-topbar a{font-size:10px;color:var(--rb-orange);font-weight:750;text-decoration:none}
+.rb-menu-toggle{display:none}
+body main,body .wrap,body .container,body .layout,body .shell{max-width:1480px!important}
+body main,body .wrap,body .container,body .layout{width:100%;margin-left:auto!important;margin-right:auto!important}
+body img,body video,body iframe{max-width:100%}
 a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--rb-orange)!important;outline-offset:2px}
-.rb-mobile-nav{display:none}
-@media(max-width:760px){
-body{padding:58px 0 82px!important}
-.rb-sidebar{display:none}.rb-topbar{left:0;height:50px;padding:0 15px}
-.rb-mobile-nav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;z-index:120;left:0;right:0;bottom:0;padding:8px 6px max(8px,env(safe-area-inset-bottom));background:#171814f5;border-top:1px solid var(--rb-line);backdrop-filter:blur(18px)}
-.rb-mobile-link{display:flex;flex-direction:column;align-items:center;gap:3px;color:#96958a;padding:3px 0;text-decoration:none}.rb-mobile-link span{font-size:17px}.rb-mobile-link small{font-size:9px}.rb-mobile-link.active{color:var(--rb-orange)}
+.rb-mobile-nav,.rb-mobile-drawer{display:none}
+@media(max-width:900px){
+ body{padding:58px 0 82px!important}.rb-sidebar{display:none}
+ .rb-topbar{left:0;height:50px;padding:0 14px}.rb-menu-toggle{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:7px 10px;border:1px solid var(--rb-line);border-radius:9px;background:#1a1b17;color:var(--rb-text);font-size:11px;font-weight:700}
+ .rb-topbar-label{font-size:9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .rb-mobile-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:fixed;z-index:120;left:0;right:0;bottom:0;padding:7px 6px max(8px,env(safe-area-inset-bottom));background:#171814f7;border-top:1px solid var(--rb-line)}
+ .rb-mobile-link{display:flex;flex-direction:column;align-items:center;gap:3px;color:#96958a;padding:3px 0;text-decoration:none;min-width:0}
+ .rb-mobile-link span{font-size:17px}.rb-mobile-link{font-size:9px}.rb-mobile-link.active{color:var(--rb-orange)}
+ .rb-mobile-drawer{display:block;position:fixed;z-index:115;inset:50px 0 68px;background:#090b09e8;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s}
+ .rb-mobile-drawer.open{opacity:1;visibility:visible;pointer-events:auto}
+ .rb-drawer-sheet{height:100%;overflow:auto;background:#151612;padding:17px 16px 24px}
+ .rb-drawer-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;font-size:13px}
+ .rb-drawer-head button{border:1px solid var(--rb-line);background:#20211c;color:var(--rb-text);border-radius:8px;padding:7px 10px}
+ .rb-drawer-group{margin:0 0 17px}.rb-drawer-group h2{font-size:9px;color:#858477;letter-spacing:.16em;margin:0 0 7px}
+ .rb-drawer-group>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+ .rb-drawer-link{display:flex;align-items:center;gap:8px;min-height:42px;padding:9px;border:1px solid var(--rb-line);border-radius:9px;background:#1b1c17;color:#d9d8ce;text-decoration:none;font-size:11px}
+ .rb-drawer-link span{color:var(--rb-orange)}.rb-drawer-link.active{border-color:#9a6038;background:#2a211a;color:#f2b184}
+ body main,body .wrap,body .container,body .layout,body .shell{max-width:100%!important}
 }
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.rb-mobile-drawer{transition:none}}
 </style>
-<aside class="rb-sidebar"><div class="rb-brand"><div class="rb-brand-mark">R</div><div><b>REELBOT AI</b><small>CONTENT AUTOMATION</small></div></div><div><div class="rb-group">Workspace</div><div class="rb-links">""" + desktop + """</div></div><div class="rb-sidebar-foot">Independent monitoring · Owner-approved operations<br>© REELBOT AI</div></aside>
-<div class="rb-topbar"><span>WORKSPACE / """ + active.strip("/") .replace("/", " / ").replace("-", " ").upper() + """</span><a href="/settings">ALERTS & SETTINGS ↗</a></div>
-<nav class="rb-mobile-nav" aria-label="Primary navigation">""" + mobile + """</nav>"""
+<aside class="rb-sidebar" aria-label="Workspace navigation"><div class="rb-brand"><div class="rb-brand-mark">R</div><div><b>REELBOT AI</b><small>CONTENT AUTOMATION</small></div></div>""" + sidebar + """<div class="rb-sidebar-foot">Independent monitoring · Owner-controlled publishing<br>© REELBOT AI</div></aside>
+<div class="rb-topbar"><button class="rb-menu-toggle" id="rbMenuOpen" type="button" aria-expanded="false" aria-controls="rbMobileDrawer">☰ Menu</button><span class="rb-topbar-label">WORKSPACE / """ + page_name + """</span><a href="/settings">ALERTS & SETTINGS ↗</a></div>
+<nav class="rb-mobile-nav" aria-label="Primary navigation">""" + mobile + """</nav>
+<div class="rb-mobile-drawer" id="rbMobileDrawer" aria-hidden="true"><div class="rb-drawer-sheet" role="dialog" aria-modal="true" aria-label="All REELBOT sections"><div class="rb-drawer-head"><b>All workspaces</b><button id="rbMenuClose" type="button">Close ✕</button></div>""" + drawer + """</div></div>
+<script id="reelbot-mobile-navigation">(()=>{const d=document.getElementById("rbMobileDrawer"),o=document.getElementById("rbMenuOpen"),c=document.getElementById("rbMenuClose");if(!d||!o||!c)return;const set=v=>{d.classList.toggle("open",v);d.setAttribute("aria-hidden",String(!v));o.setAttribute("aria-expanded",String(v));document.body.style.overflow=v?"hidden":""};o.addEventListener("click",()=>set(!d.classList.contains("open")));c.addEventListener("click",()=>set(false));d.addEventListener("click",e=>{if(e.target===d)set(false)});document.addEventListener("keydown",e=>{if(e.key==="Escape")set(false)});d.querySelectorAll("a").forEach(a=>a.addEventListener("click",()=>set(false)))})();</script>"""
     if "</body>" in html:
         return html.replace("</body>", shell + "</body>", 1)
     return html + shell
