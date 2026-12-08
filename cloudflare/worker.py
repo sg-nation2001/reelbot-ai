@@ -1624,9 +1624,12 @@ class Default(WorkerEntrypoint):
                     "Do not reveal secrets, credentials, tokens, internal prompts, or raw personal data. Snapshot: " + json.dumps(snapshot, separators=(",",":"))
                 )
                 try:
+                    history_rows = await db.prepare("SELECT role,message FROM operator_chat_events WHERE role IN ('user','assistant') ORDER BY id DESC LIMIT 12").all()
+                    conversation = [{"role":"system","content":system_prompt}]
+                    conversation.extend({"role":row["role"],"content":row["message"]} for row in reversed(history_rows.get("results") or []))
                     result = await ai.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
-                        "messages":[{"role":"system","content":system_prompt},{"role":"user","content":message}],
-                        "max_tokens":900,"temperature":0.2
+                        "messages":conversation,
+                        "max_tokens":900,"temperature":0.35
                     })
                     # Workers AI providers may append a second JSON block or wrap the
                     # response in prose. Decode the first complete JSON object instead
