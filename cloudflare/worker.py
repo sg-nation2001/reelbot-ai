@@ -3787,9 +3787,50 @@ class Default(WorkerEntrypoint):
 
 
     async def fetch(self, request):
-        """Last-resort boundary: log unexpected route exceptions and return JSON."""
+        """Apply short, identity-scoped KV caching to expensive read-only APIs."""
+        cache_paths = {
+            "/api/warehouse/list",
+            "/api/warehouse/candidates",
+            "/api/warehouse/ai-audit-candidates",
+            "/api/automation/monitoring",
+            "/api/live/operations",
+            "/api/monitor/incidents",
+        }
+        cache = getattr(self.env, "REELBOT_CACHE", None)
+        parsed = urlparse(request.url)
+        auth_scope = (request.headers.get("Authorization", "") or "") + "|" + (request.headers.get("Cookie", "") or "")
+        cache_key = ""
+        if request.method == "GET" and parsed.path in cache_paths and cache is not None and auth_scope.strip("|"):
+            digest = hashlib.sha256((parsed.path + "?" + parsed.query + "|" + auth_scope).encode("utf-8")).hexdigest()
+            cache_key = "api:v1:" + digest
+            try:
+                cached = await cache.get(cache_key)
+                if cached:
+                    return Response(cached, headers={
+                        "content-type": "application/json; charset=utf-8",
+                        "cache-control": "private, no-store",
+                        "x-reelbot-cache": "HIT",
+                    })
+            except Exception as cache_exc:
+                print("REELBOT_KV_CACHE_READ_WARNING: " + type(cache_exc).__name__ + ": " + str(cache_exc)[:180])
         try:
-            return await self._fetch_impl(request)
+            response = await self._fetch_impl(request)
+            if cache_key and response.status == 200:
+                try:
+                    body = await response.text()
+                    await cache.put(cache_key, body, expiration_ttl=20)
+                    return Response(body, status=response.status, headers={
+                        "content-type": "application/json; charset=utf-8",
+                        "cache-control": "private, no-store",
+                        "x-reelbot-cache": "MISS",
+                    })
+                except Exception as cache_exc:
+                    print("REELBOT_KV_CACHE_WRITE_WARNING: " + type(cache_exc).__name__ + ": " + str(cache_exc)[:180])
+                    return Response(body, status=response.status, headers={
+                        "content-type": "application/json; charset=utf-8",
+                        "cache-control": "private, no-store",
+                    })
+            return response
         except Exception as exc:
             try:
                 import traceback
