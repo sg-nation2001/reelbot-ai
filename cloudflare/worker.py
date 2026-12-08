@@ -2258,16 +2258,8 @@ class Default(WorkerEntrypoint):
                     return _json({"claimed": False, "reason": "automation_disabled", "message": "Turn on Start Automation in the Automation Center."})
                 if settings.get("emergency_stop"):
                     return _json({"claimed": False, "reason": "emergency_stop_active", "message": "Resume Automation to clear the emergency stop."})
-                # YouTube enforces a channel-level daily upload ceiling. Honour
-                # the stored cooldown globally so every scheduled runner stops
-                # instead of burning through the remaining queue.
-                upload_pause_until = int(settings.get("youtube_upload_pause_until") or 0)
-                now = int(time.time())
-                if upload_pause_until > now:
-                    return _json({"claimed": False, "reason": "youtube_channel_upload_limit", "retry_at": upload_pause_until, "message": "YouTube channel upload limit reached; publisher is paused until cooldown expires."})
-                if upload_pause_until:
-                    settings.pop("youtube_upload_pause_until", None)
-                    await db.prepare("UPDATE automation_settings SET settings_json = ? WHERE id = 1").bind(json.dumps(settings)).run()
+                # Per-channel cooldowns are stored on youtube_channels. One exhausted
+                # account must not pause the other connected channels.
                 if settings.get("mode") != "automatic":
                     return _json({"claimed": False, "reason": "automatic_mode_not_selected", "message": "Select Fully Automated mode and save the timetable."})
                 now = int(time.time())
@@ -2327,6 +2319,20 @@ class Default(WorkerEntrypoint):
                 ).bind(local_date, local_date, local_time).first()
                 if not slot:
                     return _json({"claimed": False, "reason": "no_due_slot"})
+                channel = await db.prepare(
+                    """SELECT slot_number FROM youtube_channels
+                       WHERE enabled = 1 AND cooldown_until <= ?
+                       ORDER BY last_used_at ASC, slot_number ASC LIMIT 1"""
+                ).bind(now).first()
+                if not channel:
+                    connected = await db.prepare("SELECT COUNT(*) AS n, MIN(NULLIF(cooldown_until,0)) AS retry_at FROM youtube_channels WHERE enabled = 1").first()
+                    if int((connected or {}).get("n", 0)) == 0:
+                        return _json({"claimed": False, "reason": "no_connected_youtube_channel",
+                                      "message": "Connect and enable at least one YouTube channel in Channel Connections."})
+                    retry_at = int((connected or {}).get("retry_at") or (now + 3600))
+                    return _json({"claimed": False, "reason": "all_youtube_channels_in_cooldown",
+                                  "retry_at": retry_at, "message": "All enabled YouTube channels are cooling down."})
+                channel_slot = int(channel["slot_number"])
                 item = await db.prepare(
                     """SELECT r.id, r.title, r.category, r.source_url, r.media_url, r.mime_type,
                               r.creator, r.license_name, r.license_url, r.attribution_text,
@@ -2389,16 +2395,18 @@ class Default(WorkerEntrypoint):
                     return _json({"claimed": False, "reason": "media_host_not_allowed"})
                 try:
                     await db.batch([
-                        db.prepare("""INSERT INTO cloud_publish_jobs (review_item_id, slot_id, status, claimed_at)
-                                      VALUES (?, ?, 'uploading', ?)
+                        db.prepare("""INSERT INTO cloud_publish_jobs (review_item_id, slot_id, status, claimed_at, channel_slot)
+                                      VALUES (?, ?, 'uploading', ?, ?)
                                       ON CONFLICT(review_item_id) DO UPDATE SET
                                         slot_id = excluded.slot_id,
+                                        channel_slot = excluded.channel_slot,
                                         status = 'uploading',
                                         claimed_at = excluded.claimed_at,
                                         completed_at = NULL,
                                         error = ''
-                                      WHERE cloud_publish_jobs.status = 'failed'""").bind(item["id"], slot["id"], now),
-                        db.prepare("UPDATE automation_slots SET status = 'ready', updated_at = ?, notes = 'Claimed by cloud YouTube publisher.' WHERE id = ? AND status = 'waiting_for_content'").bind(now, slot["id"]),
+                                      WHERE cloud_publish_jobs.status = 'failed'""").bind(item["id"], slot["id"], now, channel_slot),
+                        db.prepare("UPDATE automation_slots SET status = 'ready', updated_at = ?, notes = 'Claimed by cloud YouTube publisher for channel slot ' || ? || '.' WHERE id = ? AND status = 'waiting_for_content'").bind(now, channel_slot, slot["id"]),
+                        db.prepare("UPDATE youtube_channels SET last_used_at = ? WHERE slot_number = ? AND enabled = 1").bind(now, channel_slot),
                     ])
                 except Exception:
                     return _json({"claimed": False, "reason": "already_claimed"})
@@ -2409,7 +2417,7 @@ class Default(WorkerEntrypoint):
                     ).bind(int(item["id"]), json.dumps({"job_id": int(job["id"]), "slot_id": int(slot["id"]), "asset_id": int(item["asset_id"])})).run()
                 except Exception:
                     pass  # Telemetry must not block an already-created publishing claim.
-                return _json({"claimed": True, "job_id": job["id"], "item": item}, 200, {"Cache-Control": "no-store"})
+                return _json({"claimed": True, "job_id": job["id"], "channel_slot": channel_slot, "item": item}, 200, {"Cache-Control": "no-store"})
 
             if path == "/api/cloud-publisher/complete":
                 if method != "POST":
@@ -2426,7 +2434,7 @@ class Default(WorkerEntrypoint):
                     if job_id < 1 or status not in ("uploaded", "failed"):
                         return _json({"error": "Invalid publish result."}, 400)
                     job = await db.prepare(
-                        """SELECT j.id, j.slot_id, j.review_item_id, j.status, j.video_id,
+                        """SELECT j.id, j.slot_id, j.channel_slot, j.review_item_id, j.status, j.video_id,
                                   r.title, r.category, a.id AS asset_id, a.object_key
                            FROM cloud_publish_jobs j JOIN review_items r ON r.id = j.review_item_id
                            LEFT JOIN video_assets a ON a.review_item_id = r.id
@@ -2459,7 +2467,7 @@ class Default(WorkerEntrypoint):
                             db.prepare("UPDATE cloud_publish_jobs SET status = 'uploaded', video_id = ?, completed_at = ?, error = '' WHERE id = ? AND status = 'uploading'").bind(video_id, now, job_id),
                             db.prepare("UPDATE video_assets SET status = 'uploaded', youtube_video_id = ?, published_at = ?, updated_at = ?, last_error = '' WHERE id = ?").bind(video_id, now, now, job["asset_id"]),
                             db.prepare("UPDATE automation_slots SET status = 'published', updated_at = ?, notes = ? WHERE id = ?").bind(now, "Published publicly to YouTube: " + video_url, job["slot_id"]),
-                            db.prepare("INSERT OR IGNORE INTO youtube_uploads (video_id, title, category_key, privacy_status, uploaded_at, video_url) VALUES (?, ?, ?, 'public', ?, ?)").bind(video_id, title, category, now, video_url),
+                            db.prepare("INSERT OR IGNORE INTO youtube_uploads (video_id, title, category_key, privacy_status, uploaded_at, video_url, channel_slot) VALUES (?, ?, ?, 'public', ?, ?, ?)").bind(video_id, title, category, now, video_url, job.get("channel_slot")),
                             db.prepare("INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('cloud_video_uploaded', ?, 'cloud_publisher', ?)").bind(job["review_item_id"], json.dumps({"video_id": video_id, "privacy_status": "public"})),
                         ])
                         # Once YouTube has confirmed a public upload and the database
@@ -2487,22 +2495,16 @@ class Default(WorkerEntrypoint):
                     error = str(body.get("error") or "Cloud upload failed.")[:500]
                     channel_limit = error.startswith("youtube_channel_upload_limit:")
                     if channel_limit:
-                        settings_row = await db.prepare("SELECT settings_json FROM automation_settings WHERE id = 1").first()
-                        try:
-                            current_settings = json.loads(settings_row["settings_json"]) if settings_row else {}
-                        except Exception:
-                            current_settings = {}
-                        # Conservative 24-hour cooldown; YouTube does not expose
-                        # a reliable exact reset timestamp for this channel limit.
+                        # Cool down only the account that hit its YouTube daily cap.
                         pause_until = now + 86400
-                        current_settings["youtube_upload_pause_until"] = pause_until
-                        await db.prepare("UPDATE automation_settings SET settings_json = ? WHERE id = 1").bind(json.dumps(current_settings)).run()
+                        channel_slot = int(job.get("channel_slot") or 0)
                         await db.batch([
+                            db.prepare("UPDATE youtube_channels SET cooldown_until = ?, last_error = ? WHERE slot_number = ?").bind(pause_until, error[:500], channel_slot),
                             db.prepare("UPDATE cloud_publish_jobs SET status = 'failed', error = ?, completed_at = ? WHERE id = ? AND status = 'uploading'").bind(error, now, job_id),
-                            db.prepare("UPDATE automation_slots SET status = 'waiting_for_content', updated_at = ?, notes = ? WHERE id = ?").bind(now, "YouTube channel upload limit reached; queued source retained for retry after cooldown.", job["slot_id"]),
-                            db.prepare("INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('youtube_channel_upload_limit', ?, 'cloud_publisher', ?)").bind(job["review_item_id"], json.dumps({"error": error, "retry_at": pause_until})),
+                            db.prepare("UPDATE automation_slots SET status = 'waiting_for_content', updated_at = ?, notes = ? WHERE id = ?").bind(now, "YouTube channel slot " + str(channel_slot) + " reached its upload limit; queued source retained for another enabled channel.", job["slot_id"]),
+                            db.prepare("INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('youtube_channel_upload_limit', ?, 'cloud_publisher', ?)").bind(job["review_item_id"], json.dumps({"error": error, "retry_at": pause_until, "channel_slot": channel_slot})),
                         ])
-                        return _json({"completed": True, "status": "deferred", "reason": "youtube_channel_upload_limit", "retry_at": pause_until})
+                        return _json({"completed": True, "status": "deferred", "reason": "youtube_channel_upload_limit", "channel_slot": channel_slot, "retry_at": pause_until})
                     await db.batch([
                         db.prepare("UPDATE cloud_publish_jobs SET status = 'failed', error = ?, completed_at = ? WHERE id = ? AND status = 'uploading'").bind(error, now, job_id),
                         db.prepare("UPDATE automation_slots SET status = 'failed', updated_at = ?, notes = ? WHERE id = ?").bind(now, error, job["slot_id"]),
