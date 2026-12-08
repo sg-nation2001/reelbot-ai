@@ -27,6 +27,7 @@ from automation_scheduler import calculate_daily_slots, WEEKDAYS
 from brand import LOGO_SVG
 from home_dashboard import HOME_DASHBOARD_HTML
 from operator_studio import OPERATOR_HTML
+from notification_studio import NOTIFICATIONS_HTML, NOTIFICATION_SW_JS
 from comedy_ranker import rank_comedy_candidates
 
 API = "https://commons.wikimedia.org/w/api.php"
@@ -1101,6 +1102,10 @@ class Default(WorkerEntrypoint):
             except Exception as exc:
                 return _redirect("/youtube/channels?error=" + quote((str(exc) or type(exc).__name__)[:140], safe=""))
 
+        if method == "GET" and path == "/settings":
+            return Response(NOTIFICATIONS_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+        if method == "GET" and path == "/sw.js":
+            return Response(NOTIFICATION_SW_JS, headers={"content-type": "application/javascript; charset=utf-8", "Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
         if method == "GET" and path == "/automation":
             return Response(AUTOMATION_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/monitor":
@@ -2332,6 +2337,79 @@ class Default(WorkerEntrypoint):
 
         if path.startswith("/api/") and path not in ("/api/categories", "/api/discover"):
             db = self.env.DB
+            if path in ("/api/notifications/state", "/api/notifications/settings", "/api/notifications/subscription"):
+                if not _same_origin(request):
+                    return _json({"error": "Invalid request origin."}, 403)
+                if not (getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "") or not await _owner_session(request, db):
+                    return _json({"error": "Please sign in with the REELBOT owner password."}, 401, {"Cache-Control": "no-store"})
+                try:
+                    await db.prepare("""CREATE TABLE IF NOT EXISTS web_push_subscriptions (
+                        endpoint TEXT PRIMARY KEY, subscription_json TEXT NOT NULL,
+                        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+                    )""").run()
+                    await db.prepare("""CREATE TABLE IF NOT EXISTS web_push_preferences (
+                        id INTEGER PRIMARY KEY CHECK(id=1), preferences_json TEXT NOT NULL,
+                        updated_at INTEGER NOT NULL
+                    )""").run()
+                    await db.prepare("""CREATE TABLE IF NOT EXISTS web_push_alerts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, severity TEXT NOT NULL,
+                        title TEXT NOT NULL, message TEXT NOT NULL, alert_key TEXT,
+                        created_at INTEGER NOT NULL, resolved_at INTEGER
+                    )""").run()
+                    if method == "GET" and path == "/api/notifications/state":
+                        pref = await db.prepare("SELECT preferences_json FROM web_push_preferences WHERE id=1").first()
+                        try:
+                            preferences = json.loads(pref["preferences_json"]) if pref else {"critical": True, "warning": True, "info": False}
+                        except Exception:
+                            preferences = {"critical": True, "warning": True, "info": False}
+                        count = await db.prepare("SELECT COUNT(*) AS n FROM web_push_subscriptions").first()
+                        alerts = await db.prepare("SELECT severity,title,message,created_at FROM web_push_alerts ORDER BY created_at DESC LIMIT 30").all()
+                        scheduler = {}
+                        try:
+                            scheduler = await db.prepare("SELECT last_tick_at,last_status,last_error FROM automation_runtime WHERE id=1").first() or {}
+                        except Exception:
+                            scheduler = {}
+                        return _json({
+                            "preferences": preferences,
+                            "subscription_count": int((count or {}).get("n") or 0),
+                            "alerts": alerts.results or [],
+                            "scheduler": scheduler,
+                            "push_sender_configured": False,
+                            "push_sender_status": "Web Push sender is not implemented yet; browser receiver setup and local test notifications are available."
+                        }, 200, {"Cache-Control": "no-store"})
+                    if method == "POST" and path == "/api/notifications/settings":
+                        body = await request.json()
+                        prefs = body.get("preferences") or {}
+                        clean = {"critical": bool(prefs.get("critical", True)),
+                                 "warning": bool(prefs.get("warning", True)),
+                                 "info": bool(prefs.get("info", False))}
+                        await db.prepare("""INSERT INTO web_push_preferences(id,preferences_json,updated_at)
+                            VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET
+                            preferences_json=excluded.preferences_json,updated_at=excluded.updated_at""").bind(
+                            json.dumps(clean), int(time.time())).run()
+                        return _json({"saved": True, "preferences": clean}, 200, {"Cache-Control": "no-store"})
+                    if path == "/api/notifications/subscription" and method == "POST":
+                        body = await request.json()
+                        sub = body.get("subscription") or {}
+                        endpoint = str(sub.get("endpoint") or "")
+                        keys = sub.get("keys") or {}
+                        if not endpoint.startswith("https://") or not keys.get("p256dh") or not keys.get("auth"):
+                            return _json({"error": "A valid browser Push API subscription is required."}, 400)
+                        now = int(time.time())
+                        await db.prepare("""INSERT INTO web_push_subscriptions(endpoint,subscription_json,created_at,updated_at)
+                            VALUES(?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET
+                            subscription_json=excluded.subscription_json,updated_at=excluded.updated_at""").bind(
+                            endpoint, json.dumps(sub), now, now).run()
+                        return _json({"saved": True}, 201, {"Cache-Control": "no-store"})
+                    if path == "/api/notifications/subscription" and method == "DELETE":
+                        body = await request.json()
+                        endpoint = str(body.get("endpoint") or "")
+                        if endpoint:
+                            await db.prepare("DELETE FROM web_push_subscriptions WHERE endpoint=?").bind(endpoint).run()
+                        return _json({"removed": bool(endpoint)}, 200, {"Cache-Control": "no-store"})
+                    return _json({"error": "Method not allowed."}, 405)
+                except Exception as exc:
+                    return _json({"error": "Notification settings request failed: " + str(exc)[:180]}, 500)
             if path in ("/api/youtube/channels", "/api/youtube/oauth/start", "/api/youtube/channels/toggle", "/api/youtube/channels/disconnect"):
                 if not _same_origin(request):
                     return _json({"error": "Invalid request origin."}, 403)
