@@ -60,9 +60,9 @@ def _license(name):
         return "eligible_for_human_review", "Pixabay Content License indicated. Check the exact item and current platform terms; standalone redistribution and third-party rights require separate review."
     if "creativecommons.org/publicdomain/zero" in raw or normalized in ("cc0", "cc01", "cczero", "publicdomain", "publicdomainmark", "publicdomaindedication"):
         return "eligible_for_human_review", "CC0/Public Domain label found. Verify the original source record and all third-party rights."
-    if "creativecommons.org/licenses/by-sa/" in raw or normalized in ("ccbysa", "ccbysa10", "ccbysa20", "ccbysa25", "ccbysa30", "ccbysa40"):
+    if "creativecommons.org/licenses/by-sa/" in raw or normalized.startswith("ccbysa"):
         return "eligible_for_human_review", "CC BY-SA label found. Attribution and ShareAlike obligations apply; verify the exact licence and compliance."
-    if "creativecommons.org/licenses/by/" in raw or normalized in ("ccby", "ccby10", "ccby20", "ccby25", "ccby30", "ccby40"):
+    if "creativecommons.org/licenses/by/" in raw or normalized.startswith("ccby"):
         return "eligible_for_human_review", "CC BY label found. Attribution is required; verify the exact licence and source evidence."
     if "publicdomain/mark" in raw:
         return "eligible_for_human_review", "Public Domain Mark indicated. Verify jurisdiction and source evidence."
@@ -1983,13 +1983,17 @@ class Default(WorkerEntrypoint):
                             failures.append({"provider": "YouTube", "error": type(exc).__name__})
                     else:
                         failures.append({"provider": "YouTube", "status": "not_configured", "message": "YOUTUBE_API_KEY is not configured."})
-                # Rank candidates by explainable metadata relevance. This is
-                # deliberately not a comedy verdict: visual AI and rights review
+                # Hard-exclude obvious unsafe/non-comedy metadata before the
+                # producer or UI can queue a candidate, then rank what remains.
+                # This is still not a comedy verdict: visual AI and rights review
                 # remain mandatory before storage or publishing.
+                raw_candidate_count = len(results)
                 results = rank_comedy_candidates(results, category or (selected[0] if len(selected) == 1 else ""))
+                excluded_by_safety_filters = raw_candidate_count - len(results)
                 return _json({
                     "provider": "multi_source", "providers_checked": active, "items": results,
-                    "results_count": len(results), "categories_requested": selected,
+                    "results_count": len(results), "excluded_by_safety_filters": excluded_by_safety_filters,
+                    "categories_requested": selected,
                     "provider_errors": failures,
                     "ranking": "Explainable metadata relevance score (0-100), not an AI humour verdict or copyright clearance.",
                     "rights_notice": "Candidates only. Verify exact licence, audio, attribution and third-party rights. YouTube references are metadata-only.",
