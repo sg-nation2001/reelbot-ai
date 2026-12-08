@@ -1505,6 +1505,26 @@ class Default(WorkerEntrypoint):
                 await metric("production_agent", """SELECT state,version,last_seen_at,queued_count,
                     rendered_count,generated_today,uploaded_today,failed_today,last_error
                     FROM production_agent_runtime WHERE id=1""")
+                if snapshot.get("d1_quota_exhausted"):
+                    # Do not continue into the additional direct queries below.
+                    # Give a truthful, deterministic answer and conserve remaining
+                    # Worker/D1 capacity until the provider quota resets.
+                    lower_message = message.lower()
+                    if any(term in lower_message for term in ("upload","uploaded","publishing","youtube")):
+                        reply = ("I cannot verify YouTube uploads right now because Cloudflare D1 has exhausted its daily row-read allowance. "
+                                 "I will not report unavailable metrics as zero. The free-tier allowance resets at 00:00 UTC; "
+                                 "otherwise the D1 plan must be upgraded.")
+                    elif any(term in lower_message for term in ("channel","channels","connected account","connected accounts")):
+                        reply = ("I cannot verify connected YouTube channels right now because Cloudflare D1 has exhausted its daily row-read allowance. "
+                                 "I will not report zero as a verified count. The free-tier allowance resets at 00:00 UTC; "
+                                 "otherwise the D1 plan must be upgraded.")
+                    else:
+                        reply = ("Live operational inspection is temporarily limited because Cloudflare D1 has exhausted its daily row-read allowance. "
+                                 "No changes were made. Try again after 00:00 UTC or upgrade the D1 plan.")
+                    return _json({"reply":reply,"model_ready":False,"tasks_changed":False,
+                                  "context_summary":"Stopped additional database reads after detecting the hard D1 daily row-read limit.",
+                                  "d1_quota_exhausted":True,"metrics_errors":snapshot["metrics_errors"]},
+                                 200, {"Cache-Control":"no-store"})
                 try:
                     settings_row = await db.prepare("SELECT settings_json,updated_at FROM automation_settings WHERE id=1").first()
                     settings = json.loads((settings_row or {}).get("settings_json") or "{}")
