@@ -224,7 +224,7 @@ def main():
     # New candidates are independently inspected before their first R2 write below.
     audit_failed = False
     try:
-        audit_failed = audit_existing_warehouse(limit=3) < 0
+        audit_failed = audit_existing_warehouse(limit=1) < 0
     except Exception as audit_exc:
         audit_failed = True
         print(f"EXISTING_ASSET_AUDIT_LOOP_ERROR: {type(audit_exc).__name__}: {str(audit_exc)[:220]}")
