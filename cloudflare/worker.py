@@ -30,6 +30,52 @@ from operator_studio import OPERATOR_HTML
 from notification_studio import NOTIFICATIONS_HTML, NOTIFICATION_SW_JS
 from comedy_ranker import rank_comedy_candidates
 
+
+# Shared visual shell: one navigation and design system across every workspace page.
+def _workspace_page(html, active):
+    links = [
+        ("/", "Overview", "⌂"), ("/discover", "Discovery", "⌕"),
+        ("/comedy-ai", "AI Verification", "✳"), ("/warehouse", "Video Warehouse", "▦"),
+        ("/automation", "Publishing", "◷"), ("/youtube/channels", "Channels", "◎"),
+        ("/operator", "AI Operator", "✧"), ("/monitor", "Background Monitor", "◉"),
+        ("/settings", "Notifications", "♧"),
+    ]
+    desktop = "".join('<a class="rb-link' + (' active' if href == active else '') + '" href="' + href + '"><span>' + icon + '</span>' + label + '</a>' for href,label,icon in links)
+    mobile_links = [("/", "Home", "⌂"), ("/discover", "Discover", "⌕"), ("/warehouse", "Warehouse", "▦"), ("/operator", "AI", "✧"), ("/monitor", "Monitor", "◉")]
+    mobile = "".join('<a class="rb-mobile-link' + (' active' if href == active else '') + '" href="' + href + '"><span>' + icon + '</span><small>' + label + '</small></a>' for href,label,icon in mobile_links)
+    shell = """<style id="reelbot-workspace-system">
+:root{--rb-bg:#10110f;--rb-panel:#191a16;--rb-panel2:#20211c;--rb-line:#30312b;--rb-text:#f1f0e9;--rb-muted:#a09f94;--rb-orange:#e9894b;--rb-green:#8bc69a;--rb-red:#e98278}
+html{background:var(--rb-bg)!important}body{background-color:var(--rb-bg)!important;color:var(--rb-text)!important;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif!important;padding:68px 0 28px 248px!important;min-height:100vh}
+body>nav,body>.nav{display:none!important}
+.rb-sidebar{position:fixed;z-index:100;left:0;top:0;bottom:0;width:232px;background:#151612;border-right:1px solid var(--rb-line);padding:20px 14px;display:flex;flex-direction:column;gap:18px}
+.rb-brand{display:flex;align-items:center;gap:10px;padding:3px 8px 18px;border-bottom:1px solid var(--rb-line)}
+.rb-brand-mark{width:34px;height:34px;border-radius:11px;background:var(--rb-orange);color:#21140d;display:grid;place-items:center;font-weight:900;font-size:17px}
+.rb-brand b{font-size:13px;letter-spacing:.04em}.rb-brand small{display:block;color:var(--rb-muted);font-size:9px;margin-top:3px}
+.rb-group{font-size:9px;color:#77776d;text-transform:uppercase;letter-spacing:.16em;font-weight:800;padding:0 9px;margin:2px 0 7px}
+.rb-links{display:flex;flex-direction:column;gap:4px}.rb-link{display:flex;align-items:center;gap:11px;padding:10px 11px;border-radius:9px;color:#b7b6ab;font-size:11px;font-weight:650;transition:background .15s,color .15s}.rb-link span{width:17px;text-align:center;font-size:15px;color:#929185}.rb-link:hover{background:#22231e;color:#fff}.rb-link.active{background:#34271e;color:#f2b184}.rb-link.active span{color:var(--rb-orange)}
+.rb-sidebar-foot{margin-top:auto;border-top:1px solid var(--rb-line);padding:13px 9px 2px;color:#858478;font-size:9px;line-height:1.6}
+.rb-topbar{height:54px;position:fixed;z-index:90;left:232px;right:0;top:0;background:#10110feF;border-bottom:1px solid var(--rb-line);backdrop-filter:blur(16px);display:flex;align-items:center;justify-content:space-between;padding:0 25px}
+.rb-topbar span{font-size:10px;color:var(--rb-muted)}.rb-topbar a{font-size:10px;color:var(--rb-orange);font-weight:750}
+body main,body .wrap,body .container{max-width:1500px!important}
+h1,h2,h3{letter-spacing:-.025em}
+button,.btn,[type=button],[type=submit]{border-radius:9px!important}
+input,select,textarea{border-radius:9px!important;background:#171814!important;border-color:#383930!important;color:var(--rb-text)!important}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--rb-orange)!important;outline-offset:2px}
+.rb-mobile-nav{display:none}
+@media(max-width:760px){
+body{padding:58px 0 82px!important}
+.rb-sidebar{display:none}.rb-topbar{left:0;height:50px;padding:0 15px}
+.rb-mobile-nav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;z-index:120;left:0;right:0;bottom:0;padding:8px 6px max(8px,env(safe-area-inset-bottom));background:#171814f5;border-top:1px solid var(--rb-line);backdrop-filter:blur(18px)}
+.rb-mobile-link{display:flex;flex-direction:column;align-items:center;gap:3px;color:#96958a;padding:3px 0;text-decoration:none}.rb-mobile-link span{font-size:17px}.rb-mobile-link small{font-size:9px}.rb-mobile-link.active{color:var(--rb-orange)}
+}
+</style>
+<aside class="rb-sidebar"><div class="rb-brand"><div class="rb-brand-mark">R</div><div><b>REELBOT AI</b><small>CONTENT AUTOMATION</small></div></div><div><div class="rb-group">Workspace</div><div class="rb-links">""" + desktop + """</div></div><div class="rb-sidebar-foot">Independent monitoring · Owner-approved operations<br>© REELBOT AI</div></aside>
+<div class="rb-topbar"><span>WORKSPACE / """ + active.strip("/") .replace("/", " / ").replace("-", " ").upper() + """</span><a href="/settings">ALERTS & SETTINGS ↗</a></div>
+<nav class="rb-mobile-nav" aria-label="Primary navigation">""" + mobile + """</nav>"""
+    if "</body>" in html:
+        return html.replace("</body>", shell + "</body>", 1)
+    return html + shell
+
 API = "https://commons.wikimedia.org/w/api.php"
 USER_AGENT = "REELBOT-AI/0.4 (rights-aware discovery; https://github.com/sg-nation2001/reelbot-ai)"
 COOKIE = "rb_session"
@@ -1088,9 +1134,9 @@ class Default(WorkerEntrypoint):
         if method == "GET" and path == "/brand.svg":
             return Response(LOGO_SVG, headers={"content-type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=3600"})
         if method == "GET" and path == "/youtube":
-            return Response(YOUTUBE_UPLOAD_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+            return Response(_workspace_page(YOUTUBE_UPLOAD_HTML, "/youtube"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/youtube/channels":
-            return Response(YOUTUBE_CHANNELS_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+            return Response(_workspace_page(YOUTUBE_CHANNELS_HTML, "/youtube/channels"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/youtube/oauth/callback":
             db = self.env.DB
             query = parse_qs(url.query)
@@ -1171,27 +1217,27 @@ class Default(WorkerEntrypoint):
                 return _redirect("/youtube/channels?error=" + quote((str(exc) or type(exc).__name__)[:140], safe=""))
 
         if method == "GET" and path == "/settings":
-            return Response(NOTIFICATIONS_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+            return Response(_workspace_page(NOTIFICATIONS_HTML, "/settings"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/sw.js":
             return Response(NOTIFICATION_SW_JS, headers={"content-type": "application/javascript; charset=utf-8", "Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
         if method == "GET" and path == "/automation":
-            return Response(AUTOMATION_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+            return Response(_workspace_page(AUTOMATION_HTML, "/automation"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/monitor":
-            return Response(MONITOR_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+            return Response(_workspace_page(MONITOR_HTML, "/monitor"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/pipeline":
-            return Response(PIPELINE_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+            return Response(_workspace_page(PIPELINE_HTML, "/live"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/warehouse":
-            return Response(WAREHOUSE_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+            return Response(_workspace_page(WAREHOUSE_HTML, "/warehouse"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/comedy-ai":
-            return Response(COMEDY_AI_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+            return Response(_workspace_page(COMEDY_AI_HTML, "/comedy-ai"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/live":
-            return Response(LIVE_OPERATIONS_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+            return Response(_workspace_page(LIVE_OPERATIONS_HTML, "/live"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/operator":
-            return Response(OPERATOR_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+            return Response(_workspace_page(OPERATOR_HTML, "/operator"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/discover":
             return Response(HOME, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store, max-age=0"})
         if method == "GET" and path == "/":
-            return Response(HOME_DASHBOARD_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store, max-age=0"})
+            return Response(_workspace_page(HOME_DASHBOARD_HTML, "/"), headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store, max-age=0"})
         if method == "GET" and path == "/api/categories":
             payload = {key: value[0] for key, value in FUNNY_CATEGORIES.items()}
             return Response(json.dumps(payload), headers={"content-type": "application/json; charset=utf-8"})
