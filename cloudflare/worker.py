@@ -1906,6 +1906,8 @@ class Default(WorkerEntrypoint):
             ai = getattr(self.env, "AI", None)
             if ai is None:
                 return _json({"error": "Workers AI binding is not configured. Enable the AI binding and redeploy."}, 503)
+            item_id = 0
+            asset_id = 0
             try:
                 body = await request.json()
                 item_id = int(body.get("item_id") or 0)
@@ -2002,7 +2004,15 @@ class Default(WorkerEntrypoint):
                               "humor_evidence": humor_evidence, "model": "@cf/meta/llama-3.2-11b-vision-instruct",
                               "item_id": item_id, "asset_id": asset_id}, 200, {"Cache-Control": "no-store"})
             except Exception as exc:
-                return _json({"error": "Comedy AI check failed closed: " + str(exc)[:220]}, 503)
+                error_message = (str(exc) or type(exc).__name__)[:500]
+                if item_id > 0:
+                    try:
+                        await db.prepare("INSERT INTO audit_log (event_type,item_id,actor,details_json) VALUES ('comedy_ai_error',?,'cloudflare_workers_ai',?)").bind(
+                            item_id, json.dumps({"asset_id": asset_id, "reason": error_message, "retryable": True,
+                                                 "model": "@cf/meta/llama-3.2-11b-vision-instruct"})).run()
+                    except Exception as log_exc:
+                        print("COMEDY_AI_ERROR_LOG_FAILED: " + type(log_exc).__name__ + ": " + str(log_exc)[:180])
+                return _json({"error": "Comedy AI check failed closed: " + error_message[:220]}, 503)
 
         if path == "/api/warehouse/candidates":
             if method != "GET":
