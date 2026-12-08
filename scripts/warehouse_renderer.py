@@ -136,7 +136,8 @@ def prepare(asset: dict) -> None:
 
 def main() -> int:
     response = requests.get(BASE + "/api/warehouse/list", headers=HEADERS, timeout=(15, 45))
-    response.raise_for_status()
+    if not response.ok:
+        raise RuntimeError(f"Warehouse list API HTTP {response.status_code}: {response.text[:700]}")
     payload = response.json()
     assets = [x for x in payload.get("items", []) if x.get("status") == "stored_only"]
     print("Warehouse counts:", json.dumps(payload.get("counts", {}), sort_keys=True))
