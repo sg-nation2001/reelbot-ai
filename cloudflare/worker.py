@@ -26,6 +26,7 @@ from comedy_ai_studio import COMEDY_AI_HTML
 from automation_scheduler import calculate_daily_slots, WEEKDAYS
 from brand import LOGO_SVG
 from home_dashboard import HOME_DASHBOARD_HTML
+from comedy_ranker import rank_comedy_candidates
 
 API = "https://commons.wikimedia.org/w/api.php"
 USER_AGENT = "REELBOT-AI/0.4 (rights-aware discovery; https://github.com/sg-nation2001/reelbot-ai)"
@@ -1981,10 +1982,15 @@ class Default(WorkerEntrypoint):
                             failures.append({"provider": "YouTube", "error": type(exc).__name__})
                     else:
                         failures.append({"provider": "YouTube", "status": "not_configured", "message": "YOUTUBE_API_KEY is not configured."})
+                # Rank candidates by explainable metadata relevance. This is
+                # deliberately not a comedy verdict: visual AI and rights review
+                # remain mandatory before storage or publishing.
+                results = rank_comedy_candidates(results, category or (selected[0] if len(selected) == 1 else ""))
                 return _json({
                     "provider": "multi_source", "providers_checked": active, "items": results,
                     "results_count": len(results), "categories_requested": selected,
                     "provider_errors": failures,
+                    "ranking": "Explainable metadata relevance score (0-100), not an AI humour verdict or copyright clearance.",
                     "rights_notice": "Candidates only. Verify exact licence, audio, attribution and third-party rights. YouTube references are metadata-only.",
                 })
             except Exception as exc:
