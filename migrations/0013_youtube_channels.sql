@@ -1,3 +1,4 @@
+-- Applied by the Cloudflare deployment workflow when this migration is introduced.
 -- Ten independently connected YouTube channels for REELBOT's cloud publisher.
 CREATE TABLE IF NOT EXISTS youtube_channels (
   slot_number INTEGER PRIMARY KEY CHECK (slot_number BETWEEN 1 AND 10),
