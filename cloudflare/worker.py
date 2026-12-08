@@ -1612,9 +1612,14 @@ class Default(WorkerEntrypoint):
                                 continue
                     reply = str(answer.get("reply") or "").strip()[:5000]
                     if not reply:
-                        # A plain-text model response is still useful; do not turn
-                        # formatting drift into a complete chat failure.
-                        reply = raw.strip().strip("`").strip()[:5000]
+                        # Prefer natural language if the model falls back to its old
+                        # labelled task format. Never expose internal task payloads.
+                        plain = raw.strip().strip("`").strip()
+                        if re.match(r"(?is)^reply\\s*:", plain):
+                            plain = re.sub(r"(?is)^reply\\s*:\\s*", "", plain, count=1)
+                        plain = re.split(r"(?im)^\\s*(?:tasks_to_create|tasks to create|task_payload)\\s*:", plain, maxsplit=1)[0]
+                        plain = re.sub(r"(?is)```(?:json)?|```", "", plain).strip()
+                        reply = plain[:5000] or "I checked the available information, but I couldn't produce a clear answer. Please try asking that another way."
                     if upload_question and snapshot.get("verified_uploading_answer"):
                         reply = snapshot["verified_uploading_answer"]
                     created = 0
