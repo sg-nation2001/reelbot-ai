@@ -34,18 +34,16 @@ from comedy_ranker import rank_comedy_candidates
 
 # Shared responsive navigation and layout shell for every workspace page.
 def _workspace_page(html, active):
+    # Keep the primary navigation focused on the five daily workspaces.
+    # Secondary tools remain reachable contextually from their parent pages.
     groups = [
-        ("WORKSPACE", [("/", "Overview", "⌂"), ("/discover", "Discovery", "⌕"),
-         ("/comedy-ai", "AI Verification", "✳"), ("/warehouse", "Video Warehouse", "▦")]),
-        ("PUBLISHING", [("/automation", "Automation & Schedule", "◷"),
-         ("/youtube", "YouTube Upload", "▶"), ("/youtube/channels", "Channel Connections", "◎")]),
-        ("SYSTEM", [("/live", "Live Operations", "⌁"), ("/monitor", "Background Monitor", "◉"),
-         ("/pipeline", "Infrastructure & Usage", "▤"), ("/operator", "AI Operator", "✧"),
-         ("/settings", "Notifications & Settings", "♧")]),
+        ("REELBOT WORKSPACE", [("/", "Home", "⌂"), ("/discover", "Discover", "⌕"),
+         ("/warehouse", "Warehouse", "▦"), ("/automation", "Automation", "◷"),
+         ("/operator", "AI Operator", "✧")]),
     ]
     mobile_primary = [("/", "Home", "⌂"), ("/discover", "Discover", "⌕"),
-                     ("/warehouse", "Warehouse", "▦"), ("/operator", "AI", "✧"),
-                     ("/monitor", "Monitor", "◉")]
+                     ("/warehouse", "Warehouse", "▦"), ("/automation", "Automation", "◷"),
+                     ("/operator", "AI", "✧")]
     def link(href, label, icon, cls):
         current = href == active
         return ('<a class="' + cls + (' active' if current else '') + '" href="' + href + '"' +
