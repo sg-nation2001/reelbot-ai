@@ -4,6 +4,7 @@ Discovery metadata, owner review records, schedules and publishing jobs live in 
 Approved source media is processed by the GitHub-hosted cloud YouTube publisher;
 the Cloudflare Worker coordinates claims, controls and upload records.
 """
+import base64
 import hashlib
 import hmac
 import json
@@ -15,6 +16,7 @@ from urllib.parse import parse_qs, urlencode, urlparse, quote
 from workers import fetch
 from workers import WorkerEntrypoint, Response
 from youtube_studio import YOUTUBE_UPLOAD_HTML
+from youtube_channels_studio import YOUTUBE_CHANNELS_HTML
 from automation_studio import AUTOMATION_HTML
 from system_monitor import MONITOR_HTML
 from pipeline_dashboard import PIPELINE_HTML
@@ -390,6 +392,69 @@ async def _owner_session(request, db):
 
 def _session_cookie(token, max_age):
     return COOKIE + "=" + token + "; Path=/; Max-Age=" + str(max_age) + "; HttpOnly; Secure; SameSite=Strict"
+
+
+def _youtube_oauth_client(env):
+    client_id = str(getattr(env, "GOOGLE_OAUTH_CLIENT_ID", "") or getattr(env, "YOUTUBE_CLIENT_ID", "") or "").strip()
+    client_secret = str(getattr(env, "GOOGLE_OAUTH_CLIENT_SECRET", "") or getattr(env, "YOUTUBE_CLIENT_SECRET", "") or "").strip()
+    return client_id, client_secret
+
+
+async def _youtube_crypto_key(env):
+    """Derive a stable AES-GCM key from the high-entropy Google OAuth client secret."""
+    from js import crypto, TextEncoder, Object
+    from pyodide.ffi import to_js
+    _, secret = _youtube_oauth_client(env)
+    if len(secret) < 24:
+        raise RuntimeError("Google OAuth client secret is not configured for token encryption.")
+    material = TextEncoder.new().encode(secret + "|REELBOT-YOUTUBE-REFRESH-TOKEN|v1")
+    digest = await crypto.subtle.digest("SHA-256", material)
+    algorithm = to_js({"name": "AES-GCM"}, dict_converter=Object.fromEntries)
+    return await crypto.subtle.importKey("raw", digest, algorithm, False, ["encrypt", "decrypt"])
+
+
+async def _encrypt_youtube_refresh_token(env, token):
+    from js import crypto, TextEncoder, Uint8Array, Object
+    from pyodide.ffi import to_js
+    key = await _youtube_crypto_key(env)
+    iv_bytes = secrets.token_bytes(12)
+    iv = Uint8Array.new(list(iv_bytes))
+    algorithm = to_js({"name": "AES-GCM", "iv": iv}, dict_converter=Object.fromEntries)
+    encrypted = await crypto.subtle.encrypt(algorithm, key, TextEncoder.new().encode(token))
+    cipher_bytes = bytes(int(x) for x in Uint8Array.new(encrypted))
+    return base64.b64encode(cipher_bytes).decode("ascii"), base64.b64encode(iv_bytes).decode("ascii")
+
+
+async def _decrypt_youtube_refresh_token(env, ciphertext, iv_text):
+    from js import crypto, TextEncoder, Uint8Array, Object
+    from pyodide.ffi import to_js
+    key = await _youtube_crypto_key(env)
+    cipher = Uint8Array.new(list(base64.b64decode(ciphertext)))
+    iv = Uint8Array.new(list(base64.b64decode(iv_text)))
+    algorithm = to_js({"name": "AES-GCM", "iv": iv}, dict_converter=Object.fromEntries)
+    plain = await crypto.subtle.decrypt(algorithm, key, cipher)
+    return bytes(int(x) for x in Uint8Array.new(plain)).decode("utf-8")
+
+
+async def _google_fetch_json(url, method="GET", headers=None, body=None):
+    from js import fetch as js_fetch, Object
+    from pyodide.ffi import to_js
+    options = {"method": method, "headers": headers or {"Accept": "application/json"}}
+    if body is not None:
+        options["body"] = body
+    response = await js_fetch(url, to_js(options, dict_converter=Object.fromEntries))
+    try:
+        payload = await response.json()
+    except Exception:
+        payload = {}
+    if not response.ok:
+        message = str(payload.get("error_description") or payload.get("error") or ("HTTP " + str(response.status)))
+        raise RuntimeError("Google OAuth/API request failed: " + message[:220])
+    return payload
+
+
+def _redirect(location):
+    return Response("", status=302, headers={"Location": location, "Cache-Control": "no-store"})
 
 
 HOME = """<!doctype html>
@@ -951,6 +1016,82 @@ class Default(WorkerEntrypoint):
             return Response(LOGO_SVG, headers={"content-type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=3600"})
         if method == "GET" and path == "/youtube":
             return Response(YOUTUBE_UPLOAD_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+        if method == "GET" and path == "/youtube/channels":
+            return Response(YOUTUBE_CHANNELS_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+        if method == "GET" and path == "/youtube/oauth/callback":
+            db = self.env.DB
+            query = parse_qs(url.query)
+            oauth_error = (query.get("error") or [""])[0]
+            if oauth_error:
+                return _redirect("/youtube/channels?error=" + quote(oauth_error[:100], safe=""))
+            code = (query.get("code") or [""])[0]
+            state = (query.get("state") or [""])[0]
+            session_token = _cookie_value(request, COOKIE)
+            session_hash = hashlib.sha256(session_token.encode("utf-8")).hexdigest() if session_token else ""
+            if not code or not state or not session_hash or not await _owner_session(request, db):
+                return _redirect("/youtube/channels?error=owner_session_required")
+            try:
+                state_hash = hashlib.sha256(state.encode("utf-8")).hexdigest()
+                state_row = await db.prepare(
+                    "SELECT slot_number,session_hash,expires_at FROM youtube_oauth_states WHERE state_hash = ?"
+                ).bind(state_hash).first()
+                await db.prepare("DELETE FROM youtube_oauth_states WHERE expires_at < ?").bind(int(time.time())).run()
+                if not state_row or int(state_row["expires_at"]) < int(time.time()) or not hmac.compare_digest(str(state_row["session_hash"]), session_hash):
+                    return _redirect("/youtube/channels?error=oauth_state_expired")
+                slot_number = int(state_row["slot_number"])
+                await db.prepare("DELETE FROM youtube_oauth_states WHERE state_hash = ?").bind(state_hash).run()
+                client_id, client_secret = _youtube_oauth_client(self.env)
+                if not client_id or not client_secret:
+                    return _redirect("/youtube/channels?error=oauth_not_configured")
+                redirect_uri = urlparse(request.url)._replace(path="/youtube/oauth/callback", query="", fragment="").geturl()
+                token_data = await _google_fetch_json(
+                    "https://oauth2.googleapis.com/token", method="POST",
+                    headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+                    body=urlencode({"code": code, "client_id": client_id, "client_secret": client_secret,
+                                    "redirect_uri": redirect_uri, "grant_type": "authorization_code"})
+                )
+                access_token = str(token_data.get("access_token") or "")
+                refresh_token = str(token_data.get("refresh_token") or "")
+                if not access_token:
+                    raise RuntimeError("Google did not return an access token.")
+                channel_data = await _google_fetch_json(
+                    "https://www.googleapis.com/youtube/v3/channels?part=id,snippet&mine=true",
+                    headers={"Authorization": "Bearer " + access_token, "Accept": "application/json"}
+                )
+                channels = channel_data.get("items") or []
+                if not channels:
+                    raise RuntimeError("This Google account has no YouTube channel available to connect.")
+                channel = channels[0]
+                channel_id = str(channel.get("id") or "")
+                snippet = channel.get("snippet") or {}
+                channel_title = str(snippet.get("title") or "YouTube channel")[:200]
+                custom_url = str(snippet.get("customUrl") or "")[:200]
+                existing = await db.prepare(
+                    "SELECT slot_number,refresh_token_ciphertext,refresh_token_iv FROM youtube_channels WHERE channel_id = ?"
+                ).bind(channel_id).first()
+                if existing and int(existing["slot_number"]) != slot_number:
+                    raise RuntimeError("This YouTube channel is already connected in slot " + str(existing["slot_number"]) + ".")
+                if not refresh_token and existing and int(existing["slot_number"]) == slot_number:
+                    # Google can omit refresh_token when reauthorizing an existing grant; keep its encrypted credential.
+                    encrypted, iv_text = existing["refresh_token_ciphertext"], existing["refresh_token_iv"]
+                elif refresh_token:
+                    encrypted, iv_text = await _encrypt_youtube_refresh_token(self.env, refresh_token)
+                else:
+                    raise RuntimeError("Google did not issue a refresh token. Remove REELBOT access from your Google Account security settings and reconnect with consent.")
+                now = int(time.time())
+                await db.prepare(
+                    """INSERT INTO youtube_channels
+                       (slot_number,channel_id,channel_title,channel_custom_url,refresh_token_ciphertext,refresh_token_iv,enabled,connected_at,last_used_at,cooldown_until,last_error)
+                       VALUES (?,?,?,?,?,?,1,?,?,0,'')
+                       ON CONFLICT(slot_number) DO UPDATE SET channel_id=excluded.channel_id,
+                         channel_title=excluded.channel_title,channel_custom_url=excluded.channel_custom_url,
+                         refresh_token_ciphertext=excluded.refresh_token_ciphertext,refresh_token_iv=excluded.refresh_token_iv,
+                         enabled=1,connected_at=excluded.connected_at,cooldown_until=0,last_error=''"""
+                ).bind(slot_number, channel_id, channel_title, custom_url, encrypted, iv_text, now, 0).run()
+                return _redirect("/youtube/channels?connected=1")
+            except Exception as exc:
+                return _redirect("/youtube/channels?error=" + quote((str(exc) or type(exc).__name__)[:140], safe=""))
+
         if method == "GET" and path == "/automation":
             return Response(AUTOMATION_HTML, headers={"content-type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
         if method == "GET" and path == "/monitor":
@@ -1846,6 +1987,121 @@ class Default(WorkerEntrypoint):
 
         if path.startswith("/api/") and path not in ("/api/categories", "/api/discover"):
             db = self.env.DB
+            if path in ("/api/youtube/channels", "/api/youtube/oauth/start", "/api/youtube/channels/toggle", "/api/youtube/channels/disconnect"):
+                if not _same_origin(request):
+                    return _json({"error": "Invalid request origin."}, 403)
+                if not (getattr(self.env, "REELBOT_OWNER_PASSWORD", "") or "") or not await _owner_session(request, db):
+                    return _json({"error": "Please sign in with the REELBOT owner password."}, 401, {"Cache-Control": "no-store"})
+                if method == "GET" and path == "/api/youtube/channels":
+                    try:
+                        stored = await db.prepare(
+                            """SELECT slot_number,channel_id,channel_title,channel_custom_url,enabled,
+                                      connected_at,last_used_at,cooldown_until,last_error
+                               FROM youtube_channels ORDER BY slot_number"""
+                        ).all()
+                        by_slot = {int(x["slot_number"]): x for x in (stored.results or [])}
+                        channels = []
+                        for slot_number in range(1, 11):
+                            row = by_slot.get(slot_number)
+                            channels.append({
+                                "slot_number": slot_number, "connected": bool(row),
+                                "channel_id": str(row["channel_id"]) if row else "",
+                                "channel_title": str(row["channel_title"]) if row else "",
+                                "channel_custom_url": str(row["channel_custom_url"] or "") if row else "",
+                                "enabled": bool(row and int(row["enabled"])),
+                                "connected_at": int(row["connected_at"] or 0) if row else 0,
+                                "last_used_at": int(row["last_used_at"] or 0) if row else 0,
+                                "cooldown_until": int(row["cooldown_until"] or 0) if row else 0,
+                                "last_error": str(row["last_error"] or "") if row else ""
+                            })
+                        client_id, client_secret = _youtube_oauth_client(self.env)
+                        return _json({"channels": channels, "oauth_configured": bool(client_id and client_secret)}, 200, {"Cache-Control": "no-store"})
+                    except Exception as exc:
+                        return _json({"error": "Could not load YouTube channels: " + str(exc)[:180]}, 500)
+                if method == "POST" and path == "/api/youtube/oauth/start":
+                    try:
+                        body = await request.json()
+                        slot_number = int(body.get("slot_number", 0))
+                        if slot_number < 1 or slot_number > 10:
+                            return _json({"error": "Choose a channel slot from 1 to 10."}, 400)
+                        client_id, client_secret = _youtube_oauth_client(self.env)
+                        if not client_id or not client_secret:
+                            return _json({"error": "Google OAuth client ID and secret are not configured on the Worker."}, 503)
+                        session_token = _cookie_value(request, COOKIE)
+                        session_hash = hashlib.sha256(session_token.encode("utf-8")).hexdigest()
+                        state = secrets.token_urlsafe(32)
+                        now = int(time.time())
+                        await db.prepare("DELETE FROM youtube_oauth_states WHERE expires_at < ?").bind(now).run()
+                        await db.prepare(
+                            "INSERT INTO youtube_oauth_states (state_hash,slot_number,session_hash,expires_at) VALUES (?,?,?,?)"
+                        ).bind(hashlib.sha256(state.encode("utf-8")).hexdigest(), slot_number, session_hash, now + 600).run()
+                        redirect_uri = urlparse(request.url)._replace(path="/youtube/oauth/callback", query="", fragment="").geturl()
+                        params = {
+                            "client_id": client_id, "redirect_uri": redirect_uri, "response_type": "code",
+                            "scope": "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly",
+                            "access_type": "offline", "prompt": "consent", "include_granted_scopes": "true",
+                            "state": state
+                        }
+                        authorization_url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
+                        return _json({"authorization_url": authorization_url, "slot_number": slot_number}, 200, {"Cache-Control": "no-store"})
+                    except Exception as exc:
+                        return _json({"error": "Could not start Google authorization: " + str(exc)[:160]}, 500)
+                if method == "POST" and path == "/api/youtube/channels/toggle":
+                    try:
+                        body = await request.json()
+                        slot_number = int(body.get("slot_number", 0))
+                        enabled = bool(body.get("enabled"))
+                        if slot_number < 1 or slot_number > 10:
+                            return _json({"error": "Invalid channel slot."}, 400)
+                        result = await db.prepare("UPDATE youtube_channels SET enabled = ?, last_error = '' WHERE slot_number = ?").bind(1 if enabled else 0, slot_number).run()
+                        if int(getattr(result, "meta", {}).get("changes", 0) or 0) < 1:
+                            return _json({"error": "That channel slot is not connected."}, 404)
+                        return _json({"updated": True, "slot_number": slot_number, "enabled": enabled})
+                    except Exception as exc:
+                        return _json({"error": "Could not update channel setting: " + str(exc)[:160]}, 500)
+                if method == "POST" and path == "/api/youtube/channels/disconnect":
+                    try:
+                        body = await request.json()
+                        slot_number = int(body.get("slot_number", 0))
+                        if slot_number < 1 or slot_number > 10:
+                            return _json({"error": "Invalid channel slot."}, 400)
+                        row = await db.prepare("SELECT refresh_token_ciphertext,refresh_token_iv FROM youtube_channels WHERE slot_number = ?").bind(slot_number).first()
+                        if not row:
+                            return _json({"error": "That channel slot is not connected."}, 404)
+                        try:
+                            refresh_token = await _decrypt_youtube_refresh_token(self.env, row["refresh_token_ciphertext"], row["refresh_token_iv"])
+                            await _google_fetch_json(
+                                "https://oauth2.googleapis.com/revoke", method="POST",
+                                headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+                                body=urlencode({"token": refresh_token})
+                            )
+                        except Exception:
+                            # Local removal is authoritative; Google revocation may already have happened or be temporarily unavailable.
+                            pass
+                        await db.prepare("DELETE FROM youtube_channels WHERE slot_number = ?").bind(slot_number).run()
+                        return _json({"disconnected": True, "slot_number": slot_number})
+                    except Exception as exc:
+                        return _json({"error": "Could not disconnect channel: " + str(exc)[:160]}, 500)
+            if method == "POST" and path == "/api/agent/youtube-token":
+                expected = str(getattr(self.env, "REELBOT_AGENT_TOKEN", "") or "")
+                supplied = request.headers.get("Authorization", "")
+                supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
+                if not expected or not hmac.compare_digest(supplied, expected):
+                    return _json({"error": "Invalid cloud publisher token."}, 401)
+                if method != "POST":
+                    return _json({"error": "Method not allowed."}, 405)
+                try:
+                    body = await request.json()
+                    slot_number = int(body.get("channel_slot", 0))
+                    row = await db.prepare(
+                        "SELECT refresh_token_ciphertext,refresh_token_iv,enabled FROM youtube_channels WHERE slot_number = ?"
+                    ).bind(slot_number).first()
+                    if not row or not int(row["enabled"]):
+                        return _json({"error": "Connected YouTube channel is missing or disabled."}, 404)
+                    refresh_token = await _decrypt_youtube_refresh_token(self.env, row["refresh_token_ciphertext"], row["refresh_token_iv"])
+                    return _json({"refresh_token": refresh_token, "channel_slot": slot_number}, 200, {"Cache-Control": "no-store"})
+                except Exception as exc:
+                    return _json({"error": "Could not retrieve connected channel credential: " + str(exc)[:180]}, 500)
             if method == "POST" and path == "/api/login":
                 if not _same_origin(request):
                     return _json({"error": "Invalid request origin"}, 403)
