@@ -1612,14 +1612,13 @@ class Default(WorkerEntrypoint):
                                 continue
                     reply = str(answer.get("reply") or "").strip()[:5000]
                     if not reply:
-                        # Prefer natural language if the model falls back to its old
-                        # labelled task format. Never expose internal task payloads.
-                        plain = raw.strip().strip("`").strip()
+                        plain = raw.strip().strip(chr(96)).strip()
                         if re.match(r"(?is)^reply\\s*:", plain):
                             plain = re.sub(r"(?is)^reply\\s*:\\s*", "", plain, count=1)
-                        plain = re.split(r"(?im)^\\s*(?:tasks_to_create|tasks to create|task_payload)\\s*:", plain, maxsplit=1)[0]
-                        plain = re.sub(r"(?is)```(?:json)?|```", "", plain).strip()
                         reply = plain[:5000] or "I checked the available information, but I couldn't produce a clear answer. Please try asking that another way."
+                    # Hide internal task payloads even when the model appended them to a valid reply.
+                    reply = re.split(r"(?is)\\s*(?:tasks_to_create|tasks to create|task_payload)\\s*[:=]", reply, maxsplit=1)[0]
+                    reply = re.sub(r"(?is)```(?:json)?|```", "", reply).strip().strip(chr(34) + ",")
                     if upload_question and snapshot.get("verified_uploading_answer"):
                         reply = snapshot["verified_uploading_answer"]
                     created = 0
