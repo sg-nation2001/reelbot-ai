@@ -24,11 +24,6 @@
       "database_id": "5ef32a03-3436-4948-bb54-6a1319a23d19"
     }
   ],
-  "triggers": {
-    "crons": [
-      "* * * * *"
-    ]
-  },
   "ai": {
     "binding": "AI"
   }
