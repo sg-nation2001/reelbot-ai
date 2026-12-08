@@ -2402,26 +2402,30 @@ class Default(WorkerEntrypoint):
                     return _json({"claimed": False, "reason": "media_host_not_allowed"})
                 try:
                     await db.batch([
-                        db.prepare("""INSERT INTO cloud_publish_jobs (review_item_id, slot_id, status, claimed_at, channel_slot)
-                                      VALUES (?, ?, 'uploading', ?, ?)
+                        db.prepare("""INSERT INTO cloud_publish_jobs (review_item_id, slot_id, status, claimed_at)
+                                      VALUES (?, ?, 'uploading', ?)
                                       ON CONFLICT(review_item_id) DO UPDATE SET
                                         slot_id = excluded.slot_id,
-                                        channel_slot = excluded.channel_slot,
                                         status = 'uploading',
                                         claimed_at = excluded.claimed_at,
                                         completed_at = NULL,
                                         error = ''
-                                      WHERE cloud_publish_jobs.status = 'failed'""").bind(item["id"], slot["id"], now, channel_slot),
+                                      WHERE cloud_publish_jobs.status = 'failed'""").bind(item["id"], slot["id"], now),
                         db.prepare("UPDATE automation_slots SET status = 'ready', updated_at = ?, notes = 'Claimed by cloud YouTube publisher for channel slot ' || ? || '.' WHERE id = ? AND status = 'waiting_for_content'").bind(now, channel_slot, slot["id"]),
                         db.prepare("UPDATE youtube_channels SET last_used_at = ? WHERE slot_number = ? AND enabled = 1").bind(now, channel_slot),
                     ])
                 except Exception:
                     return _json({"claimed": False, "reason": "already_claimed"})
                 job = await db.prepare("SELECT id FROM cloud_publish_jobs WHERE review_item_id = ? ORDER BY id DESC LIMIT 1").bind(item["id"]).first()
+                await db.prepare(
+                    """INSERT INTO youtube_publish_assignments (job_id,channel_slot,assigned_at)
+                       VALUES (?,?,?) ON CONFLICT(job_id) DO UPDATE SET
+                       channel_slot=excluded.channel_slot,assigned_at=excluded.assigned_at"""
+                ).bind(int(job["id"]), channel_slot, now).run()
                 try:
                     await db.prepare(
                         "INSERT INTO audit_log (event_type,item_id,actor,details_json) VALUES ('warehouse_video_allocated',?,'cloud_publisher',?)"
-                    ).bind(int(item["id"]), json.dumps({"job_id": int(job["id"]), "slot_id": int(slot["id"]), "asset_id": int(item["asset_id"])})).run()
+                    ).bind(int(item["id"]), json.dumps({"job_id": int(job["id"]), "slot_id": int(slot["id"]), "asset_id": int(item["asset_id"]), "channel_slot": channel_slot})).run()
                 except Exception:
                     pass  # Telemetry must not block an already-created publishing claim.
                 return _json({"claimed": True, "job_id": job["id"], "channel_slot": channel_slot, "item": item}, 200, {"Cache-Control": "no-store"})
@@ -2441,10 +2445,11 @@ class Default(WorkerEntrypoint):
                     if job_id < 1 or status not in ("uploaded", "failed"):
                         return _json({"error": "Invalid publish result."}, 400)
                     job = await db.prepare(
-                        """SELECT j.id, j.slot_id, j.channel_slot, j.review_item_id, j.status, j.video_id,
+                        """SELECT j.id, j.slot_id, assignment.channel_slot, j.review_item_id, j.status, j.video_id,
                                   r.title, r.category, a.id AS asset_id, a.object_key
                            FROM cloud_publish_jobs j JOIN review_items r ON r.id = j.review_item_id
                            LEFT JOIN video_assets a ON a.review_item_id = r.id
+                           LEFT JOIN youtube_publish_assignments assignment ON assignment.job_id = j.id
                            WHERE j.id = ?"""
                     ).bind(job_id).first()
                     if not job:
@@ -2474,7 +2479,8 @@ class Default(WorkerEntrypoint):
                             db.prepare("UPDATE cloud_publish_jobs SET status = 'uploaded', video_id = ?, completed_at = ?, error = '' WHERE id = ? AND status = 'uploading'").bind(video_id, now, job_id),
                             db.prepare("UPDATE video_assets SET status = 'uploaded', youtube_video_id = ?, published_at = ?, updated_at = ?, last_error = '' WHERE id = ?").bind(video_id, now, now, job["asset_id"]),
                             db.prepare("UPDATE automation_slots SET status = 'published', updated_at = ?, notes = ? WHERE id = ?").bind(now, "Published publicly to YouTube: " + video_url, job["slot_id"]),
-                            db.prepare("INSERT OR IGNORE INTO youtube_uploads (video_id, title, category_key, privacy_status, uploaded_at, video_url, channel_slot) VALUES (?, ?, ?, 'public', ?, ?, ?)").bind(video_id, title, category, now, video_url, job.get("channel_slot")),
+                            db.prepare("INSERT OR IGNORE INTO youtube_uploads (video_id, title, category_key, privacy_status, uploaded_at, video_url) VALUES (?, ?, ?, 'public', ?, ?)").bind(video_id, title, category, now, video_url),
+                            db.prepare("INSERT OR IGNORE INTO youtube_upload_channels (video_id,channel_slot,uploaded_at) VALUES (?,?,?)").bind(video_id, int(job.get("channel_slot") or 1), now),
                             db.prepare("INSERT INTO audit_log (event_type, item_id, actor, details_json) VALUES ('cloud_video_uploaded', ?, 'cloud_publisher', ?)").bind(job["review_item_id"], json.dumps({"video_id": video_id, "privacy_status": "public"})),
                         ])
                         # Once YouTube has confirmed a public upload and the database
