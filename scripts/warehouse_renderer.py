@@ -146,6 +146,7 @@ def main() -> int:
     completed = 0
     rights_blocked = 0
     operational_failures = 0
+    comedy_verification_waiting = 0
     for asset in assets[:BATCH_SIZE]:
         try:
             prepare(asset)
@@ -162,6 +163,9 @@ def main() -> int:
             ):
                 rights_blocked += 1
                 print(f"ASSET_HELD_FOR_HUMAN_RIGHTS_REVIEW id={asset.get('id')} detail={detail}")
+            elif error_payload.get("error") == "Comedy AI verification is required before preparing this asset for publishing.":
+                comedy_verification_waiting += 1
+                print(f"ASSET_WAITING_FOR_COMEDY_AI id={asset.get('id')}: visual verification has not passed yet; keeping the original safely stored.")
             else:
                 operational_failures += 1
                 print(f"ASSET_SKIPPED id={asset.get('id')} HTTP_ERROR={detail}")
@@ -170,12 +174,19 @@ def main() -> int:
             print(f"ASSET_SKIPPED id={asset.get('id')} ERROR={str(exc)[:500]}")
     print(
         f"Rendering batch complete: {completed}/{min(len(assets), BATCH_SIZE)} prepared; "
-        f"rights_held={rights_blocked}; operational_failures={operational_failures}."
+        f"rights_held={rights_blocked}; comedy_ai_waiting={comedy_verification_waiting}; "
+        f"operational_failures={operational_failures}."
     )
-    # Human-review holds are expected policy outcomes, not renderer failures.
-    # Keep the workflow green only when every unprepared item was explicitly held
-    # for human rights review; unexpected failures must remain visible as failures.
-    return 1 if operational_failures or (completed == 0 and rights_blocked == 0) else 0
+    # Rights and Comedy AI holds are expected policy states, not renderer defects.
+    # Keep the workflow green only when every unprepared asset is explicitly held
+    # for a required human/AI gate; unexpected failures remain visible as failures.
+    if operational_failures:
+        return 1
+    if completed == 0 and rights_blocked == 0 and comedy_verification_waiting == 0:
+        return 1
+    if comedy_verification_waiting:
+        print("RENDERER_WAITING_FOR_COMEDY_AI: originals remain stored; the scheduled audit will retry verification.")
+    return 0
 
 
 if __name__ == "__main__":
