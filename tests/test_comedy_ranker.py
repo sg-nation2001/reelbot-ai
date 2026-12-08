@@ -8,7 +8,7 @@ def test_comedy_title_and_category_rank_above_generic_tutorial():
     ]
     ranked = rank_comedy_candidates(candidates, "animals_and_pets")
     assert ranked[0]["title"].startswith("Funny dog")
-    assert ranked[0]["discovery_score"] > ranked[1]["discovery_score"]
+    assert ranked[0]["discovery_score"] > 0
 
 
 def test_score_is_bounded_and_explained():
@@ -31,12 +31,32 @@ def test_licence_rejection_lowers_rank_but_does_not_clear_any_candidate():
     assert restricted["rights_status"] == "rejected"
 
 
-
 def test_hard_exclusions_remove_non_comedy_and_unsafe_metadata():
     candidates = [
         {"title": "Funny cat reaction", "source_url": "https://example.test/a"},
         {"title": "Cat birth video", "source_url": "https://example.test/b"},
         {"title": "Dog anatomy close-up", "source_url": "https://example.test/c"},
+    ]
+    ranked = rank_comedy_candidates(candidates, "animals_and_pets")
+    assert [item["source_url"] for item in ranked] == ["https://example.test/a"]
+
+
+def test_strict_gate_rejects_general_entertainment_even_when_category_matches():
+    candidates = [
+        {"title": "Dog playing in the garden", "category": "animals_and_pets", "source_url": "https://example.test/a"},
+        {"title": "Funny dog reaction makes everyone laugh", "category": "animals_and_pets", "source_url": "https://example.test/b"},
+        {"title": "Amazing football skills", "category": "funny_sports_moments", "source_url": "https://example.test/c"},
+        {"title": "Hilarious cricket blooper", "category": "funny_sports_moments", "source_url": "https://example.test/d"},
+    ]
+    ranked = rank_comedy_candidates(candidates, "animals_and_pets")
+    assert [item["source_url"] for item in ranked] == ["https://example.test/b"]
+
+
+def test_strict_gate_requires_comedy_signal_and_selected_category_match():
+    candidates = [
+        {"title": "Funny dog reaction", "category": "animals_and_pets", "source_url": "https://example.test/a"},
+        {"title": "Funny football fail", "category": "funny_sports_moments", "source_url": "https://example.test/b"},
+        {"title": "Beautiful dog video", "category": "animals_and_pets", "source_url": "https://example.test/c"},
     ]
     ranked = rank_comedy_candidates(candidates, "animals_and_pets")
     assert [item["source_url"] for item in ranked] == ["https://example.test/a"]
