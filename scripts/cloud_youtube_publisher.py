@@ -31,7 +31,7 @@ def api(path, payload=None):
                 response.raise_for_status()
                 return response.json()
             last_error = RuntimeError(
-                "Queue API returned HTTP " + str(response.status_code)
+                "Queue API returned HTTP " + str(response.status_code) + ": " + response.text[:500]
             )
             retry_after = response.headers.get("Retry-After", "")
             try:
