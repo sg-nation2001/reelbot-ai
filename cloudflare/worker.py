@@ -1442,6 +1442,26 @@ class Default(WorkerEntrypoint):
                         "create task","add task","make task","create a task","create tasks",
                         "make a task list","add these tasks"
                     ))
+                    # Deterministic fallback: if the model omits tasks, derive a short
+                    # repair checklist from verified telemetry rather than returning [].
+                    if repair_intent and not suggestions:
+                        auto = snapshot.get("automation", {})
+                        channels = snapshot.get("channels", {})
+                        agent = snapshot.get("production_agent", {})
+                        scheduler = snapshot.get("scheduler_runtime", {})
+                        slots = snapshot.get("schedule_slots_today", {})
+                        if auto.get("available") and not auto.get("enabled"):
+                            suggestions.append({"title":"Enable and verify the saved publishing timetable","description":"Inspect automation_enabled and emergency_stop in the saved settings. Do not enable publishing or clear an emergency stop without owner authorization.","priority":"high"})
+                        if channels.get("available") and int(channels.get("enabled") or 0) == 0:
+                            suggestions.append({"title":"Reconnect and enable an authorized YouTube channel","description":"Check channel OAuth connection and enabled status. Do not create or authorize accounts without the owner's Google consent.","priority":"urgent"})
+                        if agent.get("available") and (not agent.get("last_seen_at") or int(time.time())-int(agent.get("last_seen_at") or 0)>180):
+                            suggestions.append({"title":"Restore the production agent heartbeat","description":"Check the local agent process, REELBOT_AGENT_TOKEN secret match, Worker URL reachability and latest agent error. Never expose or print tokens.","priority":"high"})
+                        if scheduler.get("available") and (scheduler.get("last_status")=="error" or scheduler.get("last_error")):
+                            suggestions.append({"title":"Repair the Cloudflare minute scheduler","description":"Inspect the latest scheduler error, Cron Trigger configuration and D1 migration state; verify a fresh successful heartbeat.","priority":"urgent"})
+                        if slots.get("available") and int(slots.get("failed") or 0)>0:
+                            suggestions.append({"title":"Investigate and recover failed publishing slots","description":"Inspect today's failed slot records and their publisher errors. Retry only jobs confirmed safe to retry; preserve already-uploaded records.","priority":"high"})
+                        if not suggestions and snapshot.get("metrics_errors"):
+                            suggestions.append({"title":"Restore unavailable operations telemetry","description":"Investigate failed live metric queries: "+", ".join(snapshot.get("metrics_errors") or [])+". Repair schema or query mismatches and verify each metric.","priority":"high"})
                     if repair_intent or explicit_task_intent:
                         for task in suggestions[:5]:
                             if not isinstance(task, dict):
