@@ -1332,6 +1332,8 @@ class Default(WorkerEntrypoint):
                         raise ValueError("AI response was not valid JSON.")
                     answer = json.loads(raw[start:end+1])
                     reply = str(answer.get("reply") or "").strip()[:5000]
+                    if upload_question and snapshot.get("verified_uploading_answer"):
+                        reply = snapshot["verified_uploading_answer"]
                     created = 0
                     suggestions = answer.get("tasks_to_create") or []
                     if any(word in message.lower() for word in ("create task","add task","make task","create a task","create tasks","make a task list","add these tasks")):
