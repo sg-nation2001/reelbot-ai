@@ -78,7 +78,6 @@ body nav:not(.rb-mobile-nav){display:none!important}
 .rb-topbar-label{font-size:10px;color:var(--rb-muted);letter-spacing:.1em;font-weight:750}
 .rb-topbar a{font-size:10px;color:var(--rb-orange);font-weight:750;text-decoration:none}
 .rb-menu-toggle{display:none}
-body main,body .wrap,body .container,body .layout,body .shell{max-width:1480px!important}
 body main,body .wrap,body .container,body .layout{width:100%;margin-left:auto!important;margin-right:auto!important}
 body img,body video,body iframe{max-width:100%}
 a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--rb-orange)!important;outline-offset:2px}
@@ -99,7 +98,6 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
  .rb-drawer-group>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
  .rb-drawer-link{display:flex;align-items:center;gap:8px;min-height:42px;padding:9px;border:1px solid var(--rb-line);border-radius:9px;background:#1b1c17;color:#d9d8ce;text-decoration:none;font-size:11px}
  .rb-drawer-link span{color:var(--rb-orange)}.rb-drawer-link.active{border-color:#9a6038;background:#2a211a;color:#f2b184}
- body main,body .wrap,body .container,body .layout,body .shell{max-width:100%!important}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.rb-mobile-drawer{transition:none}}
 </style>
