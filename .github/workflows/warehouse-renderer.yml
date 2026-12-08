@@ -1,7 +1,5 @@
 name: REELBOT Stored Video Renderer
 on:
-  schedule:
-    - cron: "37 * * * *"
   workflow_dispatch:
 permissions:
   contents: read
