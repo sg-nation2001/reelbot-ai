@@ -46,7 +46,7 @@ def _workspace_page(html, active):
     shell = """<style id="reelbot-workspace-system">
 :root{--rb-bg:#10110f;--rb-panel:#191a16;--rb-panel2:#20211c;--rb-line:#30312b;--rb-text:#f1f0e9;--rb-muted:#a09f94;--rb-orange:#e9894b;--rb-green:#8bc69a;--rb-red:#e98278}
 html{background:var(--rb-bg)!important}body{background-color:var(--rb-bg)!important;color:var(--rb-text)!important;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif!important;padding:68px 0 28px 248px!important;min-height:100vh}
-body>nav,body>.nav{display:none!important}
+body>nav:not(.rb-mobile-nav),body>.nav{display:none!important}
 .rb-sidebar{position:fixed;z-index:100;left:0;top:0;bottom:0;width:232px;background:#151612;border-right:1px solid var(--rb-line);padding:20px 14px;display:flex;flex-direction:column;gap:18px}
 .rb-brand{display:flex;align-items:center;gap:10px;padding:3px 8px 18px;border-bottom:1px solid var(--rb-line)}
 .rb-brand-mark{width:34px;height:34px;border-radius:11px;background:var(--rb-orange);color:#21140d;display:grid;place-items:center;font-weight:900;font-size:17px}
