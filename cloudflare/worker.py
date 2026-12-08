@@ -818,7 +818,7 @@ async def _run_background_monitor(env):
             type(exc).__name__ + ": " + str(exc)[:300])
     try:
         backlog = await db.prepare("""SELECT COUNT(*) AS total, MIN(a.created_at) AS oldest_at
-            FROM video_assets a WHERE a.status IN ('stored_only','ready','failed')
+            FROM video_assets a WHERE a.status IN ('stored_only','ready')
               AND NOT EXISTS (SELECT 1 FROM audit_log l WHERE l.item_id=a.review_item_id
                 AND l.event_type IN ('comedy_ai_pass','comedy_ai_rejected'))""").first()
         pending = int((backlog or {}).get("total") or 0)
@@ -1376,6 +1376,14 @@ class Default(WorkerEntrypoint):
                     SUM(CASE WHEN severity='critical' THEN 1 ELSE 0 END) AS critical,
                     SUM(CASE WHEN severity='warning' THEN 1 ELSE 0 END) AS warnings,
                     MAX(last_seen) AS last_check FROM system_monitor_incidents WHERE resolved_at IS NULL""")
+                try:
+                    monitor_rows = await db.prepare("""SELECT severity,component,title,message,last_seen,occurrences
+                        FROM system_monitor_incidents WHERE resolved_at IS NULL
+                        ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END,last_seen DESC LIMIT 12""").all()
+                    snapshot["active_monitor_incidents"] = monitor_rows.get("results") or []
+                except Exception as exc:
+                    snapshot["active_monitor_incidents"] = []
+                    snapshot["metrics_errors"].append("active_monitor_incidents")
                 await metric("tasks", """SELECT COUNT(*) AS total,
                     SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) AS open,
                     SUM(CASE WHEN status='in_progress' THEN 1 ELSE 0 END) AS in_progress,
@@ -1479,7 +1487,7 @@ class Default(WorkerEntrypoint):
                 if ai is None:
                     return _json({"error":"Cloudflare Workers AI is not configured. Verified channel/upload status above remains available."},503)
                 system_prompt = (
-                    "You are REELBOT AI Operator, the built-in operations assistant for a short-video workflow. "
+                    "You are REELBOT AI Operator, the built-in operations assistant for a short-video workflow. The independent Background Monitor only observes, records incidents and sends alerts; it never repairs or changes state. You are a separate owner-directed assistant. You may diagnose monitor incidents and propose repair steps, but never claim to have executed a repair, edited code, changed production settings or deployed unless a separately authorized action and verified result exist. Any code or production change requires explicit owner approval before execution. "
                     "Use only the supplied live snapshot for claims about system state. If verified_uploading_answer exists, use it as the authoritative answer to upload questions. Distinguish verified public uploads from queued or uploading jobs. Explain exactly which metric failed rather than saying metrics are missing generically. "
                     "Never claim a task, deployment, upload, AI verification, channel connection, or code change succeeded unless the snapshot proves it. "
                     "You are an operations agent, not a passive advice bot. When the owner asks to inspect, fix, repair, resolve, handle, or take care of a problem, identify concrete next actions and return them as tasks_to_create even if the owner did not use the words 'create task'. "
