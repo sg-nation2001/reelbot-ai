@@ -79,7 +79,7 @@ The Automation Control Center includes the REELBOT quota guard. Its default safe
 - **95%:** emergency pause for nonessential work; scheduled YouTube publishing and recovery may use the protected final 15%.
 - **100%:** stop resource-consuming operations and new publishing claims until the daily quota resets.
 
-The guard reads Worker request and D1 row usage from Cloudflare GraphQL Analytics when configured. It reads R2 account storage through the existing R2 metrics API. Metrics may lag; missing telemetry is shown as unavailable, never as zero. The AI check has a separate conservative internal budget: each check reserves two inference-call units to cover the initial vision request and one possible malformed-JSON retry. These are **not actual Neurons**. The default budget is 100 units/day, and new AI checks pause before the 85% threshold.
+The guard reads Worker requests, D1 rows/storage and Workers AI Neurons from Cloudflare GraphQL Analytics when configured. It reads R2 account storage through the existing R2 metrics API. Analytics may be delayed or sampled; missing telemetry is shown as unavailable, never as zero. The AI check also has a conservative internal fallback budget: each check reserves two inference-call units to cover the initial vision request and one possible malformed-JSON retry. The fallback is not a Neurons measurement; the real Neurons metric is displayed separately when available.
 
 ### One-time setup for account-wide metrics
 
@@ -88,9 +88,9 @@ The guard reads Worker request and D1 row usage from Cloudflare GraphQL Analytic
 3. Keep `CLOUDFLARE_API_TOKEN` configured with **Account R2 Storage Read** permission for the R2 usage metric.
 4. Deploy the updated Worker and apply migration `0016_quota_guard.sql`. The deployment workflow applies this migration automatically when the change reaches `main`.
 
-If the account uses a paid plan or other workloads share the account, adjust the Worker environment variables to match the account's actual budgets: `REELBOT_WORKER_DAILY_REQUEST_LIMIT`, `REELBOT_D1_DAILY_ROWS_READ_LIMIT`, `REELBOT_D1_DAILY_ROWS_WRITTEN_LIMIT`, `REELBOT_R2_STORAGE_BUDGET_BYTES`, `REELBOT_WAREHOUSE_STORAGE_BUDGET_BYTES` and `REELBOT_AI_DAILY_INFERENCE_BUDGET`. Defaults are conservative Free-plan guard values, not a live account-plan detector.
+If the account uses a paid plan or other workloads share the account, adjust the Worker environment variables to match the account's actual budgets: `REELBOT_WORKER_DAILY_REQUEST_LIMIT`, `REELBOT_D1_DAILY_ROWS_READ_LIMIT`, `REELBOT_D1_DAILY_ROWS_WRITTEN_LIMIT`, `REELBOT_D1_STORAGE_BUDGET_BYTES`, `REELBOT_R2_STORAGE_BUDGET_BYTES`, `REELBOT_WAREHOUSE_STORAGE_BUDGET_BYTES`, `REELBOT_AI_DAILY_NEURON_LIMIT` and `REELBOT_AI_DAILY_INFERENCE_BUDGET`. Defaults are conservative Free-plan guard values, not a live account-plan detector.
 
-The default presets use 100,000 Worker requests/day, 5 million D1 rows read/day, 100,000 D1 rows written/day, 5 GB D1 storage and 10 GB R2 storage allowance as reference limits. The AI inference-call budget remains an independent internal proxy until actual AI neuron telemetry is connected. Scheduled publishing is deliberately preferred over discovery and warehouse fill when resource headroom becomes low.
+The default presets use 100,000 Worker requests/day, 5 million D1 rows read/day, 100,000 D1 rows written/day, 5 GB D1 storage and 10 GB R2 storage allowance as reference limits. The AI inference-call budget remains an independent fallback safeguard alongside the measured daily Neurons metric. Scheduled publishing is deliberately preferred over discovery and warehouse fill when resource headroom becomes low.
 
 ## Live service
 
