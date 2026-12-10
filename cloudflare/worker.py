@@ -30,6 +30,204 @@ from home_dashboard import HOME_DASHBOARD_HTML
 from operator_studio import OPERATOR_HTML
 from notification_studio import NOTIFICATIONS_HTML, NOTIFICATION_SW_JS
 from comedy_ranker import rank_comedy_candidates
+from quota_guard import FREE_PLAN_LIMITS, operation_decision, resource_status, summarize_resources
+
+
+
+def _quota_limit(env, name, default):
+    """Read an optional non-secret quota override without trusting malformed values."""
+    try:
+        return max(1, int(getattr(env, name, default) or default))
+    except (TypeError, ValueError):
+        return int(default)
+
+
+async def _cloudflare_analytics_resources(env):
+    """Read account-level Workers and D1 usage; missing telemetry stays unknown."""
+    token = str(getattr(env, "CLOUDFLARE_ANALYTICS_TOKEN", "") or "").strip()
+    if not token:
+        return [], ["CLOUDFLARE_ANALYTICS_TOKEN is not configured (Account Analytics Read)."]
+    account_id = str(getattr(env, "CLOUDFLARE_ACCOUNT_ID", "") or "90933de645dd4cd801611c7d5c58f52e").strip()
+    database_id = str(getattr(env, "REELBOT_D1_DATABASE_ID", "") or "5ef32a03-3436-4948-bb54-6a1319a23d19").strip()
+    script_name = str(getattr(env, "REELBOT_WORKER_SCRIPT_NAME", "") or "reelbot-ai").strip()
+    today = datetime.now(dt_timezone.utc).date().isoformat()
+    start = today + "T00:00:00Z"
+    end = today + "T23:59:59Z"
+    # These datasets are documented Cloudflare GraphQL account analytics. Keep
+    # the script and D1 database filters narrow to avoid noisy account totals.
+    query = (
+        '{ viewer { accounts(filter: { accountTag: ' + json.dumps(account_id) + ' }) { '
+        'worker: workersInvocationsAdaptive(limit: 1000, filter: { scriptName: '
+        + json.dumps(script_name) + ', datetime_geq: ' + json.dumps(start)
+        + ', datetime_leq: ' + json.dumps(end) + ' }) { sum { requests errors subrequests } } '
+        'd1: d1AnalyticsAdaptiveGroups(limit: 10, filter: { databaseId: '
+        + json.dumps(database_id) + ', date_geq: ' + json.dumps(today)
+        + ', date_leq: ' + json.dumps(today) + ' }) { sum { rowsRead rowsWritten } } '
+        'd1_storage: d1StorageAdaptiveGroups(limit: 1, filter: { databaseId: '
+        + json.dumps(database_id) + ' }, orderBy: [datetime_DESC]) { max { databaseSizeBytes } } '
+        'ai: aiInferenceAdaptiveGroups(limit: 10000, filter: { date_geq: '
+        + json.dumps(today) + ', date_leq: ' + json.dumps(today) + ' }) { sum { totalNeurons } } '
+        '} } }'
+    )
+    cache = getattr(env, "REELBOT_CACHE", None)
+    cache_key = "quota:analytics:" + today
+    if cache is not None:
+        try:
+            cached = await cache.get(cache_key)
+            if cached:
+                value = json.loads(cached)
+                if isinstance(value, list):
+                    return value, []
+        except Exception:
+            pass
+    try:
+        response = await fetch(
+            "https://api.cloudflare.com/client/v4/graphql",
+            method="POST",
+            headers={
+                "Authorization": "Bearer " + token,
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            },
+            body=json.dumps({"query": query}),
+        )
+        if not response.ok:
+            return [], ["Cloudflare Analytics GraphQL returned HTTP " + str(response.status) + "."]
+        payload = await response.json()
+        if payload.get("errors"):
+            errors = payload.get("errors") or []
+            message = str((errors[0] or {}).get("message") or "GraphQL query failed.")[:180]
+            return [], ["Cloudflare Analytics GraphQL: " + message]
+        accounts = ((payload.get("data") or {}).get("viewer") or {}).get("accounts") or []
+        if not accounts:
+            return [], ["Cloudflare Analytics returned no account data."]
+        account = accounts[0] or {}
+        worker_rows = account.get("worker") or []
+        d1_rows = account.get("d1") or []
+        d1_storage_rows = account.get("d1_storage") or []
+        ai_rows = account.get("ai") or []
+        worker_sum = {}
+        for row in worker_rows:
+            sums = row.get("sum") or {}
+            for key in ("requests", "errors", "subrequests"):
+                worker_sum[key] = int(worker_sum.get(key, 0)) + int(sums.get(key) or 0)
+        d1_sum = {}
+        for row in d1_rows:
+            sums = row.get("sum") or {}
+            for key in ("rowsRead", "rowsWritten"):
+                d1_sum[key] = int(d1_sum.get(key, 0)) + int(sums.get(key) or 0)
+        d1_storage_bytes = None
+        if d1_storage_rows:
+            storage_max = (d1_storage_rows[0] or {}).get("max") or {}
+            try:
+                d1_storage_bytes = int(storage_max.get("databaseSizeBytes")) if storage_max.get("databaseSizeBytes") is not None else None
+            except (TypeError, ValueError):
+                d1_storage_bytes = None
+        total_neurons = 0
+        ai_neuron_metric_available = bool(ai_rows)
+        for row in ai_rows:
+            try:
+                total_neurons += int(((row or {}).get("sum") or {}).get("totalNeurons") or 0)
+            except (TypeError, ValueError):
+                ai_neuron_metric_available = False
+        resources = [
+            resource_status("Worker requests", worker_sum.get("requests"),
+                            _quota_limit(env, "REELBOT_WORKER_DAILY_REQUEST_LIMIT", FREE_PLAN_LIMITS["worker_requests"]),
+                            "requests/day", "Cloudflare GraphQL Analytics"),
+            resource_status("D1 rows read", d1_sum.get("rowsRead"),
+                            _quota_limit(env, "REELBOT_D1_DAILY_ROWS_READ_LIMIT", FREE_PLAN_LIMITS["d1_rows_read"]),
+                            "rows/day", "Cloudflare GraphQL Analytics"),
+            resource_status("D1 rows written", d1_sum.get("rowsWritten"),
+                            _quota_limit(env, "REELBOT_D1_DAILY_ROWS_WRITTEN_LIMIT", FREE_PLAN_LIMITS["d1_rows_written"]),
+                            "rows/day", "Cloudflare GraphQL Analytics"),
+            resource_status("D1 database storage", d1_storage_bytes,
+                            _quota_limit(env, "REELBOT_D1_STORAGE_BUDGET_BYTES", FREE_PLAN_LIMITS["d1_storage_bytes"]),
+                            "bytes/database", "Cloudflare D1 storage analytics"),
+        ]
+        if ai_neuron_metric_available:
+            resources.append(resource_status(
+                "Workers AI Neurons", total_neurons,
+                _quota_limit(env, "REELBOT_AI_DAILY_NEURON_LIMIT", FREE_PLAN_LIMITS["workers_ai_neurons"]),
+                "Neurons/day", "Cloudflare GraphQL AI inference analytics"
+            ))
+        if cache is not None:
+            try:
+                await cache.put(cache_key, json.dumps(resources), expiration_ttl=60)
+            except Exception:
+                pass
+        return resources, []
+    except Exception as exc:
+        return [], ["Cloudflare Analytics could not be read: " + type(exc).__name__ + "."]
+
+
+async def _cloudflare_r2_usage(env):
+    """Return account-wide R2 bytes/objects when the R2 metrics token is available."""
+    token = str(getattr(env, "CLOUDFLARE_API_TOKEN", "") or "").strip()
+    if not token:
+        return None, None, "CLOUDFLARE_API_TOKEN is not configured (R2 Storage Read)."
+    account_id = str(getattr(env, "CLOUDFLARE_ACCOUNT_ID", "") or "90933de645dd4cd801611c7d5c58f52e").strip()
+    today = datetime.now(dt_timezone.utc).date().isoformat()
+    cache = getattr(env, "REELBOT_CACHE", None)
+    cache_key = "quota:r2:" + today
+    if cache is not None:
+        try:
+            cached = await cache.get(cache_key)
+            if cached:
+                value = json.loads(cached)
+                return int(value.get("used_bytes") or 0), int(value.get("objects") or 0), None
+        except Exception:
+            pass
+    try:
+        response = await fetch(
+            "https://api.cloudflare.com/client/v4/accounts/" + account_id + "/r2/metrics",
+            headers={"Authorization": "Bearer " + token, "Accept": "application/json"}
+        )
+        if not response.ok:
+            return None, None, "Cloudflare R2 metrics returned HTTP " + str(response.status) + "."
+        payload = await response.json()
+        if not payload.get("success"):
+            return None, None, "Cloudflare rejected the R2 metrics request."
+        result = payload.get("result") or {}
+        used_bytes = 0
+        objects = 0
+        for storage_class in ("standard", "infrequentAccess"):
+            group = result.get(storage_class) or {}
+            for state in ("published", "uploaded"):
+                metrics = group.get(state) or {}
+                used_bytes += int(metrics.get("payloadSize") or 0) + int(metrics.get("metadataSize") or 0)
+                objects += int(metrics.get("objects") or 0)
+        if cache is not None:
+            try:
+                await cache.put(cache_key, json.dumps({"used_bytes": used_bytes, "objects": objects}), expiration_ttl=60)
+            except Exception:
+                pass
+        return used_bytes, objects, None
+    except Exception as exc:
+        return None, None, "R2 metrics could not be read: " + type(exc).__name__ + "."
+
+
+async def _reserve_ai_inference_units(db, env, now):
+    """Atomically reserve worst-case inference units before a vision check."""
+    budget = max(10, _quota_limit(env, "REELBOT_AI_DAILY_INFERENCE_BUDGET", 250))
+    reserve = 2  # one initial inference plus at most one JSON-format retry
+    safe_ceiling = max(0, int(budget * 0.85) - 1)
+    day = datetime.fromtimestamp(now, tz=dt_timezone.utc).date().isoformat()
+    result = await db.prepare(
+        """INSERT INTO quota_usage_daily (usage_date, metric, units, updated_at)
+           VALUES (?, 'ai_inference_units', ?, ?)
+           ON CONFLICT(usage_date, metric) DO UPDATE SET
+             units = quota_usage_daily.units + excluded.units,
+             updated_at = excluded.updated_at
+           WHERE quota_usage_daily.units + excluded.units <= ?
+           RETURNING units"""
+    ).bind(day, reserve, now, safe_ceiling).first()
+    if result:
+        used = int(result.get("units") or 0)
+        return True, used, budget
+    current = await db.prepare(
+        "SELECT units FROM quota_usage_daily WHERE usage_date = ? AND metric = 'ai_inference_units'"
+    ).bind(day).first()
+    return False, int((current or {}).get("units") or 0), budget
 
 
 # Shared responsive navigation and layout shell for every workspace page.
@@ -1689,6 +1887,38 @@ class Default(WorkerEntrypoint):
                     ])
                     return _json({"error": reason, "duplicate": True, "existing_asset_id": int(duplicate["id"])}, 409)
                 now = int(time.time())
+                r2_used, _r2_objects, r2_error = await _cloudflare_r2_usage(self.env)
+                warehouse_row = await db.prepare(
+                    "SELECT COALESCE(SUM(file_size),0) AS used FROM video_assets WHERE status IN ('stored_only','ready','publishing','failed') OR (status='uploaded' AND COALESCE(last_error,'') != 'r2_deleted')"
+                ).first()
+                warehouse_used = int((warehouse_row or {}).get("used") or 0)
+                if r2_used is None:
+                    r2_used = warehouse_used
+                    r2_source = "REELBOT warehouse estimate"
+                else:
+                    # Account metrics can lag a recent R2 write; never let the
+                    # account reading undercut the D1 inventory's known bytes.
+                    r2_used = max(int(r2_used), warehouse_used)
+                    r2_source = "Maximum of Cloudflare account metrics and REELBOT inventory"
+                r2_limit = _quota_limit(self.env, "REELBOT_R2_STORAGE_BUDGET_BYTES", FREE_PLAN_LIMITS["r2_storage_bytes"])
+                r2_percent = (float(r2_used + size) / float(r2_limit)) * 100.0
+                storage_decision = operation_decision(r2_percent, "warehouse_store", telemetry_available=True)
+                analytics_resources, _analytics_errors = await _cloudflare_analytics_resources(self.env)
+                exhausted_resources = []
+                for quota_resource in analytics_resources:
+                    check = operation_decision(quota_resource.get("percent"), "warehouse_store", telemetry_available=True)
+                    if not check["allowed"]:
+                        exhausted_resources.append(quota_resource)
+                if exhausted_resources:
+                    return _json({"error": "Warehouse storage paused because a Cloudflare daily budget reached 85%.",
+                                  "resources": exhausted_resources}, 429)
+                if not storage_decision["allowed"]:
+                    return _json({
+                        "error": "Warehouse storage is paused at 85% to protect scheduled publishing and clean-up.",
+                        "quota": {"used_bytes": r2_used, "incoming_bytes": size, "limit_bytes": r2_limit,
+                                  "projected_percent": round(r2_percent, 2), "source": r2_source,
+                                  "level": storage_decision["level"]}
+                    }, 429)
                 object_key = "storage-test/" + str(item_id) + "/" + digest + "." + extension
                 await bucket.put(object_key, request.body, {
                     "httpMetadata": {"contentType": mime_type},
@@ -1714,7 +1944,10 @@ class Default(WorkerEntrypoint):
                     ).bind(item_id, json.dumps({"asset_id": int(asset["id"]), "size_bytes": size, "duration_seconds": duration, "sha256": digest})).run()
                 except Exception:
                     pass  # Telemetry must never turn a confirmed R2 write into a false failure.
-                return _json({"stored": True, "storage_only": True, "asset": asset}, 201, {"Cache-Control": "no-store"})
+                return _json({"stored": True, "storage_only": True, "asset": asset,
+                              "quota_warning": r2_percent >= 70,
+                              "quota_source": r2_source, "projected_r2_percent": round(r2_percent, 2)},
+                             201, {"Cache-Control": "no-store"})
             except Exception as exc:
                 return _json({"error": "Warehouse store failed: " + str(exc)[:240]}, 500)
 
@@ -1957,6 +2190,22 @@ class Default(WorkerEntrypoint):
                         return _json({"error": "Warehouse asset does not match this review item."}, 404)
                     if asset["status"] in ("uploaded",):
                         return _json({"error": "Published assets cannot be reclassified by this tool."}, 409)
+                analytics_resources, _analytics_errors = await _cloudflare_analytics_resources(self.env)
+                for quota_resource in analytics_resources:
+                    quota_check = operation_decision(quota_resource.get("percent"), "comedy_ai", telemetry_available=True)
+                    if not quota_check["allowed"]:
+                        return _json({"error": quota_check["reason"], "quota": quota_resource}, 429)
+                now_for_quota = int(time.time())
+                try:
+                    reserved, ai_units, ai_budget = await _reserve_ai_inference_units(db, self.env, now_for_quota)
+                except Exception:
+                    return _json({"error": "AI check paused because the daily quota counter is unavailable. Apply migration 0016_quota_guard.sql before retrying."}, 503)
+                if not reserved:
+                    ai_percent = round((ai_units / max(1, ai_budget)) * 100, 2)
+                    return _json({
+                        "error": "Daily AI safeguard reached 85%; new comedy checks are paused until the UTC quota reset.",
+                        "quota": {"used_units": ai_units, "limit_units": ai_budget, "percent": ai_percent, "level": "pause_nonessential"}
+                    }, 429)
                 prompt = (
                     "You are REELBOT's strict video-content classifier and comedy quality gate. The image is an "
                     "ordered 4-column by 2-row contact sheet of EIGHT frames sampled across one short video from "
@@ -2083,6 +2332,11 @@ class Default(WorkerEntrypoint):
             supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
             if not expected or not hmac.compare_digest(supplied, expected):
                 return _json({"error": "Invalid production agent token."}, 401)
+            analytics_resources, _analytics_errors = await _cloudflare_analytics_resources(self.env)
+            for quota_resource in analytics_resources:
+                check = operation_decision(quota_resource.get("percent"), "warehouse_fill", telemetry_available=True)
+                if not check["allowed"]:
+                    return _json({"error": check["reason"], "quota": quota_resource}, 429)
             try:
                 # Auto-admit pending candidates with a recognised reuse-permitting licence,
                 # a funny category, direct media URL and source duration under 60 seconds.
@@ -2112,7 +2366,7 @@ class Default(WorkerEntrypoint):
                     print("warehouse_auto_admission_changes", promoted.meta.get("changes", 0))
                 # Warehouse capacity is physical R2 inventory, not historical
                 # YouTube upload records whose R2 objects have already been deleted.
-                count = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing')").first()
+                count = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing','failed') OR (status='uploaded' AND COALESCE(last_error,'') != 'r2_deleted')").first()
                 ready_count = int((count or {}).get("n", 0))
                 capacity = max(0, 100 - ready_count)
                 diagnostics = await db.prepare(
@@ -2386,6 +2640,11 @@ class Default(WorkerEntrypoint):
                 return _json({"error": "Prepared warehouse upload failed: " + str(exc)[:220]}, 500)
 
         if method == "GET" and path == "/api/discover":
+            analytics_resources, _analytics_errors = await _cloudflare_analytics_resources(self.env)
+            for quota_resource in analytics_resources:
+                check = operation_decision(quota_resource.get("percent"), "discovery", telemetry_available=True)
+                if not check["allowed"]:
+                    return _json({"error": check["reason"], "quota": quota_resource}, 429)
             try:
                 query = parse_qs(url.query)
                 category = (query.get("category") or [""])[0]
@@ -2857,6 +3116,15 @@ class Default(WorkerEntrypoint):
                 # account must not pause the other connected channels.
                 if settings.get("mode") != "automatic":
                     return _json({"claimed": False, "reason": "automatic_mode_not_selected", "message": "Select Fully Automated mode and save the timetable."})
+                analytics_resources, analytics_errors = await _cloudflare_analytics_resources(self.env)
+                exhausted = [item for item in analytics_resources
+                             if item.get("available") and float(item.get("percent") or 0) >= 100]
+                if exhausted:
+                    return _json({"claimed": False, "reason": "cloudflare_quota_hard_stop",
+                                  "message": "Cloudflare usage has reached 100% of a configured daily budget. Publishing claims are paused until the quota resets.",
+                                  "resources": exhausted})
+                # At 85–99% the publisher is essential and may use the protected
+                # reserve; discovery, AI and warehouse fill are paused separately.
                 now = int(time.time())
                 # Use the timetable's configured timezone consistently. The
                 # scheduler and publisher previously disagreed when UTC was
@@ -3204,40 +3472,54 @@ class Default(WorkerEntrypoint):
                     return _json({"error": "Please sign in with the REELBOT owner password."}, 401)
                 if method != "GET":
                     return _json({"error": "Method not allowed."}, 405)
-                api_token = str(getattr(self.env, "CLOUDFLARE_API_TOKEN", "") or "").strip()
-                account_id = str(getattr(self.env, "CLOUDFLARE_ACCOUNT_ID", "") or "90933de645dd4cd801611c7d5c58f52e").strip()
-                if not api_token:
-                    return _json({"error": "Cloudflare usage API is not configured. Deploy the CLOUDFLARE_API_TOKEN Worker secret with Account R2 Storage Read permission."}, 503)
+                resources, analytics_errors = await _cloudflare_analytics_resources(self.env)
+                r2_used, r2_objects, r2_error = await _cloudflare_r2_usage(self.env)
+                r2_limit = _quota_limit(self.env, "REELBOT_R2_STORAGE_BUDGET_BYTES", FREE_PLAN_LIMITS["r2_storage_bytes"])
+                resources.append(resource_status("R2 account storage", r2_used, r2_limit,
+                                                  "bytes (10 GB-month)", "Cloudflare R2 account metrics"))
+                warehouse_limit = _quota_limit(self.env, "REELBOT_WAREHOUSE_STORAGE_BUDGET_BYTES",
+                                               r2_limit)
                 try:
-                    response = await fetch(
-                        "https://api.cloudflare.com/client/v4/accounts/" + account_id + "/r2/metrics",
-                        headers={"Authorization": "Bearer " + api_token, "Accept": "application/json"}
-                    )
-                    if not response.ok:
-                        return _json({"error": "Cloudflare R2 metrics API returned HTTP " + str(response.status) + ". Check token permissions."}, 502)
-                    payload = await response.json()
-                    if not payload.get("success"):
-                        errors = payload.get("errors") or []
-                        detail = str((errors[0] or {}).get("message") or "Cloudflare rejected the metrics request.")[:180] if errors else "Cloudflare rejected the metrics request."
-                        return _json({"error": detail}, 502)
-                    result = payload.get("result") or {}
-                    used_bytes = 0
-                    objects = 0
-                    for storage_class in ("standard", "infrequentAccess"):
-                        group = result.get(storage_class) or {}
-                        for state in ("published", "uploaded"):
-                            metrics = group.get(state) or {}
-                            used_bytes += int(metrics.get("payloadSize") or 0) + int(metrics.get("metadataSize") or 0)
-                            objects += int(metrics.get("objects") or 0)
-                    free_allowance = 10 * 1024 * 1024 * 1024
-                    return _json({
-                        "used_bytes": used_bytes, "objects": objects,
-                        "free_allowance_bytes": free_allowance,
-                        "source": "Cloudflare R2 account metrics",
-                        "note": "Account-wide R2 metrics can lag recent writes; allowance is the standard free-tier 10 GB-month."
-                    }, 200, {"Cache-Control": "private, no-store"})
-                except Exception as exc:
-                    return _json({"error": "Could not load Cloudflare R2 metrics: " + str(exc)[:180]}, 502)
+                    warehouse_row = await db.prepare(
+                        "SELECT COALESCE(SUM(file_size),0) AS used FROM video_assets WHERE status IN ('stored_only','ready','publishing','failed') OR (status='uploaded' AND COALESCE(last_error,'') != 'r2_deleted')"
+                    ).first()
+                    warehouse_used = int((warehouse_row or {}).get("used") or 0)
+                    resources.append(resource_status("REELBOT warehouse storage", warehouse_used,
+                                                      warehouse_limit, "bytes (reserved budget)",
+                                                      "D1 warehouse metadata"))
+                except Exception:
+                    warehouse_used = None
+                    analytics_errors.append("Warehouse metadata storage total is unavailable.")
+                ai_budget = max(10, _quota_limit(self.env, "REELBOT_AI_DAILY_INFERENCE_BUDGET", 250))
+                real_ai_metric = any(item.get("name") == "Workers AI Neurons" for item in resources)
+                day = datetime.now(dt_timezone.utc).date().isoformat()
+                try:
+                    ai_row = await db.prepare(
+                        "SELECT units FROM quota_usage_daily WHERE usage_date = ? AND metric = 'ai_inference_units'"
+                    ).bind(day).first()
+                    ai_used = int((ai_row or {}).get("units") or 0)
+                    resources.append(resource_status("AI inference safeguard", ai_used, ai_budget,
+                                                      "reserved inference calls/day",
+                                                      "Fallback safety budget; actual Neurons shown separately when available"))
+                except Exception:
+                    resources.append(resource_status("AI inference safeguard", None, ai_budget,
+                                                      "reserved inference calls/day",
+                                                      "Fallback counter unavailable; real Neurons may still be available"))
+                    analytics_errors.append("Run migration 0016_quota_guard.sql before relying on AI usage counters.")
+                summary = summarize_resources(resources)
+                return _json({
+                    **summary,
+                    "resources": resources,
+                    "r2_objects": r2_objects,
+                    "r2_used_bytes": r2_used,
+                    "r2_limit_bytes": r2_limit,
+                    "analytics_configured": bool(str(getattr(self.env, "CLOUDFLARE_ANALYTICS_TOKEN", "") or "").strip()),
+                    "workers_ai_neurons_available": real_ai_metric,
+                    "r2_metrics_configured": bool(str(getattr(self.env, "CLOUDFLARE_API_TOKEN", "") or "").strip()),
+                    "analytics_errors": analytics_errors + ([r2_error] if r2_error else []),
+                    "server_time_utc": datetime.now(dt_timezone.utc).isoformat(),
+                    "policy_note": "70% warns; 85% pauses nonessential discovery/AI/warehouse work; 95% is emergency pause; 100% blocks quota-consuming work. Scheduled publishing can use the protected reserve below 100%. Unknown metrics are shown as unavailable, never as zero."
+                }, 200, {"Cache-Control": "private, no-store"})
 
             if path == "/api/live/operations":
                 if not _same_origin(request):
@@ -3370,10 +3652,11 @@ class Default(WorkerEntrypoint):
                     """SELECT id, title, category, file_size, status, created_at,
                               youtube_video_id, published_at, last_error
                        FROM video_assets
-                       WHERE status IN ('stored_only','ready','publishing')
+                       WHERE status IN ('stored_only','ready','publishing','failed')
+                          OR (status='uploaded' AND COALESCE(last_error,'') != 'r2_deleted')
                        ORDER BY created_at DESC LIMIT 20"""
                 ).all()
-                stored_count_row = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing')").first()
+                stored_count_row = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing','failed') OR (status='uploaded' AND COALESCE(last_error,'') != 'r2_deleted')").first()
                 deleted_count_row = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status = 'uploaded' AND last_error = 'r2_deleted'").first()
                 cleanup_failed_row = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE event_type = 'uploaded_r2_cleanup_failed'").first()
                 cleanup_pending_row = await db.prepare(

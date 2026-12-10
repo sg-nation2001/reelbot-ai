@@ -64,6 +64,12 @@ AUTOMATION_HTML = r'''<!doctype html>
 <div class="top" style="margin-top:16px"><span class="muted">Auto-refreshes every 60 seconds while this page is open. YouTube may delay view-count updates.</span><span id="analyticsUpdated" class="tag off">Not refreshed yet</span></div><div id="agentStatus" class="muted" style="margin-top:8px">Cloud publishing worker is not active yet. Scheduled slots are not uploaded videos.</div>
 </div><h3 style="font-size:13px;margin:18px 0 7px">Most-viewed Shorts · last 30 days</h3><div style="overflow-x:auto"><table class="queue"><thead><tr><th>Video ID</th><th>Views</th></tr></thead><tbody id="topVideoRows"><tr><td colspan="2">Connect YouTube Analytics to load this report.</td></tr></tbody></table></div><h3 style="font-size:13px;margin:18px 0 7px">Latest channel uploads · recent performance</h3><p class="muted">Views, likes and comments are fetched from YouTube Data API for the channel’s latest 10 uploads, including videos published outside REELBOT. Refreshes every 60 seconds while this dashboard is open; counts are not guaranteed to be instant.</p><div style="overflow-x:auto"><table class="queue"><thead><tr><th>Short</th><th>Views</th><th>Likes</th><th>Comments</th></tr></thead><tbody id="liveShortRows"><tr><td colspan="4">Connect the channel and verify an upload to populate this table.</td></tr></tbody></table></div>
 <h3 style="font-size:13px;margin:18px 0 7px">Latest published Shorts</h3><div id="monitorStatus" class="status">Loading channel analytics…</div><div style="overflow-x:auto"><table class="queue"><thead><tr><th>Uploaded</th><th>Title</th><th>Category</th><th>Visibility</th></tr></thead><tbody id="uploadRows"><tr><td colspan="4">No tracked uploads yet.</td></tr></tbody></table></div></section>
+<section class="panel" id="quotaPanel">
+<div class="top"><h2 style="margin:0">Cloudflare quota protection</h2><span id="quotaLevel" class="tag off">CHECKING</span><button id="refreshQuota" type="button">Refresh quota</button></div>
+<p class="muted">Quota-aware controls protect scheduled publishing. 70% warns, 85% pauses nonessential work, 95% invokes emergency pause, and 100% blocks resource-consuming operations. The final 15% is reserved for scheduled publishing and recovery. Worker, D1 and Workers AI Neurons metrics require a Cloudflare token with Account Analytics Read; unavailable metrics are never displayed as zero.</p>
+<div id="quotaCards" class="stats"><div class="stat"><strong>—</strong><span>Loading resource usage…</span></div></div>
+<div id="quotaNotice" class="muted" style="margin-top:12px">Checking account usage and the internal AI safeguard…</div>
+</section>
 <section class="panel"><div class="top"><h2 style="margin:0">Automation status</h2><span id="stopBadge" class="tag warn">STOPPED</span></div><div class="notice red"><b>Publishing engine:</b> The master switch controls the timetable. Automatic YouTube publishing requires the cloud publisher and a verified YouTube connection. Stop prevents new scheduled slots; an upload already accepted by YouTube may finish.</div><div class="actions"><button id="openManual">Open manual YouTube uploader</button></div><div id="safetyStatus" class="status" role="status"></div></section>
 <section class="panel"><h2>System status</h2><div class="stats"><div class="stat"><strong>1 min</strong><span>Scheduler check interval</span></div><div class="stat"><strong id="savedMode">Manual</strong><span>Saved mode</span></div><div class="stat"><strong id="stopState">OFF</strong><span>Automation enabled</span></div><div class="stat"><strong id="slotCount">0</strong><span>Queued slots</span></div></div><div class="history" style="margin-top:12px">A scheduled slot is a timetable event, not an uploaded video. Cloudflare creates due slots; GitHub Actions claims only eligible, owner-approved source videos, automatically renders them to 9:16 H.264/AAC, then uploads them publicly through the YouTube API after YouTube confirms public visibility. Verify the first public Short in YouTube Studio before relying on unattended publishing.</div></section>
 </div></main>
@@ -110,7 +116,39 @@ function renderSectionMonitors(){
   const body=monitor.querySelector(".section-monitor-body");item[1].forEach(line=>{const row=document.createElement("div");row.textContent="› "+line;if(/not yet exposed|not exposed|not configured|OFF \/ PAUSED/i.test(line))row.className="warn";body.appendChild(row)});
  });
 }
-async function loadMonitoring(){try{const d=await api("/api/automation/monitoring");$("uploadsToday").textContent=d.today;
+async function loadQuota(){
+ try{
+  const d=await api("/api/cloudflare/usage");
+  const resources=d.resources||[];
+  const root=$("quotaCards");root.innerHTML="";
+  const fmt=(value,unit)=>{
+   if(value==null)return "Not connected";
+   if(unit.startsWith("bytes"))return (value/1024/1024/1024).toFixed(2)+" GB";
+   return Number(value).toLocaleString();
+  };
+  resources.forEach(item=>{
+   const card=document.createElement("div");card.className="stat";
+   const title=document.createElement("strong");
+   title.textContent=item.percent==null?"—":Number(item.percent).toFixed(1)+"%";
+   const label=document.createElement("span");
+   label.textContent=item.name+" · "+fmt(item.used,item.unit)+" / "+fmt(item.limit,item.unit);
+   const source=document.createElement("div");source.className="muted";source.style.marginTop="6px";
+   source.textContent=(item.level||"unknown").replaceAll("_"," ").toUpperCase()+" · "+(item.source||"source unavailable");
+   card.append(title,label,source);root.appendChild(card);
+  });
+  if(!resources.length)root.textContent="No quota metrics available.";
+  const level=d.level||"unknown";
+  $("quotaLevel").textContent=level.replaceAll("_"," ").toUpperCase();
+  $("quotaLevel").className="tag "+(["blocked","emergency_pause"].includes(level)?"warn":level==="normal"?"":"off");
+  const notes=(d.analytics_errors||[]).filter(Boolean);
+  $("quotaNotice").textContent=notes.length?notes.join(" · "):"Account metrics refreshed · "+new Date(d.server_time_utc||Date.now()).toLocaleTimeString()+" · "+(d.policy_note||"Quota policy active.");
+ }catch(e){
+  $("quotaLevel").textContent="TELEMETRY UNAVAILABLE";$("quotaLevel").className="tag warn";
+  $("quotaNotice").textContent=e.message+" Nonessential AI and warehouse work remains protected by the internal fallback counter.";
+  $("quotaCards").textContent="Cloudflare usage metrics are unavailable. Check owner access and Worker secrets.";
+ }
+}
+async function loadMonitoring(){await loadQuota();try{const d=await api("/api/automation/monitoring");$("uploadsToday").textContent=d.today;
 const liveJobs=d.publisher?.recent_jobs||[];const nowMs=Date.now();const stuck=liveJobs.filter(x=>x.stuck).length;const failed=liveJobs.filter(x=>x.status==="failed"&&Number(x.completed_at||0)>0&&(nowMs-Number(x.completed_at)*1000)<30*60*1000).length;const active=liveJobs.filter(x=>x.status==="uploading"&&!x.stuck).length;
 const lines=[];const stamp=()=>new Date().toLocaleTimeString();
 lines.push("["+stamp()+"] "+(d.scheduler?.healthy?"OK":"WARN")+" SCHEDULER · "+(d.scheduler?.status||"unknown")+" · "+(d.scheduler?.last_tick_age_seconds==null?"no heartbeat":d.scheduler.last_tick_age_seconds+"s ago"));
@@ -130,7 +168,7 @@ document.querySelectorAll("[data-mode]").forEach(b=>b.addEventListener("click",(
 ["dailyLimit","windowStart","windowEnd","scheduleStyle","intervalValue","intervalUnit"].forEach(id=>$(id).addEventListener("change",()=>{if(id==="scheduleStyle")$("intervalFields").classList.toggle("hidden",$("scheduleStyle").value!=="interval");try{preview()}catch(e){}}));
 document.querySelectorAll('input[name="day"]').forEach(x=>x.addEventListener("change",()=>{try{preview()}catch(e){}}));
 $("save").addEventListener("click",async()=>{try{const next=read();const d=await api("/api/automation/settings",{method:"PUT",body:JSON.stringify({settings:next})});settings={...settings,...d.settings};paint();status("saveStatus","Timetable saved. Cloudflare checks it every minute.");await Promise.all([loadQueue(),loadOneTimes(),loadMonitoring()])}catch(e){status("saveStatus",e.message,true)}});
-$("reload").addEventListener("click",load);$("refreshQueue").addEventListener("click",loadQueue);
+$("reload").addEventListener("click",load);$("refreshQueue").addEventListener("click",loadQueue);$("refreshQuota").addEventListener("click",loadQuota);
 $("addOneTime").addEventListener("click",async()=>{try{const requested_date=$("oneDate").value,requested_time=$("oneTime").value,category_key=$("oneCategory").value,custom_prompt=$("onePrompt").value.trim();if(!requested_date||!requested_time||!custom_prompt)throw Error("Enter a date, time and video idea.");const d=await api("/api/automation/custom-slots",{method:"POST",body:JSON.stringify({requested_date,requested_time,category_key,custom_prompt})});status("oneTimeStatus",d.message||"One-time brief added to your schedule.");$("onePrompt").value="";await loadOneTimes()}catch(e){status("oneTimeStatus",e.message,true)}});
 $("refreshMonitor").addEventListener("click",()=>{loadMonitoring();if(analyticsAccessToken)fetchAnalytics().catch(e=>status("analyticsStatus",e.message,true))});
 let analyticsTokenClient=null,analyticsAccessToken="";
