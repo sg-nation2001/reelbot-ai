@@ -63,6 +63,10 @@ async def _cloudflare_analytics_resources(env):
         'd1: d1AnalyticsAdaptiveGroups(limit: 10, filter: { databaseId: '
         + json.dumps(database_id) + ', date_geq: ' + json.dumps(today)
         + ', date_leq: ' + json.dumps(today) + ' }) { sum { rowsRead rowsWritten } } '
+        'd1_storage: d1StorageAdaptiveGroups(limit: 1, filter: { databaseId: '
+        + json.dumps(database_id) + ' }, orderBy: [datetime_DESC]) { max { databaseSizeBytes } } '
+        'ai: aiInferenceAdaptiveGroups(limit: 10000, filter: { date_geq: '
+        + json.dumps(today) + ', date_leq: ' + json.dumps(today) + ' }) { sum { totalNeurons } } '
         '} } }'
     )
     cache = getattr(env, "REELBOT_CACHE", None)
@@ -100,6 +104,8 @@ async def _cloudflare_analytics_resources(env):
         account = accounts[0] or {}
         worker_rows = account.get("worker") or []
         d1_rows = account.get("d1") or []
+        d1_storage_rows = account.get("d1_storage") or []
+        ai_rows = account.get("ai") or []
         worker_sum = {}
         for row in worker_rows:
             sums = row.get("sum") or {}
@@ -110,6 +116,20 @@ async def _cloudflare_analytics_resources(env):
             sums = row.get("sum") or {}
             for key in ("rowsRead", "rowsWritten"):
                 d1_sum[key] = int(d1_sum.get(key, 0)) + int(sums.get(key) or 0)
+        d1_storage_bytes = None
+        if d1_storage_rows:
+            storage_max = (d1_storage_rows[0] or {}).get("max") or {}
+            try:
+                d1_storage_bytes = int(storage_max.get("databaseSizeBytes")) if storage_max.get("databaseSizeBytes") is not None else None
+            except (TypeError, ValueError):
+                d1_storage_bytes = None
+        total_neurons = 0
+        ai_neuron_metric_available = bool(ai_rows)
+        for row in ai_rows:
+            try:
+                total_neurons += int(((row or {}).get("sum") or {}).get("totalNeurons") or 0)
+            except (TypeError, ValueError):
+                ai_neuron_metric_available = False
         resources = [
             resource_status("Worker requests", worker_sum.get("requests"),
                             _quota_limit(env, "REELBOT_WORKER_DAILY_REQUEST_LIMIT", FREE_PLAN_LIMITS["worker_requests"]),
@@ -120,7 +140,16 @@ async def _cloudflare_analytics_resources(env):
             resource_status("D1 rows written", d1_sum.get("rowsWritten"),
                             _quota_limit(env, "REELBOT_D1_DAILY_ROWS_WRITTEN_LIMIT", FREE_PLAN_LIMITS["d1_rows_written"]),
                             "rows/day", "Cloudflare GraphQL Analytics"),
+            resource_status("D1 database storage", d1_storage_bytes,
+                            _quota_limit(env, "REELBOT_D1_STORAGE_BUDGET_BYTES", FREE_PLAN_LIMITS["d1_storage_bytes"]),
+                            "bytes/database", "Cloudflare D1 storage analytics"),
         ]
+        if ai_neuron_metric_available:
+            resources.append(resource_status(
+                "Workers AI Neurons", total_neurons,
+                _quota_limit(env, "REELBOT_AI_DAILY_NEURON_LIMIT", FREE_PLAN_LIMITS["workers_ai_neurons"]),
+                "Neurons/day", "Cloudflare GraphQL AI inference analytics"
+            ))
         if cache is not None:
             try:
                 await cache.put(cache_key, json.dumps(resources), expiration_ttl=60)
@@ -3462,6 +3491,7 @@ class Default(WorkerEntrypoint):
                     warehouse_used = None
                     analytics_errors.append("Warehouse metadata storage total is unavailable.")
                 ai_budget = max(10, _quota_limit(self.env, "REELBOT_AI_DAILY_INFERENCE_BUDGET", 100))
+                real_ai_metric = any(item.get("name") == "Workers AI Neurons" for item in resources)
                 day = datetime.now(dt_timezone.utc).date().isoformat()
                 try:
                     ai_row = await db.prepare(
@@ -3470,11 +3500,11 @@ class Default(WorkerEntrypoint):
                     ai_used = int((ai_row or {}).get("units") or 0)
                     resources.append(resource_status("AI inference safeguard", ai_used, ai_budget,
                                                       "reserved inference calls/day",
-                                                      "REELBOT conservative call budget (not actual Neurons)"))
+                                                      "Fallback safety budget; actual Neurons shown separately when available"))
                 except Exception:
                     resources.append(resource_status("AI inference safeguard", None, ai_budget,
                                                       "reserved inference calls/day",
-                                                      "Daily quota table not available yet"))
+                                                      "Fallback counter unavailable; real Neurons may still be available"))
                     analytics_errors.append("Run migration 0016_quota_guard.sql before relying on AI usage counters.")
                 summary = summarize_resources(resources)
                 return _json({
@@ -3484,6 +3514,7 @@ class Default(WorkerEntrypoint):
                     "r2_used_bytes": r2_used,
                     "r2_limit_bytes": r2_limit,
                     "analytics_configured": bool(str(getattr(self.env, "CLOUDFLARE_ANALYTICS_TOKEN", "") or "").strip()),
+                    "workers_ai_neurons_available": real_ai_metric,
                     "r2_metrics_configured": bool(str(getattr(self.env, "CLOUDFLARE_API_TOKEN", "") or "").strip()),
                     "analytics_errors": analytics_errors + ([r2_error] if r2_error else []),
                     "server_time_utc": datetime.now(dt_timezone.utc).isoformat(),
