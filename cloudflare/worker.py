@@ -1859,14 +1859,18 @@ class Default(WorkerEntrypoint):
                     return _json({"error": reason, "duplicate": True, "existing_asset_id": int(duplicate["id"])}, 409)
                 now = int(time.time())
                 r2_used, _r2_objects, r2_error = await _cloudflare_r2_usage(self.env)
+                warehouse_row = await db.prepare(
+                    "SELECT COALESCE(SUM(file_size),0) AS used FROM video_assets WHERE status IN ('stored_only','ready','publishing')"
+                ).first()
+                warehouse_used = int((warehouse_row or {}).get("used") or 0)
                 if r2_used is None:
-                    warehouse_row = await db.prepare(
-                        "SELECT COALESCE(SUM(file_size),0) AS used FROM video_assets WHERE status IN ('stored_only','ready','publishing')"
-                    ).first()
-                    r2_used = int((warehouse_row or {}).get("used") or 0)
+                    r2_used = warehouse_used
                     r2_source = "REELBOT warehouse estimate"
                 else:
-                    r2_source = "Cloudflare account R2 metrics"
+                    # Account metrics can lag a recent R2 write; never let the
+                    # account reading undercut the D1 inventory's known bytes.
+                    r2_used = max(int(r2_used), warehouse_used)
+                    r2_source = "Maximum of Cloudflare account metrics and REELBOT inventory"
                 r2_limit = _quota_limit(self.env, "REELBOT_R2_STORAGE_BUDGET_BYTES", FREE_PLAN_LIMITS["r2_storage_bytes"])
                 r2_percent = (float(r2_used + size) / float(r2_limit)) * 100.0
                 storage_decision = operation_decision(r2_percent, "warehouse_store", telemetry_available=True)
