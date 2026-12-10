@@ -42,11 +42,33 @@ def _quota_limit(env, name, default):
         return int(default)
 
 
+
+def _unknown_cloudflare_analytics_resources(env, source):
+    """Represent absent account metrics explicitly so nonessential jobs fail closed."""
+    return [
+        resource_status("Worker requests", None,
+                        _quota_limit(env, "REELBOT_WORKER_DAILY_REQUEST_LIMIT", FREE_PLAN_LIMITS["worker_requests"]),
+                        "requests/day", source),
+        resource_status("D1 rows read", None,
+                        _quota_limit(env, "REELBOT_D1_DAILY_ROWS_READ_LIMIT", FREE_PLAN_LIMITS["d1_rows_read"]),
+                        "rows/day", source),
+        resource_status("D1 rows written", None,
+                        _quota_limit(env, "REELBOT_D1_DAILY_ROWS_WRITTEN_LIMIT", FREE_PLAN_LIMITS["d1_rows_written"]),
+                        "rows/day", source),
+        resource_status("D1 database storage", None,
+                        _quota_limit(env, "REELBOT_D1_STORAGE_BUDGET_BYTES", FREE_PLAN_LIMITS["d1_storage_bytes"]),
+                        "bytes/database", source),
+        resource_status("Workers AI Neurons", None,
+                        _quota_limit(env, "REELBOT_AI_DAILY_NEURON_LIMIT", FREE_PLAN_LIMITS["workers_ai_neurons"]),
+                        "Neurons/day", source),
+    ]
+
+
 async def _cloudflare_analytics_resources(env):
     """Read account-level Workers and D1 usage; missing telemetry stays unknown."""
     token = str(getattr(env, "CLOUDFLARE_ANALYTICS_TOKEN", "") or "").strip()
     if not token:
-        return [], ["CLOUDFLARE_ANALYTICS_TOKEN is not configured (Account Analytics Read)."]
+        return _unknown_cloudflare_analytics_resources(env, "Unavailable: CLOUDFLARE_ANALYTICS_TOKEN not configured"), ["CLOUDFLARE_ANALYTICS_TOKEN is not configured (Account Analytics Read)."]
     account_id = str(getattr(env, "CLOUDFLARE_ACCOUNT_ID", "") or "90933de645dd4cd801611c7d5c58f52e").strip()
     database_id = str(getattr(env, "REELBOT_D1_DATABASE_ID", "") or "5ef32a03-3436-4948-bb54-6a1319a23d19").strip()
     script_name = str(getattr(env, "REELBOT_WORKER_SCRIPT_NAME", "") or "reelbot-ai").strip()
@@ -92,15 +114,15 @@ async def _cloudflare_analytics_resources(env):
             body=json.dumps({"query": query}),
         )
         if not response.ok:
-            return [], ["Cloudflare Analytics GraphQL returned HTTP " + str(response.status) + "."]
+            return _unknown_cloudflare_analytics_resources(env, "Unavailable: Cloudflare Analytics HTTP " + str(response.status)), ["Cloudflare Analytics GraphQL returned HTTP " + str(response.status) + "."]
         payload = await response.json()
         if payload.get("errors"):
             errors = payload.get("errors") or []
             message = str((errors[0] or {}).get("message") or "GraphQL query failed.")[:180]
-            return [], ["Cloudflare Analytics GraphQL: " + message]
+            return _unknown_cloudflare_analytics_resources(env, "Unavailable: Cloudflare Analytics GraphQL error"), ["Cloudflare Analytics GraphQL: " + message]
         accounts = ((payload.get("data") or {}).get("viewer") or {}).get("accounts") or []
         if not accounts:
-            return [], ["Cloudflare Analytics returned no account data."]
+            return _unknown_cloudflare_analytics_resources(env, "Unavailable: Cloudflare Analytics returned no account data"), ["Cloudflare Analytics returned no account data."]
         account = accounts[0] or {}
         worker_rows = account.get("worker") or []
         d1_rows = account.get("d1") or []
@@ -143,13 +165,10 @@ async def _cloudflare_analytics_resources(env):
             resource_status("D1 database storage", d1_storage_bytes,
                             _quota_limit(env, "REELBOT_D1_STORAGE_BUDGET_BYTES", FREE_PLAN_LIMITS["d1_storage_bytes"]),
                             "bytes/database", "Cloudflare D1 storage analytics"),
+            resource_status("Workers AI Neurons", total_neurons if ai_neuron_metric_available else None,
+                            _quota_limit(env, "REELBOT_AI_DAILY_NEURON_LIMIT", FREE_PLAN_LIMITS["workers_ai_neurons"]),
+                            "Neurons/day", "Cloudflare GraphQL AI inference analytics" if ai_neuron_metric_available else "Unavailable: no Workers AI analytics rows returned"),
         ]
-        if ai_neuron_metric_available:
-            resources.append(resource_status(
-                "Workers AI Neurons", total_neurons,
-                _quota_limit(env, "REELBOT_AI_DAILY_NEURON_LIMIT", FREE_PLAN_LIMITS["workers_ai_neurons"]),
-                "Neurons/day", "Cloudflare GraphQL AI inference analytics"
-            ))
         if cache is not None:
             try:
                 await cache.put(cache_key, json.dumps(resources), expiration_ttl=60)
@@ -157,7 +176,7 @@ async def _cloudflare_analytics_resources(env):
                 pass
         return resources, []
     except Exception as exc:
-        return [], ["Cloudflare Analytics could not be read: " + type(exc).__name__ + "."]
+        return _unknown_cloudflare_analytics_resources(env, "Unavailable: Cloudflare Analytics request failed"), ["Cloudflare Analytics could not be read: " + type(exc).__name__ + "."]
 
 
 async def _cloudflare_r2_usage(env):
@@ -1906,7 +1925,7 @@ class Default(WorkerEntrypoint):
                 analytics_resources, _analytics_errors = await _cloudflare_analytics_resources(self.env)
                 exhausted_resources = []
                 for quota_resource in analytics_resources:
-                    check = operation_decision(quota_resource.get("percent"), "warehouse_store", telemetry_available=True)
+                    check = operation_decision(quota_resource.get("percent"), "warehouse_store", telemetry_available=bool(quota_resource.get("available")))
                     if not check["allowed"]:
                         exhausted_resources.append(quota_resource)
                 if exhausted_resources:
@@ -2192,7 +2211,7 @@ class Default(WorkerEntrypoint):
                         return _json({"error": "Published assets cannot be reclassified by this tool."}, 409)
                 analytics_resources, _analytics_errors = await _cloudflare_analytics_resources(self.env)
                 for quota_resource in analytics_resources:
-                    quota_check = operation_decision(quota_resource.get("percent"), "comedy_ai", telemetry_available=True)
+                    quota_check = operation_decision(quota_resource.get("percent"), "comedy_ai", telemetry_available=bool(quota_resource.get("available")))
                     if not quota_check["allowed"]:
                         return _json({"error": quota_check["reason"], "quota": quota_resource}, 429)
                 now_for_quota = int(time.time())
@@ -2334,7 +2353,7 @@ class Default(WorkerEntrypoint):
                 return _json({"error": "Invalid production agent token."}, 401)
             analytics_resources, _analytics_errors = await _cloudflare_analytics_resources(self.env)
             for quota_resource in analytics_resources:
-                check = operation_decision(quota_resource.get("percent"), "warehouse_fill", telemetry_available=True)
+                check = operation_decision(quota_resource.get("percent"), "warehouse_fill", telemetry_available=bool(quota_resource.get("available")))
                 if not check["allowed"]:
                     return _json({"error": check["reason"], "quota": quota_resource}, 429)
             try:
@@ -2642,7 +2661,7 @@ class Default(WorkerEntrypoint):
         if method == "GET" and path == "/api/discover":
             analytics_resources, _analytics_errors = await _cloudflare_analytics_resources(self.env)
             for quota_resource in analytics_resources:
-                check = operation_decision(quota_resource.get("percent"), "discovery", telemetry_available=True)
+                check = operation_decision(quota_resource.get("percent"), "discovery", telemetry_available=bool(quota_resource.get("available")))
                 if not check["allowed"]:
                     return _json({"error": check["reason"], "quota": quota_resource}, 429)
             try:
@@ -3117,8 +3136,13 @@ class Default(WorkerEntrypoint):
                 if settings.get("mode") != "automatic":
                     return _json({"claimed": False, "reason": "automatic_mode_not_selected", "message": "Select Fully Automated mode and save the timetable."})
                 analytics_resources, analytics_errors = await _cloudflare_analytics_resources(self.env)
+                unknown_resources = [item for item in analytics_resources if not item.get("available")]
+                if unknown_resources:
+                    return _json({"claimed": False, "reason": "cloudflare_telemetry_unavailable",
+                                  "message": "Scheduled publishing is paused until Cloudflare Worker, D1 and Workers AI quota metrics are available. Configure CLOUDFLARE_ANALYTICS_TOKEN with Account Analytics Read.",
+                                  "resources": unknown_resources})
                 exhausted = [item for item in analytics_resources
-                             if item.get("available") and float(item.get("percent") or 0) >= 100]
+                             if float(item.get("percent") or 0) >= 100]
                 if exhausted:
                     return _json({"claimed": False, "reason": "cloudflare_quota_hard_stop",
                                   "message": "Cloudflare usage has reached 100% of a configured daily budget. Publishing claims are paused until the quota resets.",
