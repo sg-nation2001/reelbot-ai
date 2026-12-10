@@ -66,7 +66,7 @@ AUTOMATION_HTML = r'''<!doctype html>
 <h3 style="font-size:13px;margin:18px 0 7px">Latest published Shorts</h3><div id="monitorStatus" class="status">Loading channel analytics…</div><div style="overflow-x:auto"><table class="queue"><thead><tr><th>Uploaded</th><th>Title</th><th>Category</th><th>Visibility</th></tr></thead><tbody id="uploadRows"><tr><td colspan="4">No tracked uploads yet.</td></tr></tbody></table></div></section>
 <section class="panel" id="quotaPanel">
 <div class="top"><h2 style="margin:0">Cloudflare quota protection</h2><span id="quotaLevel" class="tag off">CHECKING</span><button id="refreshQuota" type="button">Refresh quota</button></div>
-<p class="muted">Quota-aware controls protect scheduled publishing. 70% warns, 85% pauses nonessential work, 95% invokes emergency pause, and 100% blocks resource-consuming operations. The final 15% is reserved for scheduled publishing and recovery. Account-wide Worker/D1 metrics require a Cloudflare token with Account Analytics Read; unavailable metrics are never displayed as zero.</p>
+<p class="muted">Quota-aware controls protect scheduled publishing. 70% warns, 85% pauses nonessential work, 95% invokes emergency pause, and 100% blocks resource-consuming operations. The final 15% is reserved for scheduled publishing and recovery. Worker, D1 and Workers AI Neurons metrics require a Cloudflare token with Account Analytics Read; unavailable metrics are never displayed as zero.</p>
 <div id="quotaCards" class="stats"><div class="stat"><strong>—</strong><span>Loading resource usage…</span></div></div>
 <div id="quotaNotice" class="muted" style="margin-top:12px">Checking account usage and the internal AI safeguard…</div>
 </section>
