@@ -83,10 +83,9 @@ The guard reads Worker requests, D1 rows/storage and Workers AI Neurons from Clo
 
 ### One-time setup for account-wide metrics
 
-1. In Cloudflare, create an API token with **Account Analytics Read** permission for the REELBOT account.
-2. Add that token to GitHub repository Actions secrets as `CLOUDFLARE_ANALYTICS_TOKEN`. The deployment workflow installs it as a Worker secret.
-3. Keep `CLOUDFLARE_API_TOKEN` configured with **Account R2 Storage Read** permission for the R2 usage metric.
-4. Deploy the updated Worker and apply migration `0016_quota_guard.sql`. The deployment workflow applies this migration automatically when the change reaches `main`.
+1. In Cloudflare, create or update an API token with **Account Analytics Read** permission for the REELBOT account and **Account R2 Storage Read** permission for the R2 metric.
+2. Either add it to GitHub repository Actions secrets as `CLOUDFLARE_ANALYTICS_TOKEN`, or update the existing `CLOUDFLARE_API_TOKEN` secret if using one token for both permissions. The Worker tries the separate Analytics token first, then the existing API token.
+3. Deploy the updated Worker and apply migration `0016_quota_guard.sql`. The deployment workflow applies this migration automatically when the change reaches `main`.
 
 If the account uses a paid plan or other workloads share the account, adjust the Worker environment variables to match the account's actual budgets: `REELBOT_WORKER_DAILY_REQUEST_LIMIT`, `REELBOT_D1_DAILY_ROWS_READ_LIMIT`, `REELBOT_D1_DAILY_ROWS_WRITTEN_LIMIT`, `REELBOT_D1_STORAGE_BUDGET_BYTES`, `REELBOT_R2_STORAGE_BUDGET_BYTES`, `REELBOT_WAREHOUSE_STORAGE_BUDGET_BYTES`, `REELBOT_AI_DAILY_NEURON_LIMIT` and `REELBOT_AI_DAILY_INFERENCE_BUDGET`. Defaults are conservative Free-plan guard values, not a live account-plan detector.
 
