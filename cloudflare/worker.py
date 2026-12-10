@@ -1860,7 +1860,7 @@ class Default(WorkerEntrypoint):
                 now = int(time.time())
                 r2_used, _r2_objects, r2_error = await _cloudflare_r2_usage(self.env)
                 warehouse_row = await db.prepare(
-                    "SELECT COALESCE(SUM(file_size),0) AS used FROM video_assets WHERE status IN ('stored_only','ready','publishing')"
+                    "SELECT COALESCE(SUM(file_size),0) AS used FROM video_assets WHERE status IN ('stored_only','ready','publishing','failed') OR (status='uploaded' AND COALESCE(last_error,'') != 'r2_deleted')"
                 ).first()
                 warehouse_used = int((warehouse_row or {}).get("used") or 0)
                 if r2_used is None:
@@ -2337,7 +2337,7 @@ class Default(WorkerEntrypoint):
                     print("warehouse_auto_admission_changes", promoted.meta.get("changes", 0))
                 # Warehouse capacity is physical R2 inventory, not historical
                 # YouTube upload records whose R2 objects have already been deleted.
-                count = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing')").first()
+                count = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing','failed') OR (status='uploaded' AND COALESCE(last_error,'') != 'r2_deleted')").first()
                 ready_count = int((count or {}).get("n", 0))
                 capacity = max(0, 100 - ready_count)
                 diagnostics = await db.prepare(
@@ -3452,7 +3452,7 @@ class Default(WorkerEntrypoint):
                                                r2_limit)
                 try:
                     warehouse_row = await db.prepare(
-                        "SELECT COALESCE(SUM(file_size),0) AS used FROM video_assets WHERE status IN ('stored_only','ready','publishing')"
+                        "SELECT COALESCE(SUM(file_size),0) AS used FROM video_assets WHERE status IN ('stored_only','ready','publishing','failed') OR (status='uploaded' AND COALESCE(last_error,'') != 'r2_deleted')"
                     ).first()
                     warehouse_used = int((warehouse_row or {}).get("used") or 0)
                     resources.append(resource_status("REELBOT warehouse storage", warehouse_used,
@@ -3624,7 +3624,7 @@ class Default(WorkerEntrypoint):
                        WHERE status IN ('stored_only','ready','publishing')
                        ORDER BY created_at DESC LIMIT 20"""
                 ).all()
-                stored_count_row = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing')").first()
+                stored_count_row = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing','failed') OR (status='uploaded' AND COALESCE(last_error,'') != 'r2_deleted')").first()
                 deleted_count_row = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status = 'uploaded' AND last_error = 'r2_deleted'").first()
                 cleanup_failed_row = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE event_type = 'uploaded_r2_cleanup_failed'").first()
                 cleanup_pending_row = await db.prepare(
