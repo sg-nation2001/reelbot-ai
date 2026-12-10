@@ -20,7 +20,7 @@ FREE_PLAN_LIMITS = {
     "worker_requests": 100_000,
     "d1_rows_read": 5_000_000,
     "d1_rows_written": 100_000,
-    "d1_storage_bytes": 5 * 1024**3,
+    "d1_storage_bytes": 500 * 1024**2,
     "workers_ai_neurons": 10_000,
     "r2_storage_bytes": 10 * 1024**3,
 }
