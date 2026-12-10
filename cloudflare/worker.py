@@ -3436,7 +3436,7 @@ class Default(WorkerEntrypoint):
                     return _json({"error": "Method not allowed."}, 405)
                 resources, analytics_errors = await _cloudflare_analytics_resources(self.env)
                 r2_used, r2_objects, r2_error = await _cloudflare_r2_usage(self.env)
-                r2_limit = FREE_PLAN_LIMITS["r2_storage_bytes"]
+                r2_limit = _quota_limit(self.env, "REELBOT_R2_STORAGE_BUDGET_BYTES", FREE_PLAN_LIMITS["r2_storage_bytes"])
                 resources.append(resource_status("R2 account storage", r2_used, r2_limit,
                                                   "bytes (10 GB-month)", "Cloudflare R2 account metrics"))
                 warehouse_limit = _quota_limit(self.env, "REELBOT_WAREHOUSE_STORAGE_BUDGET_BYTES",
