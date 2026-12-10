@@ -70,6 +70,28 @@ There are two YouTube paths: the manual browser uploader at `/youtube` (short-li
 - Instagram: eligible professional account, Meta app and the required publishing permissions. Reels publishing requires a publicly accessible video URL; REELBOT deliberately has no cloud video storage.
 Until the local Desktop OAuth credentials, Ollama Vision model, Piper voice, FFmpeg and local agent are configured and tested, use the official manual upload page. After setup, the local agent can publish approved/owner-confirmed videos automatically to YouTube; it does not publish to Instagram or TikTok.
 
+## Quota protection and usage telemetry
+
+The Automation Control Center includes the REELBOT quota guard. Its default safety presets are aligned to Cloudflare Workers Free plan limits and should be overridden if the account is on a different plan or shares the account with other workloads.
+
+- **70%:** dashboard warning.
+- **85%:** pause nonessential discovery, comedy AI checks and warehouse filling/storage.
+- **95%:** emergency pause for nonessential work; scheduled YouTube publishing and recovery may use the protected final 15%.
+- **100%:** stop resource-consuming operations and new publishing claims until the daily quota resets.
+
+The guard reads Worker request and D1 row usage from Cloudflare GraphQL Analytics when configured. It reads R2 account storage through the existing R2 metrics API. Metrics may lag; missing telemetry is shown as unavailable, never as zero. The AI check has a separate conservative internal budget: each check reserves two inference-call units to cover the initial vision request and one possible malformed-JSON retry. These are **not actual Neurons**. The default budget is 100 units/day, and new AI checks pause before the 85% threshold.
+
+### One-time setup for account-wide metrics
+
+1. In Cloudflare, create an API token with **Account Analytics Read** permission for the REELBOT account.
+2. Add that token to GitHub repository Actions secrets as `CLOUDFLARE_ANALYTICS_TOKEN`. The deployment workflow installs it as a Worker secret.
+3. Keep `CLOUDFLARE_API_TOKEN` configured with **Account R2 Storage Read** permission for the R2 usage metric.
+4. Deploy the updated Worker and apply migration `0016_quota_guard.sql`. The deployment workflow applies this migration automatically when the change reaches `main`.
+
+If the account uses a paid plan or other workloads share the account, adjust the Worker environment variables to match the account's actual budgets: `REELBOT_WORKER_DAILY_REQUEST_LIMIT`, `REELBOT_D1_DAILY_ROWS_READ_LIMIT`, `REELBOT_D1_DAILY_ROWS_WRITTEN_LIMIT`, `REELBOT_R2_STORAGE_BUDGET_BYTES`, `REELBOT_WAREHOUSE_STORAGE_BUDGET_BYTES` and `REELBOT_AI_DAILY_INFERENCE_BUDGET`. Defaults are conservative Free-plan guard values, not a live account-plan detector.
+
+The default presets use 100,000 Worker requests/day, 5 million D1 rows read/day, 100,000 D1 rows written/day, 5 GB D1 storage, 10 GB R2 storage allowance and 10,000 Workers AI Neurons/day as reference limits. The AI inference-call budget remains an independent internal proxy until actual AI neuron telemetry is connected. Scheduled publishing is deliberately preferred over discovery and warehouse fill when resource headroom becomes low.
+
 ## Live service
 
 - Site: https://reelbot-ai.tubeforyou40.workers.dev
