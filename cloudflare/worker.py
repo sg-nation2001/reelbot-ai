@@ -179,7 +179,7 @@ async def _cloudflare_r2_usage(env):
 
 async def _reserve_ai_inference_units(db, env, now):
     """Atomically reserve worst-case inference units before a vision check."""
-    budget = _quota_limit(env, "REELBOT_AI_DAILY_INFERENCE_BUDGET", 100)
+    budget = max(10, _quota_limit(env, "REELBOT_AI_DAILY_INFERENCE_BUDGET", 100))
     reserve = 2  # one initial inference plus at most one JSON-format retry
     safe_ceiling = max(0, int(budget * 0.85) - 1)
     day = datetime.fromtimestamp(now, tz=dt_timezone.utc).date().isoformat()
@@ -1867,9 +1867,18 @@ class Default(WorkerEntrypoint):
                     r2_source = "REELBOT warehouse estimate"
                 else:
                     r2_source = "Cloudflare account R2 metrics"
-                r2_limit = FREE_PLAN_LIMITS["r2_storage_bytes"]
+                r2_limit = _quota_limit(self.env, "REELBOT_R2_STORAGE_BUDGET_BYTES", FREE_PLAN_LIMITS["r2_storage_bytes"])
                 r2_percent = (float(r2_used + size) / float(r2_limit)) * 100.0
                 storage_decision = operation_decision(r2_percent, "warehouse_store", telemetry_available=True)
+                analytics_resources, _analytics_errors = await _cloudflare_analytics_resources(self.env)
+                exhausted_resources = []
+                for quota_resource in analytics_resources:
+                    check = operation_decision(quota_resource.get("percent"), "warehouse_store", telemetry_available=True)
+                    if not check["allowed"]:
+                        exhausted_resources.append(quota_resource)
+                if exhausted_resources:
+                    return _json({"error": "Warehouse storage paused because a Cloudflare daily budget reached 85%.",
+                                  "resources": exhausted_resources}, 429)
                 if not storage_decision["allowed"]:
                     return _json({
                         "error": "Warehouse storage is paused at 85% to protect scheduled publishing and clean-up.",
@@ -2128,17 +2137,6 @@ class Default(WorkerEntrypoint):
             ai = getattr(self.env, "AI", None)
             if ai is None:
                 return _json({"error": "Workers AI binding is not configured. Enable the AI binding and redeploy."}, 503)
-            now_for_quota = int(time.time())
-            try:
-                reserved, ai_units, ai_budget = await _reserve_ai_inference_units(db, self.env, now_for_quota)
-            except Exception as quota_exc:
-                return _json({"error": "AI check paused because the daily quota counter is unavailable. Apply migration 0016_quota_guard.sql before retrying."}, 503)
-            if not reserved:
-                ai_percent = round((ai_units / max(1, ai_budget)) * 100, 2)
-                return _json({
-                    "error": "Daily AI safeguard reached 85%; new comedy checks are paused until the UTC quota reset.",
-                    "quota": {"used_units": ai_units, "limit_units": ai_budget, "percent": ai_percent, "level": "pause_nonessential"}
-                }, 429)
             item_id = 0
             asset_id = 0
             try:
@@ -2159,6 +2157,22 @@ class Default(WorkerEntrypoint):
                         return _json({"error": "Warehouse asset does not match this review item."}, 404)
                     if asset["status"] in ("uploaded",):
                         return _json({"error": "Published assets cannot be reclassified by this tool."}, 409)
+                analytics_resources, _analytics_errors = await _cloudflare_analytics_resources(self.env)
+                for quota_resource in analytics_resources:
+                    quota_check = operation_decision(quota_resource.get("percent"), "comedy_ai", telemetry_available=True)
+                    if not quota_check["allowed"]:
+                        return _json({"error": quota_check["reason"], "quota": quota_resource}, 429)
+                now_for_quota = int(time.time())
+                try:
+                    reserved, ai_units, ai_budget = await _reserve_ai_inference_units(db, self.env, now_for_quota)
+                except Exception:
+                    return _json({"error": "AI check paused because the daily quota counter is unavailable. Apply migration 0016_quota_guard.sql before retrying."}, 503)
+                if not reserved:
+                    ai_percent = round((ai_units / max(1, ai_budget)) * 100, 2)
+                    return _json({
+                        "error": "Daily AI safeguard reached 85%; new comedy checks are paused until the UTC quota reset.",
+                        "quota": {"used_units": ai_units, "limit_units": ai_budget, "percent": ai_percent, "level": "pause_nonessential"}
+                    }, 429)
                 prompt = (
                     "You are REELBOT's strict video-content classifier and comedy quality gate. The image is an "
                     "ordered 4-column by 2-row contact sheet of EIGHT frames sampled across one short video from "
@@ -2285,6 +2299,11 @@ class Default(WorkerEntrypoint):
             supplied = supplied[7:] if supplied.startswith("Bearer ") else ""
             if not expected or not hmac.compare_digest(supplied, expected):
                 return _json({"error": "Invalid production agent token."}, 401)
+            analytics_resources, _analytics_errors = await _cloudflare_analytics_resources(self.env)
+            for quota_resource in analytics_resources:
+                check = operation_decision(quota_resource.get("percent"), "warehouse_fill", telemetry_available=True)
+                if not check["allowed"]:
+                    return _json({"error": check["reason"], "quota": quota_resource}, 429)
             try:
                 # Auto-admit pending candidates with a recognised reuse-permitting licence,
                 # a funny category, direct media URL and source duration under 60 seconds.
