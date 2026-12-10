@@ -123,7 +123,9 @@ jobs:
         env:
           REELBOT_KV_NAMESPACE_ID: ${{ secrets.REELBOT_KV_NAMESPACE_ID }}
       - name: Apply daily quota-guard counter schema
-        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.modified, 'migrations/0016_quota_guard.sql') || contains(github.event.head_commit.added, 'migrations/0016_quota_guard.sql')
+        # This migration is idempotent, so apply it on every deployment.
+        # Push-event path payloads differ for squash merges; do not let a
+        # missing added/modified file list leave the deployed Worker uninitialized.
         run: npx --yes wrangler@4 d1 execute reelbot-ai-db --remote --file=migrations/0016_quota_guard.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
