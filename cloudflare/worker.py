@@ -208,7 +208,7 @@ async def _cloudflare_r2_usage(env):
 
 async def _reserve_ai_inference_units(db, env, now):
     """Atomically reserve worst-case inference units before a vision check."""
-    budget = max(10, _quota_limit(env, "REELBOT_AI_DAILY_INFERENCE_BUDGET", 100))
+    budget = max(10, _quota_limit(env, "REELBOT_AI_DAILY_INFERENCE_BUDGET", 250))
     reserve = 2  # one initial inference plus at most one JSON-format retry
     safe_ceiling = max(0, int(budget * 0.85) - 1)
     day = datetime.fromtimestamp(now, tz=dt_timezone.utc).date().isoformat()
@@ -3490,7 +3490,7 @@ class Default(WorkerEntrypoint):
                 except Exception:
                     warehouse_used = None
                     analytics_errors.append("Warehouse metadata storage total is unavailable.")
-                ai_budget = max(10, _quota_limit(self.env, "REELBOT_AI_DAILY_INFERENCE_BUDGET", 100))
+                ai_budget = max(10, _quota_limit(self.env, "REELBOT_AI_DAILY_INFERENCE_BUDGET", 250))
                 real_ai_metric = any(item.get("name") == "Workers AI Neurons" for item in resources)
                 day = datetime.now(dt_timezone.utc).date().isoformat()
                 try:
