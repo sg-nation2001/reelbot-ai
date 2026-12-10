@@ -118,6 +118,9 @@ def operation_decision(
                 "reason": "Owner control and quota inspection remain available."}
 
     level = quota_level(percent)
+    if percent is None and not telemetry_available:
+        return {"allowed": False, "level": "unknown", "uses_reserve": False,
+                "reason": "Quota telemetry is unavailable; resource-consuming work is paused rather than running blind."}
     if percent is not None and percent >= HARD_STOP_PERCENT:
         return {"allowed": False, "level": level, "uses_reserve": False,
                 "reason": "The configured resource budget is exhausted; resource-consuming work is blocked."}
@@ -128,9 +131,6 @@ def operation_decision(
                 "reason": "Essential scheduled publishing and recovery retain the protected reserve."}
 
     if operation in NONESSENTIAL_OPERATIONS:
-        if percent is None and not telemetry_available:
-            return {"allowed": False, "level": "unknown", "uses_reserve": False,
-                    "reason": "Quota telemetry is unavailable; nonessential work is paused rather than running blind."}
         if percent is not None and percent >= PAUSE_NONESSENTIAL_PERCENT:
             return {"allowed": False, "level": level, "uses_reserve": False,
                     "reason": "Nonessential work is paused at 85% to protect scheduled publishing."}
