@@ -79,7 +79,7 @@ The Automation Control Center includes the REELBOT quota guard. Its default safe
 - **95%:** emergency pause for nonessential work; scheduled YouTube publishing and recovery may use the protected final 15%.
 - **100%:** stop resource-consuming operations and new publishing claims until the daily quota resets.
 
-The guard reads Worker requests, D1 rows/storage and Workers AI Neurons from Cloudflare GraphQL Analytics when configured. It reads R2 account storage through the existing R2 metrics API. Analytics may be delayed or sampled; missing telemetry is shown as unavailable, never as zero. The AI check also has a conservative internal fallback budget: each check reserves two inference-call units to cover the initial vision request and one possible malformed-JSON retry. The fallback is not a Neurons measurement; the real Neurons metric is displayed separately when available.
+The guard reads Worker requests, D1 rows/storage and Workers AI Neurons from Cloudflare GraphQL Analytics when configured. It reads R2 account storage through the existing R2 metrics API. Analytics may be delayed or sampled; missing telemetry is shown as unavailable, never as zero. The AI check also has a conservative internal fallback budget of 250 units/day: each check reserves two inference-call units to cover the initial vision request and one possible malformed-JSON retry. This allows roughly 100 verified candidates in a UTC day before the 85% pause. The fallback is not a Neurons measurement; the real Neurons metric is displayed separately when available.
 
 ### One-time setup for account-wide metrics
 
