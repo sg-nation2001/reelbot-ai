@@ -70,3 +70,10 @@ def test_free_plan_d1_database_storage_guard_uses_500_mb():
     from cloudflare.quota_guard import FREE_PLAN_LIMITS
 
     assert FREE_PLAN_LIMITS["d1_storage_bytes"] == 500 * 1024**2
+
+
+def test_missing_quota_telemetry_blocks_nonessential_jobs_and_publishing():
+    for operation in ("discovery", "comedy_ai", "warehouse_fill", "warehouse_store", "scheduled_publish"):
+        decision = operation_decision(None, operation, telemetry_available=False)
+        assert decision["allowed"] is False
+        assert decision["level"] == "unknown"
