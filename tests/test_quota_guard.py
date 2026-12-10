@@ -64,3 +64,9 @@ def test_unknown_telemetry_fails_closed_for_nonessential_work():
 def test_account_usage_at_100_blocks_all_resource_consumption():
     for operation in ("discovery", "comedy_ai", "warehouse_fill", "warehouse_store", "scheduled_publish"):
         assert operation_decision(100, operation)["allowed"] is False
+
+
+def test_free_plan_d1_database_storage_guard_uses_500_mb():
+    from cloudflare.quota_guard import FREE_PLAN_LIMITS
+
+    assert FREE_PLAN_LIMITS["d1_storage_bytes"] == 500 * 1024**2
