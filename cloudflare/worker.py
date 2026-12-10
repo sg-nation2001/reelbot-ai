@@ -71,7 +71,6 @@ async def _cloudflare_analytics_resources(env):
         return _unknown_cloudflare_analytics_resources(env, "Unavailable: CLOUDFLARE_ANALYTICS_TOKEN not configured"), ["CLOUDFLARE_ANALYTICS_TOKEN is not configured (Account Analytics Read)."]
     account_id = str(getattr(env, "CLOUDFLARE_ACCOUNT_ID", "") or "90933de645dd4cd801611c7d5c58f52e").strip()
     database_id = str(getattr(env, "REELBOT_D1_DATABASE_ID", "") or "5ef32a03-3436-4948-bb54-6a1319a23d19").strip()
-    script_name = str(getattr(env, "REELBOT_WORKER_SCRIPT_NAME", "") or "reelbot-ai").strip()
     today = datetime.now(dt_timezone.utc).date().isoformat()
     start = today + "T00:00:00Z"
     end = today + "T23:59:59Z"
@@ -79,12 +78,12 @@ async def _cloudflare_analytics_resources(env):
     # the script and D1 database filters narrow to avoid noisy account totals.
     query = (
         '{ viewer { accounts(filter: { accountTag: ' + json.dumps(account_id) + ' }) { '
-        'worker: workersInvocationsAdaptive(limit: 1000, filter: { scriptName: '
-        + json.dumps(script_name) + ', datetime_geq: ' + json.dumps(start)
-        + ', datetime_leq: ' + json.dumps(end) + ' }) { sum { requests errors subrequests } } '
-        'd1: d1AnalyticsAdaptiveGroups(limit: 10, filter: { databaseId: '
-        + json.dumps(database_id) + ', date_geq: ' + json.dumps(today)
-        + ', date_leq: ' + json.dumps(today) + ' }) { sum { rowsRead rowsWritten } } '
+        'worker: workersInvocationsAdaptive(limit: 10000, filter: { datetime_geq: '
+        + json.dumps(start) + ', datetime_leq: ' + json.dumps(end)
+        + ' }) { sum { requests errors subrequests } } '
+        'd1: d1AnalyticsAdaptiveGroups(limit: 10000, filter: { date_geq: '
+        + json.dumps(today) + ', date_leq: ' + json.dumps(today)
+        + ' }) { sum { rowsRead rowsWritten } } '
         'd1_storage: d1StorageAdaptiveGroups(limit: 1, filter: { databaseId: '
         + json.dumps(database_id) + ' }, orderBy: [datetime_DESC]) { max { databaseSizeBytes } } '
         'ai: aiInferenceAdaptiveGroups(limit: 10000, filter: { date_geq: '
