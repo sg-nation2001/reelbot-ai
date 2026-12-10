@@ -90,7 +90,7 @@ The guard reads Worker requests, D1 rows/storage and Workers AI Neurons from Clo
 
 If the account uses a paid plan or other workloads share the account, adjust the Worker environment variables to match the account's actual budgets: `REELBOT_WORKER_DAILY_REQUEST_LIMIT`, `REELBOT_D1_DAILY_ROWS_READ_LIMIT`, `REELBOT_D1_DAILY_ROWS_WRITTEN_LIMIT`, `REELBOT_D1_STORAGE_BUDGET_BYTES`, `REELBOT_R2_STORAGE_BUDGET_BYTES`, `REELBOT_WAREHOUSE_STORAGE_BUDGET_BYTES`, `REELBOT_AI_DAILY_NEURON_LIMIT` and `REELBOT_AI_DAILY_INFERENCE_BUDGET`. Defaults are conservative Free-plan guard values, not a live account-plan detector.
 
-The default presets use 100,000 Worker requests/day, 5 million D1 rows read/day, 100,000 D1 rows written/day, 5 GB D1 storage and 10 GB R2 storage allowance as reference limits. The AI inference-call budget remains an independent fallback safeguard alongside the measured daily Neurons metric. Scheduled publishing is deliberately preferred over discovery and warehouse fill when resource headroom becomes low.
+The default presets use 100,000 Worker requests/day, 5 million D1 rows read/day, 100,000 D1 rows written/day, 500 MB maximum storage per Free-plan D1 database (within the account-wide 5 GB included pool), and a 10 GB-month R2 storage allowance as reference limits. The AI inference-call budget remains an independent fallback safeguard alongside the measured daily Neurons metric. Scheduled publishing is deliberately preferred over discovery and warehouse fill when resource headroom becomes low.
 
 ## Live service
 
