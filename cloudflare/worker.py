@@ -2607,6 +2607,11 @@ class Default(WorkerEntrypoint):
                 return _json({"error": "Prepared warehouse upload failed: " + str(exc)[:220]}, 500)
 
         if method == "GET" and path == "/api/discover":
+            analytics_resources, _analytics_errors = await _cloudflare_analytics_resources(self.env)
+            for quota_resource in analytics_resources:
+                check = operation_decision(quota_resource.get("percent"), "discovery", telemetry_available=True)
+                if not check["allowed"]:
+                    return _json({"error": check["reason"], "quota": quota_resource}, 429)
             try:
                 query = parse_qs(url.query)
                 category = (query.get("category") or [""])[0]
@@ -3440,7 +3445,7 @@ class Default(WorkerEntrypoint):
                 resources.append(resource_status("R2 account storage", r2_used, r2_limit,
                                                   "bytes (10 GB-month)", "Cloudflare R2 account metrics"))
                 warehouse_limit = _quota_limit(self.env, "REELBOT_WAREHOUSE_STORAGE_BUDGET_BYTES",
-                                               int(r2_limit * 0.85))
+                                               r2_limit)
                 try:
                     warehouse_row = await db.prepare(
                         "SELECT COALESCE(SUM(file_size),0) AS used FROM video_assets WHERE status IN ('stored_only','ready','publishing')"
@@ -3452,7 +3457,7 @@ class Default(WorkerEntrypoint):
                 except Exception:
                     warehouse_used = None
                     analytics_errors.append("Warehouse metadata storage total is unavailable.")
-                ai_budget = _quota_limit(self.env, "REELBOT_AI_DAILY_INFERENCE_BUDGET", 100)
+                ai_budget = max(10, _quota_limit(self.env, "REELBOT_AI_DAILY_INFERENCE_BUDGET", 100))
                 day = datetime.now(dt_timezone.utc).date().isoformat()
                 try:
                     ai_row = await db.prepare(
