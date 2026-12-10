@@ -3652,7 +3652,8 @@ class Default(WorkerEntrypoint):
                     """SELECT id, title, category, file_size, status, created_at,
                               youtube_video_id, published_at, last_error
                        FROM video_assets
-                       WHERE status IN ('stored_only','ready','publishing')
+                       WHERE status IN ('stored_only','ready','publishing','failed')
+                          OR (status='uploaded' AND COALESCE(last_error,'') != 'r2_deleted')
                        ORDER BY created_at DESC LIMIT 20"""
                 ).all()
                 stored_count_row = await db.prepare("SELECT COUNT(*) AS n FROM video_assets WHERE status IN ('stored_only','ready','publishing','failed') OR (status='uploaded' AND COALESCE(last_error,'') != 'r2_deleted')").first()
