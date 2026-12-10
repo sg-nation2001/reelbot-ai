@@ -52,3 +52,15 @@ def test_resource_snapshot_keeps_source_and_units():
     assert resource["level"] == "warning"
     assert resource["source"] == "Cloudflare Analytics"
     assert summarize_resources([resource])["level"] == "warning"
+
+
+
+def test_unknown_telemetry_fails_closed_for_nonessential_work():
+    result = operation_decision(None, "discovery", telemetry_available=False)
+    assert result["allowed"] is False
+    assert result["level"] == "unknown"
+
+
+def test_account_usage_at_100_blocks_all_resource_consumption():
+    for operation in ("discovery", "comedy_ai", "warehouse_fill", "warehouse_store", "scheduled_publish"):
+        assert operation_decision(100, operation)["allowed"] is False
