@@ -66,7 +66,7 @@ def _unknown_cloudflare_analytics_resources(env, source):
 
 async def _cloudflare_analytics_resources(env):
     """Read account-level Workers and D1 usage; missing telemetry stays unknown."""
-    token = str(getattr(env, "CLOUDFLARE_ANALYTICS_TOKEN", "") or "").strip()
+    token = str(getattr(env, "CLOUDFLARE_ANALYTICS_TOKEN", "") or getattr(env, "CLOUDFLARE_API_TOKEN", "") or "").strip()
     if not token:
         return _unknown_cloudflare_analytics_resources(env, "Unavailable: CLOUDFLARE_ANALYTICS_TOKEN not configured"), ["CLOUDFLARE_ANALYTICS_TOKEN is not configured (Account Analytics Read)."]
     account_id = str(getattr(env, "CLOUDFLARE_ACCOUNT_ID", "") or "90933de645dd4cd801611c7d5c58f52e").strip()
@@ -3536,7 +3536,7 @@ class Default(WorkerEntrypoint):
                     "r2_objects": r2_objects,
                     "r2_used_bytes": r2_used,
                     "r2_limit_bytes": r2_limit,
-                    "analytics_configured": bool(str(getattr(self.env, "CLOUDFLARE_ANALYTICS_TOKEN", "") or "").strip()),
+                    "analytics_configured": bool(str(getattr(self.env, "CLOUDFLARE_ANALYTICS_TOKEN", "") or getattr(self.env, "CLOUDFLARE_API_TOKEN", "") or "").strip()),
                     "workers_ai_neurons_available": real_ai_metric,
                     "r2_metrics_configured": bool(str(getattr(self.env, "CLOUDFLARE_API_TOKEN", "") or "").strip()),
                     "analytics_errors": analytics_errors + ([r2_error] if r2_error else []),
