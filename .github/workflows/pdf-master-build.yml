@@ -11,13 +11,6 @@ on:
           - preview
           - production
         default: preview
-  push:
-    branches:
-      - main
-    paths:
-      - 'pdf-master/**'
-      - '.github/workflows/pdf-master-build.yml'
-
 permissions:
   contents: read
 
