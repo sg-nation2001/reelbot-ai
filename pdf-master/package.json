@@ -28,7 +28,8 @@
     "react": "19.1.0",
     "react-native": "0.81.5",
     "react-native-blob-util": "0.21.2",
-    "react-native-pdf": "7.0.4"
+    "react-native-pdf": "7.0.4",
+    "@nutrient-sdk/react-native": "4.5.1"
   },
   "devDependencies": {
     "@types/react": "~19.1.10",
