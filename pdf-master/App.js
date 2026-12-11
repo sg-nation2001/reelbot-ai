@@ -97,6 +97,7 @@ export default function App() {
   const [textEditMode, setTextEditMode] = useState(false);
   const [textPageData, setTextPageData] = useState(null);
   const [selectedTextBlock, setSelectedTextBlock] = useState(null);
+  const [inlineEditorLayout, setInlineEditorLayout] = useState(null);
   const [pdfCanvasSize, setPdfCanvasSize] = useState({ width: SCREEN_W - 24, height: 420 });
   const [activeTool, setActiveTool] = useState(null);
   const [values, setValues] = useState({});
@@ -315,7 +316,7 @@ export default function App() {
             fontSize: Number(values.fontSize), fontFamily: values.fontFamily, bold: values.bold, italic: values.italic, color: values.color
           });
           name = String(values.text || '').trim() ? 'Existing Text Edited' : 'Text Removed';
-          setTextEditMode(false); setSelectedTextBlock(null); break;
+          setTextEditMode(false); setSelectedTextBlock(null); setInlineEditorLayout(null); break;
         case 'findReplace':
           output = await replaceAllPdfText(currentDoc.uri, values.searchText, values.replacementText, {
             fontSize: Number(values.fontSize), fontFamily: values.fontFamily, bold: values.bold, italic: values.italic, color: values.color
@@ -432,13 +433,17 @@ export default function App() {
           .sort((a, b) => a.distance - b.distance)[0]?.item;
       if (!hit) { Alert.alert('No text at this point', 'Tap directly on a visible text line.'); return; }
       setSelectedTextBlock({ ...hit, pageNumber: page, pageWidth: data.pageWidth, pageHeight: data.pageHeight });
+      const pageScale = Math.min(pdfCanvasSize.width / data.pageWidth, pdfCanvasSize.height / data.pageHeight);
+      const pageW = data.pageWidth * pageScale;
+      const pageH = data.pageHeight * pageScale;
+      setInlineEditorLayout({ left: (pdfCanvasSize.width - pageW) / 2 + hit.x * pageScale, top: (pdfCanvasSize.height - pageH) / 2 + hit.y * pageScale, width: Math.max(48, hit.width * pageScale), height: Math.max(28, Math.max(hit.height, hit.fontSize || 12) * pageScale), fontSize: Math.max(8, (hit.fontSize || 12) * pageScale) });
       setValues(old => ({ ...old, page: String(page), text: hit.text,
         x: String(hit.x / data.pageWidth * 100), y: String(hit.y / data.pageHeight * 100),
         width: String(hit.width / data.pageWidth * 100), height: String(Math.max(hit.height, hit.fontSize || 12) / data.pageHeight * 100),
         fontSize: String(Math.max(5, Math.round(hit.fontSize || 12))),
         fontFamily: /times/i.test(hit.fontName || '') ? 'TimesRoman' : /courier/i.test(hit.fontName || '') ? 'Courier' : 'Helvetica', bold: !!hit.bold, italic: !!hit.italic, color: '#202633'
       }));
-      setActiveTool('existingText');
+      setActiveTool(null);
     } catch (error) { Alert.alert('Could not select text', error?.message || 'Try selecting another text line.'); }
   };
 
@@ -679,6 +684,16 @@ export default function App() {
             onPressLink={(url) => Alert.alert('PDF link', url)}
           />
         ) : null}
+        {textEditMode && selectedTextBlock && inlineEditorLayout ? (
+          <View style={[styles.inlineTextEditor, { left: inlineEditorLayout.left, top: inlineEditorLayout.top, width: Math.max(inlineEditorLayout.width, 90), minHeight: inlineEditorLayout.height }]}>
+            <TextInput value={String(values.text ?? '')} onChangeText={value => updateValue('text', value)} autoFocus selectTextOnFocus multiline={false} returnKeyType="done" onSubmitEditing={applyTool}
+              style={[styles.inlineTextInput, { fontSize: Math.min(30, Math.max(8, inlineEditorLayout.fontSize)), fontWeight: values.bold ? '700' : '400', fontStyle: values.italic ? 'italic' : 'normal', color: values.color || '#202633' }]} />
+            <View style={styles.inlineEditorActions}>
+              <Pressable onPress={() => { setSelectedTextBlock(null); setInlineEditorLayout(null); }} style={styles.inlineCancel}><Text style={styles.inlineActionText}>Cancel</Text></Pressable>
+              <Pressable onPress={applyTool} style={styles.inlineApply}><Ionicons name="checkmark" size={16} color="#FFFFFF" /><Text style={styles.inlineApplyText}>Apply</Text></Pressable>
+            </View>
+          </View>
+        ) : null}
         {pdfError ? <View style={styles.viewerError}><Ionicons name="alert-circle-outline" size={28} color={C.red} /><Text style={styles.viewerErrorTitle}>Unable to render this PDF</Text><Text style={styles.viewerErrorText}>{pdfError}</Text><Text style={styles.viewerErrorText}>The file may be damaged, encrypted or unsupported.</Text></View> : null}
       </View>
       <View style={styles.editToolbar}>
@@ -741,7 +756,7 @@ export default function App() {
         </>
       )}
 
-      <Modal visible={!!activeTool} transparent animationType="slide" onRequestClose={() => setActiveTool(null)}>
+      <Modal visible={!!activeTool && activeTool !== "existingText"} transparent animationType="slide" onRequestClose={() => setActiveTool(null)}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
             <View style={styles.modalHandle} />
@@ -828,6 +843,13 @@ function createStyles(C) {
   viewerSub: { color: C.muted, fontSize: 9, marginTop: 3 },
   pdfCanvas: { flex: 1, marginHorizontal: 8, marginTop: 8, marginBottom: 7, borderRadius: 15, overflow: 'hidden', backgroundColor: C.pdfStage, minHeight: 230 },
   pdf: { flex: 1, width: SCREEN_W - 16, backgroundColor: C.pdfStage },
+  inlineTextEditor: { position: 'absolute', zIndex: 20, elevation: 20, backgroundColor: 'rgba(255,255,255,0.98)', borderWidth: 1.5, borderColor: '#E9783D', borderRadius: 4, paddingHorizontal: 2, paddingVertical: 1, minWidth: 80 },
+  inlineTextInput: { minHeight: 25, padding: 0, margin: 0, includeFontPadding: false, textAlignVertical: 'center' },
+  inlineEditorActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 5, paddingTop: 3 },
+  inlineCancel: { paddingHorizontal: 7, paddingVertical: 4, borderRadius: 5, backgroundColor: '#E9EDF2' },
+  inlineActionText: { color: '#202633', fontSize: 10, fontWeight: '700' },
+  inlineApply: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 5, backgroundColor: '#E94F5D' },
+  inlineApplyText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
   viewerError: { position: 'absolute', left: 12, right: 12, top: 70, alignItems: 'center', padding: 20, backgroundColor: C.panel, borderRadius: 14 },
   viewerErrorTitle: { color: C.text, fontSize: 14, fontWeight: '800', marginTop: 8 },
   viewerErrorText: { color: C.muted, fontSize: 10, textAlign: 'center', marginTop: 5 },
