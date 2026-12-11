@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, Alert, BackHandler, Dimensions, Image, KeyboardAvoidingView,
   Modal, Platform, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet,
-  Text, TextInput, View
+  NativeModules, Text, TextInput, View
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
@@ -11,17 +11,30 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import Storage from 'expo-sqlite/kv-store';
 import Pdf from 'react-native-pdf';
+import NutrientView from '@nutrient-sdk/react-native';
 import {
   addImageOverlay, addPageNumbers, addWatermark, coverAndReplace, deletePage,
   drawHighlight, drawTextOverlay, fillFormField, imagesToPdf, insertBlankPage,
   listFormFields, mergePdfs, reorderPages, rotatePdf, splitPdf
 } from './src/pdfTools';
 
-const C = {
+const LIGHT_THEME = {
+  bg: '#F6F7F9', panel: '#FFFFFF', card: '#FFFFFF', card2: '#F1F3F6',
+  line: '#E3E7ED', text: '#202633', muted: '#657184', faint: '#8993A2',
+  red: '#E94F5D', orange: '#E9783D', green: '#169B78', blue: '#347FC6', yellow: '#C18A19',
+  hero: '#FFFFFF', proBg: '#FFF0E7', badgeBg: '#FDECEF', pdfStage: '#E9EDF2',
+  overlay: 'rgba(255,255,255,0.86)'
+};
+const DARK_THEME = {
   bg: '#0B0D12', panel: '#141923', card: '#191F2B', card2: '#202837',
   line: '#293244', text: '#F5F7FB', muted: '#9AA5B6', faint: '#687386',
-  red: '#FA4D58', orange: '#FF8B52', green: '#43D6A0', blue: '#55B7F4', yellow: '#F7CA58'
+  red: '#FA4D58', orange: '#FF8B52', green: '#43D6A0', blue: '#55B7F4', yellow: '#F7CA58',
+  hero: '#191B27', proBg: '#3A2B21', badgeBg: '#3B2029', pdfStage: '#343A45',
+  overlay: 'rgba(3,5,9,0.76)'
 };
+const THEME_KEY = 'sg-pdf-editor-theme-v1';
+const NUTRIENT_LICENSE_KEY = process.env.EXPO_PUBLIC_NUTRIENT_LICENSE_KEY || '';
+const NUTRIENT_CONTENT_EDITOR_ENABLED = process.env.EXPO_PUBLIC_NUTRIENT_CONTENT_EDITOR_ENABLED === 'true';
 const HISTORY_KEY = 'sg-pdf-editor-history-v2';
 const ROOT = FileSystem.documentDirectory + 'SGPDF/';
 const SCREEN_W = Dimensions.get('window').width;
@@ -53,7 +66,7 @@ function prettySize(bytes) {
 function cleanTitle(name) {
   return (name || 'Document.pdf').replace(/\.pdf$/i, '');
 }
-function ActionButton({ title, icon, onPress, secondary = false }) {
+function ActionButton({ title, icon, onPress, secondary = false, styles, C }) {
   return (
     <Pressable onPress={onPress} style={[styles.actionButton, secondary && styles.secondaryButton]}>
       {icon ? <Ionicons name={icon} size={18} color={secondary ? C.text : '#FFFFFF'} /> : null}
@@ -61,7 +74,7 @@ function ActionButton({ title, icon, onPress, secondary = false }) {
     </Pressable>
   );
 }
-function SmallTool({ item, onPress }) {
+function SmallTool({ item, onPress, styles }) {
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [styles.toolCard, pressed && { opacity: 0.7 }]}>
       <View style={[styles.toolIcon, { backgroundColor: item.color + '20' }]}>
@@ -87,11 +100,52 @@ export default function App() {
   const [photoUri, setPhotoUri] = useState(null);
   const [formFields, setFormFields] = useState([]);
   const [query, setQuery] = useState('');
+  const [theme, setTheme] = useState('light');
+  const [themeReady, setThemeReady] = useState(false);
+  const [nutrientReady, setNutrientReady] = useState(!NUTRIENT_LICENSE_KEY);
+  const pdfEngineRef = useRef(null);
+  const C = theme === 'light' ? LIGHT_THEME : DARK_THEME;
+  const styles = useMemo(() => createStyles(C), [theme]);
+  const nativeTextEditingEnabled = Boolean(
+    NUTRIENT_LICENSE_KEY && NUTRIENT_CONTENT_EDITOR_ENABLED && nutrientReady
+  );
 
   const updateValue = (key, value) => setValues(old => ({ ...old, [key]: value }));
 
   const persistRecent = useCallback(async (items) => {
     try { await Storage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 60))); } catch (e) {}
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const savedTheme = await Storage.getItem(THEME_KEY);
+        if (alive && (savedTheme === 'light' || savedTheme === 'dark')) setTheme(savedTheme);
+      } catch (e) {}
+      if (alive) setThemeReady(true);
+    })();
+    return () => { alive = false; };
+  }, []);
+
+  useEffect(() => {
+    if (themeReady) Storage.setItem(THEME_KEY, theme).catch(() => {});
+  }, [theme, themeReady]);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      if (!NUTRIENT_LICENSE_KEY) return;
+      try {
+        const module = NativeModules.Nutrient;
+        if (!module?.setLicenseKey) throw new Error('Nutrient native module is unavailable.');
+        await Promise.resolve(module.setLicenseKey(NUTRIENT_LICENSE_KEY));
+        if (alive) setNutrientReady(true);
+      } catch (e) {
+        if (alive) setNutrientReady(false);
+      }
+    })();
+    return () => { alive = false; };
   }, []);
 
   useEffect(() => {
@@ -346,6 +400,24 @@ export default function App() {
     else Alert.alert('Sharing unavailable', 'Your device does not support sharing.');
   };
 
+  const enterExistingTextEdit = () => {
+    if (!nativeTextEditingEnabled) {
+      Alert.alert(
+        'Direct text editing not enabled',
+        'This needs a Nutrient Content Editor licence and native engine configuration. The current viewer cannot edit existing PDF text objects.'
+      );
+      return;
+    }
+    const editor = pdfEngineRef.current;
+    if (!editor || typeof editor.enterContentEditingMode !== 'function') {
+      Alert.alert('Text editor unavailable', 'The native PDF editor is not ready on this installation.');
+      return;
+    }
+    editor.enterContentEditingMode();
+  };
+
+  const toggleTheme = () => setTheme(current => current === 'light' ? 'dark' : 'light');
+
   const openRecent = async (doc) => {
     const info = await FileSystem.getInfoAsync(doc.uri);
     if (!info.exists) {
@@ -461,7 +533,7 @@ export default function App() {
         </View>
         <Text style={styles.heroTitle}>Your PDFs.{"\n"}Fully in control.</Text>
         <Text style={styles.heroBody}>A clean workspace for reading, editing, arranging and sharing your documents.</Text>
-        <ActionButton title="Open a PDF" icon="folder-open-outline" onPress={chooseAndOpen} />
+        <ActionButton styles={styles} C={C} title="Open a PDF" icon="folder-open-outline" onPress={chooseAndOpen} />
         <Pressable onPress={() => openTool('images')} style={styles.heroSecondary}>
           <Ionicons name="images-outline" size={18} color={C.text} />
           <Text style={styles.heroSecondaryText}>Create PDF from photos</Text>
@@ -479,7 +551,7 @@ export default function App() {
         {query ? <Pressable onPress={() => setQuery('')}><Ionicons name="close-circle" size={18} color={C.muted} /></Pressable> : null}
       </View>
       <View style={styles.toolsGrid}>
-        {filteredTools.filter(item => item.id !== 'edit').map(item => <SmallTool key={item.id} item={item} onPress={() => openTool(item.id)} />)}
+        {filteredTools.filter(item => item.id !== 'edit').map(item => <SmallTool styles={styles} key={item.id} item={item} onPress={() => openTool(item.id)} />)}
       </View>
       <View style={styles.sectionHeader}>
         <View><Text style={styles.sectionTitle}>Recent documents</Text><Text style={styles.sectionSub}>Your history stays on this device</Text></View>
@@ -526,11 +598,20 @@ export default function App() {
           <Text numberOfLines={1} style={styles.viewerTitle}>{currentDoc?.title || 'PDF document'}</Text>
           <Text style={styles.viewerSub}>{pageCount ? 'Page ' + pageNo + ' of ' + pageCount : 'PDF viewer'}</Text>
         </View>
+        <Pressable style={styles.headerIcon} onPress={toggleTheme} accessibilityLabel="Toggle light and dark theme"><Ionicons name={theme === 'light' ? 'moon-outline' : 'sunny-outline'} size={20} color={C.text} /></Pressable>
         <Pressable style={styles.headerIcon} onPress={shareCurrent}><Ionicons name="share-social-outline" size={21} color={C.text} /></Pressable>
         <Pressable style={styles.headerIcon} onPress={exportCurrent}><Ionicons name="download-outline" size={22} color={C.text} /></Pressable>
       </View>
       <View style={styles.pdfCanvas}>
-        {currentDoc ? (
+        {currentDoc ? (nativeTextEditingEnabled ? (
+          <NutrientView
+            key={currentDoc.uri}
+            ref={pdfEngineRef}
+            document={currentDoc.uri}
+            fragmentTag="SGPDFEditor"
+            style={styles.pdf}
+          />
+        ) : (
           <Pdf
             key={currentDoc.uri}
             source={{ uri: currentDoc.uri, cache: false }}
@@ -547,15 +628,30 @@ export default function App() {
             onError={(error) => setPdfError(error?.message || 'This PDF could not be rendered.')}
             onPressLink={(url) => Alert.alert('PDF link', url)}
           />
-        ) : null}
+        )) : null}
         {pdfError ? <View style={styles.viewerError}><Ionicons name="alert-circle-outline" size={28} color={C.red} /><Text style={styles.viewerErrorTitle}>Unable to render this PDF</Text><Text style={styles.viewerErrorText}>{pdfError}</Text><Text style={styles.viewerErrorText}>The file may be damaged, encrypted or unsupported.</Text></View> : null}
       </View>
       <View style={styles.editToolbar}>
         <View style={styles.editToolbarTop}>
-          <Text style={styles.toolbarTitle}>Quick edit</Text>
+          <View>
+            <Text style={styles.toolbarTitle}>Quick edit</Text>
+            <Text style={styles.toolbarHint}>
+              {nativeTextEditingEnabled
+                ? 'Tap Edit text, then double-tap a text block. Keep its original styling.'
+                : 'Existing text editing requires the licensed native editor.'}
+            </Text>
+          </View>
           <Text style={styles.toolbarPage}>{pageCount ? 'PAGE ' + pageNo + ' / ' + pageCount : ''}</Text>
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolbarScroll}>
+          <Pressable
+            onPress={enterExistingTextEdit}
+            style={[styles.toolbarItem, !nativeTextEditingEnabled && styles.toolbarItemUnavailable]}
+            accessibilityLabel="Edit existing PDF text"
+          >
+            <Ionicons name="text-outline" size={20} color={nativeTextEditingEnabled ? C.blue : C.faint} />
+            <Text style={styles.toolbarItemText}>Edit text</Text>
+          </Pressable>
           {['text','cover','image','highlight','sign','forms','rotate','split','reorder','delete','watermark','numbers'].map(id => {
             const item = TOOLS.find(t => t.id === id);
             return <Pressable key={id} onPress={() => openTool(id)} style={styles.toolbarItem}>
@@ -565,8 +661,8 @@ export default function App() {
           })}
         </ScrollView>
         <View style={styles.editorBottom}>
-          <ActionButton title="All tools" icon="grid-outline" secondary onPress={() => setScreen('home')} />
-          <ActionButton title="Save to device" icon="download-outline" onPress={exportCurrent} />
+          <ActionButton styles={styles} C={C} title="All tools" icon="grid-outline" secondary onPress={() => setScreen('home')} />
+          <ActionButton styles={styles} C={C} title="Save to device" icon="download-outline" onPress={exportCurrent} />
         </View>
       </View>
     </View>
@@ -574,7 +670,7 @@ export default function App() {
 
   return (
     <SafeAreaView style={styles.safe}>
-      <StatusBar barStyle="light-content" backgroundColor={C.bg} />
+      <StatusBar barStyle={theme === 'light' ? 'dark-content' : 'light-content'} backgroundColor={C.bg} />
       {screen === 'viewer' ? renderViewer() : (
         <>
           <View style={styles.topHeader}>
@@ -582,7 +678,7 @@ export default function App() {
               <Image source={require('./assets/sg-pdf-editor-icon.png')} style={styles.topLogo} />
               <View><Text style={styles.topBrandName}>SG PDF Editor</Text><Text style={styles.topBrandLine}>DOCUMENT WORKSPACE</Text></View>
             </View>
-            <Pressable style={styles.headerIcon} onPress={() => Alert.alert('SG PDF Editor', 'Your PDF workspace. Files are stored locally on your device.')}><Ionicons name="settings-outline" size={21} color={C.muted} /></Pressable>
+            <Pressable style={styles.headerIcon} onPress={toggleTheme} accessibilityLabel="Toggle light and dark theme"><Ionicons name={theme === 'light' ? 'moon-outline' : 'sunny-outline'} size={21} color={C.muted} /></Pressable>
           </View>
           {screen === 'recent' ? renderRecent() : renderHome()}
           <View style={styles.bottomNav}>
@@ -608,8 +704,8 @@ export default function App() {
               {renderToolFields()}
             </ScrollView>
             <View style={styles.modalActions}>
-              <ActionButton title="Cancel" secondary onPress={() => setActiveTool(null)} />
-              <ActionButton title="Apply changes" icon="checkmark" onPress={applyTool} />
+              <ActionButton styles={styles} C={C} title="Cancel" secondary onPress={() => setActiveTool(null)} />
+              <ActionButton styles={styles} C={C} title="Apply changes" icon="checkmark" onPress={applyTool} />
             </View>
           </View>
         </KeyboardAvoidingView>
@@ -624,7 +720,8 @@ export default function App() {
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(C) {
+  return StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
   topHeader: { height: 66, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: C.line },
   topBrand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -633,12 +730,12 @@ const styles = StyleSheet.create({
   topBrandLine: { color: C.faint, fontSize: 8, fontWeight: '800', letterSpacing: 1.25, marginTop: 2 },
   headerIcon: { width: 40, height: 40, borderRadius: 13, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
   homeContent: { paddingHorizontal: 17, paddingTop: 17, paddingBottom: 28 },
-  hero: { padding: 18, borderRadius: 23, backgroundColor: '#191B27', borderWidth: 1, borderColor: '#343044', marginBottom: 25, overflow: 'hidden' },
+  hero: { padding: 18, borderRadius: 23, backgroundColor: C.hero, borderWidth: 1, borderColor: C.line, marginBottom: 25, overflow: 'hidden' },
   heroTop: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 18 },
   logo: { width: 48, height: 48, borderRadius: 14 },
   brand: { color: C.text, fontSize: 17, fontWeight: '900' },
   brandSub: { color: C.muted, fontSize: 8, letterSpacing: 1, fontWeight: '800', marginTop: 4 },
-  proPill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20, backgroundColor: '#3A2B21' },
+  proPill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20, backgroundColor: C.proBg },
   proPillText: { color: C.orange, fontWeight: '900', fontSize: 9, letterSpacing: 0.6 },
   heroTitle: { color: C.text, fontSize: 31, lineHeight: 35, fontWeight: '900', letterSpacing: -1.1 },
   heroBody: { color: C.muted, fontSize: 12, lineHeight: 18, marginTop: 9, marginBottom: 17, maxWidth: 275 },
@@ -661,7 +758,7 @@ const styles = StyleSheet.create({
   toolDetail: { color: C.faint, fontSize: 8, lineHeight: 11, marginTop: 4 },
   recentCard: { minHeight: 62, backgroundColor: C.panel, borderWidth: 1, borderColor: C.line, borderRadius: 14, paddingHorizontal: 11, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
   recentOpen: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
-  pdfBadge: { width: 38, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#3B2029' },
+  pdfBadge: { width: 38, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: C.badgeBg },
   recentTitle: { color: C.text, fontSize: 11, fontWeight: '800' },
   recentMeta: { color: C.faint, fontSize: 9, marginTop: 4 },
   moreButton: { width: 28, height: 34, alignItems: 'center', justifyContent: 'center' },
@@ -677,14 +774,16 @@ const styles = StyleSheet.create({
   viewerHeader: { minHeight: 61, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: C.line },
   viewerTitle: { color: C.text, fontSize: 12, fontWeight: '800' },
   viewerSub: { color: C.muted, fontSize: 9, marginTop: 3 },
-  pdfCanvas: { flex: 1, marginHorizontal: 8, marginTop: 8, marginBottom: 7, borderRadius: 15, overflow: 'hidden', backgroundColor: '#343A45', minHeight: 230 },
-  pdf: { flex: 1, width: SCREEN_W - 16, backgroundColor: '#343A45' },
+  pdfCanvas: { flex: 1, marginHorizontal: 8, marginTop: 8, marginBottom: 7, borderRadius: 15, overflow: 'hidden', backgroundColor: C.pdfStage, minHeight: 230 },
+  pdf: { flex: 1, width: SCREEN_W - 16, backgroundColor: C.pdfStage },
   viewerError: { position: 'absolute', left: 12, right: 12, top: 70, alignItems: 'center', padding: 20, backgroundColor: C.panel, borderRadius: 14 },
   viewerErrorTitle: { color: C.text, fontSize: 14, fontWeight: '800', marginTop: 8 },
   viewerErrorText: { color: C.muted, fontSize: 10, textAlign: 'center', marginTop: 5 },
   editToolbar: { paddingTop: 9, paddingBottom: 9, backgroundColor: C.panel, borderTopWidth: 1, borderColor: C.line },
   editToolbarTop: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 15, paddingBottom: 7 },
   toolbarTitle: { color: C.text, fontSize: 12, fontWeight: '900' },
+  toolbarHint: { color: C.muted, fontSize: 9, marginTop: 3 },
+  toolbarItemUnavailable: { opacity: 0.62 },
   toolbarPage: { color: C.faint, fontSize: 8, fontWeight: '800' },
   toolbarScroll: { paddingHorizontal: 9, gap: 4 },
   toolbarItem: { width: 66, height: 55, alignItems: 'center', justifyContent: 'center', gap: 5, borderRadius: 10, backgroundColor: C.card },
@@ -704,8 +803,9 @@ const styles = StyleSheet.create({
   formInput: { minHeight: 43, maxHeight: 100, borderWidth: 1, borderColor: C.line, borderRadius: 11, paddingHorizontal: 11, paddingVertical: 9, color: C.text, backgroundColor: C.card, fontSize: 12 },
   twoColumns: { flexDirection: 'row', gap: 10 },
   modalActions: { flexDirection: 'row', gap: 9, paddingTop: 9 },
-  busyOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(3,5,9,0.76)', alignItems: 'center', justifyContent: 'center', zIndex: 50 },
+  busyOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: C.overlay, alignItems: 'center', justifyContent: 'center', zIndex: 50 },
   busyCard: { width: '82%', padding: 22, alignItems: 'center', backgroundColor: C.panel, borderRadius: 20, borderWidth: 1, borderColor: C.line },
   busyTitle: { color: C.text, fontWeight: '900', fontSize: 13, marginTop: 14 },
   busySub: { color: C.muted, fontSize: 10, marginTop: 6, textAlign: 'center' }
-});
+  });
+}
