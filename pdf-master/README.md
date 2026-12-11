@@ -1,6 +1,6 @@
-# PDF Master — Android app
+# SG PDF Editor — Android app
 
-PDF Master is a standalone Expo / React Native Android app inside the REELBOT AI repository. It is deliberately kept in its own folder so it can be developed and built without changing the REELBOT web app or its existing mobile-control companion.
+SG PDF Editor is a standalone Expo / React Native Android app inside the REELBOT AI repository. It is deliberately kept in its own folder so it can be developed and built without changing the REELBOT web app or its existing mobile-control companion.
 
 ## Implemented locally
 
@@ -28,7 +28,7 @@ For a standalone APK preview, log in to EAS and run `npm run build:preview`. For
 
 ## Android application ID
 
-The initial application ID is `com.sgnation.pdfmaster`. Treat it as the permanent Play Store identity once the first release is published.
+The application ID is `com.sgnation.sgpdfeditor`. Keep it unchanged after publishing the first Play Store release.
 
 ## Hybrid-processing plan
 
