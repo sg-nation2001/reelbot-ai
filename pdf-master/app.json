@@ -1,13 +1,13 @@
 {
   "expo": {
-    "name": "PDF Master",
-    "slug": "pdf-master",
+    "name": "SG PDF Editor",
+    "slug": "sg-pdf-editor",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "scheme": "pdfmaster",
+    "scheme": "sgpdfeditor",
     "android": {
-      "package": "com.sgnation.pdfmaster",
+      "package": "com.sgnation.sgpdfeditor",
       "versionCode": 1,
       "permissions": [],
       "edgeToEdgeEnabled": true
@@ -17,7 +17,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "PDF Master needs photo access only when you choose images to convert into a PDF."
+          "photosPermission": "SG PDF Editor needs photo access only when you choose images to convert into a PDF."
         }
       ]
     ]
