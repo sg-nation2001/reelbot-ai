@@ -27,7 +27,7 @@ const ROOT = FileSystem.documentDirectory + 'SGPDF/';
 const SCREEN_W = Dimensions.get('window').width;
 
 const TOOLS = [
-  { id: 'edit', name: 'Edit PDF', detail: 'Open the document editor', icon: 'create-outline', color: C.red },
+  { id: 'edit', name: 'Open PDF', detail: 'View a PDF; direct content editing requires the licensed PDF engine', icon: 'document-text-outline', color: C.red },
   { id: 'text', name: 'Add text', detail: 'Place text on a page', icon: 'text-outline', color: C.blue },
   { id: 'cover', name: 'Cover & replace', detail: 'Cover a block and add text', icon: 'brush-outline', color: C.orange },
   { id: 'image', name: 'Add image', detail: 'Insert a photo or signature image', icon: 'image-outline', color: C.blue },
