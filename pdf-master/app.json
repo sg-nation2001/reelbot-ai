@@ -25,8 +25,7 @@
         }
       ],
       "@config-plugins/react-native-blob-util",
-      "@config-plugins/react-native-pdf",
-      "@nutrient-sdk/react-native"
+      "@config-plugins/react-native-pdf"
     ],
     "extra": {
       "eas": {
