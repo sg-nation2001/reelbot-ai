@@ -1,6 +1,12 @@
 name: SG PDF Editor Android Cloud Build
 
 on:
+  push:
+    branches:
+      - pdf-engine-foundation
+    paths:
+      - 'pdf-master/**'
+      - '.github/workflows/pdf-master-build.yml'
   workflow_dispatch:
     inputs:
       profile:
@@ -39,6 +45,24 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Validate the Android JavaScript bundle
+        run: npx expo export --platform android --output-dir /tmp/sg-pdf-editor-bundle
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Generate Android native project and link local modules
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Compile Android release locally before EAS
+        run: |
+          cd android
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease
+
       - name: Generate SG PDF Editor app icon
         run: node scripts/generate-icon.mjs
 
@@ -53,4 +77,4 @@ jobs:
       - name: Build Android app in Expo cloud
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-        run: npx eas-cli@latest build --platform android --profile ${{ github.event.inputs.profile || 'preview' }} --non-interactive --no-wait
+        run: npx eas-cli@latest build --platform android --profile ${{ github.event.inputs.profile || 'preview' }} --non-interactive
