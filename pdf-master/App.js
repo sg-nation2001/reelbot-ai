@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, BackHandler, Dimensions, Image, KeyboardAvoidingView,
+  ActivityIndicator, Alert, BackHandler, Dimensions, Image, KeyboardAvoidingView, PixelRatio,
   Modal, Platform, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet,
   Text, TextInput, View
 } from 'react-native';
@@ -13,8 +13,8 @@ import Storage from 'expo-sqlite/kv-store';
 import Pdf from 'react-native-pdf';
 import {
   addImageOverlay, addPageNumbers, addWatermark, coverAndReplace, deletePage,
-  drawHighlight, drawTextOverlay, fillFormField, imagesToPdf, insertBlankPage,
-  listFormFields, mergePdfs, reorderPages, rotatePdf, splitPdf
+  drawHighlight, drawTextOverlay, extractPdfTextPage, fillFormField, imagesToPdf, insertBlankPage,
+  listFormFields, mergePdfs, reorderPages, replaceAllPdfText, replacePdfTextBlock, rotatePdf, splitPdf
 } from './src/pdfTools';
 
 const LIGHT_THEME = {
@@ -94,6 +94,10 @@ export default function App() {
   const [pageNo, setPageNo] = useState(1);
   const [pageCount, setPageCount] = useState(0);
   const [pdfError, setPdfError] = useState('');
+  const [textEditMode, setTextEditMode] = useState(false);
+  const [textPageData, setTextPageData] = useState(null);
+  const [selectedTextBlock, setSelectedTextBlock] = useState(null);
+  const [pdfCanvasSize, setPdfCanvasSize] = useState({ width: SCREEN_W - 24, height: 420 });
   const [activeTool, setActiveTool] = useState(null);
   const [values, setValues] = useState({});
   const [photoUri, setPhotoUri] = useState(null);
@@ -281,7 +285,9 @@ export default function App() {
     const defaults = {
       page: String(pageNo || 1), text: '', x: '10', y: '20', width: '45', height: '10',
       fontSize: '18', start: '1', end: '1', angle: '90', order: '',
-      fieldName: '', fieldValue: '', watermark: 'CONFIDENTIAL', margin: '28'
+      fieldName: '', fieldValue: '', watermark: 'CONFIDENTIAL', margin: '28',
+      fontFamily: 'Helvetica', bold: false, italic: false, color: '#202633',
+      searchText: '', replacementText: ''
     };
     setValues(defaults);
     setActiveTool(id);
@@ -300,8 +306,21 @@ export default function App() {
       let name = 'Edited PDF';
       switch (tool) {
         case 'text':
-          output = await drawTextOverlay(currentDoc.uri, { ...rect, text: values.text, fontSize: Number(values.fontSize) || 18 });
+          output = await drawTextOverlay(currentDoc.uri, { ...rect, text: values.text, fontSize: Number(values.fontSize) || 18, fontFamily: values.fontFamily, bold: values.bold, italic: values.italic, color: values.color });
           name = 'Text added PDF'; break;
+        case 'existingText':
+          if (!selectedTextBlock) throw new Error('Tap an existing text block on the PDF first.');
+          output = await replacePdfTextBlock(currentDoc.uri, selectedTextBlock, {
+            text: values.text, x: Number(values.x), y: Number(values.y), width: Number(values.width), height: Number(values.height),
+            fontSize: Number(values.fontSize), fontFamily: values.fontFamily, bold: values.bold, italic: values.italic, color: values.color
+          });
+          name = String(values.text || '').trim() ? 'Existing Text Edited' : 'Text Removed';
+          setTextEditMode(false); setSelectedTextBlock(null); break;
+        case 'findReplace':
+          output = await replaceAllPdfText(currentDoc.uri, values.searchText, values.replacementText, {
+            fontSize: Number(values.fontSize), fontFamily: values.fontFamily, bold: values.bold, italic: values.italic, color: values.color
+          });
+          name = 'Find and Replace'; break;
         case 'cover':
           output = await coverAndReplace(currentDoc.uri, { ...rect, text: values.text, fontSize: Number(values.fontSize) || 16 });
           name = 'Covered and replaced PDF'; break;
@@ -378,11 +397,43 @@ export default function App() {
     else Alert.alert('Sharing unavailable', 'Your device does not support sharing.');
   };
 
-  const enterExistingTextEdit = () => {
-    Alert.alert(
-      'Direct text editing unavailable',
-      'Editing existing PDF text while preserving its original font and layout requires a licensed native PDF editing engine. You can still add text, cover and replace content, and use the other PDF tools.'
-    );
+  const enterExistingTextEdit = async () => {
+    if (!currentDoc?.uri) return;
+    try {
+      setBusy(true); setBusyText('Detecting text on this page…');
+      const data = await extractPdfTextPage(currentDoc.uri, pageNo);
+      setTextPageData(data); setTextEditMode(true);
+      Alert.alert('Text selection is on', data.blocks?.length
+        ? 'Tap directly on an existing text line to edit it. Scanned/image-only pages have no selectable text.'
+        : 'No selectable text was found on this page. It may be a scanned image or contain outlined text.');
+    } catch (error) {
+      Alert.alert('Text detection failed', error?.message || 'Could not read text positions from this PDF.');
+    } finally { setBusy(false); }
+  };
+
+  const handlePdfTap = async (page, x, y) => {
+    if (!textEditMode || !currentDoc?.uri) return;
+    try {
+      const data = textPageData?.pageNumber === page ? textPageData : await extractPdfTextPage(currentDoc.uri, page);
+      if (data !== textPageData) setTextPageData(data);
+      const scale = (Math.max(1, pdfCanvasSize.width * PixelRatio.get())) / data.pageWidth;
+      const tapX = Number(x) / scale;
+      const tapY = Number(y) / scale;
+      const blocks = data.blocks || [];
+      const hit = blocks.find(item => tapX >= item.x - 5 && tapX <= item.x + item.width + 5 && tapY >= item.y - 8 && tapY <= item.y + item.height + 8)
+        || blocks.map(item => ({ item, distance: Math.hypot((item.x + item.width / 2) - tapX, (item.y + item.height / 2) - tapY) }))
+          .filter(entry => entry.distance < Math.max(24, Math.min(60, (entry.item.height || 12) * 3)))
+          .sort((a, b) => a.distance - b.distance)[0]?.item;
+      if (!hit) { Alert.alert('No text at this point', 'Tap directly on a visible text line.'); return; }
+      setSelectedTextBlock({ ...hit, pageNumber: page, pageWidth: data.pageWidth, pageHeight: data.pageHeight });
+      setValues(old => ({ ...old, page: String(page), text: hit.text,
+        x: String(hit.x / data.pageWidth * 100), y: String(hit.y / data.pageHeight * 100),
+        width: String(hit.width / data.pageWidth * 100), height: String(Math.max(hit.height, hit.fontSize || 12) / data.pageHeight * 100),
+        fontSize: String(Math.max(5, Math.round(hit.fontSize || 12))),
+        fontFamily: 'Helvetica', bold: !!hit.bold, italic: !!hit.italic, color: '#202633'
+      }));
+      setActiveTool('existingText');
+    } catch (error) { Alert.alert('Could not select text', error?.message || 'Try selecting another text line.'); }
   };
 
   const toggleTheme = () => setTheme(current => current === 'light' ? 'dark' : 'light');
@@ -441,10 +492,39 @@ export default function App() {
         {input('fontSize', 'Text size', '18', 'number-pad')}
       </View>
     );
+    const formattingFields = <>
+      <View style={styles.twoColumns}>
+        {['Helvetica','TimesRoman','Courier'].map(family => <Pressable key={family} onPress={() => updateValue('fontFamily', family)} style={{ flex: 1, padding: 9, borderRadius: 9, borderWidth: 1, borderColor: values.fontFamily === family ? C.red : C.line, backgroundColor: C.card }}><Text style={{ color: C.text, fontSize: 10, textAlign: 'center', fontWeight: '700' }}>{family === 'TimesRoman' ? 'Times' : family}</Text></Pressable>)}
+      </View>
+      <View style={styles.twoColumns}>
+        <Pressable onPress={() => updateValue('bold', !values.bold)} style={{ flex: 1, padding: 10, borderRadius: 9, backgroundColor: values.bold ? C.proBg : C.card, borderWidth: 1, borderColor: values.bold ? C.red : C.line }}><Text style={{ color: C.text, textAlign: 'center', fontWeight: '900' }}>B Bold</Text></Pressable>
+        <Pressable onPress={() => updateValue('italic', !values.italic)} style={{ flex: 1, padding: 10, borderRadius: 9, backgroundColor: values.italic ? C.proBg : C.card, borderWidth: 1, borderColor: values.italic ? C.red : C.line }}><Text style={{ color: C.text, textAlign: 'center', fontStyle: 'italic' }}>I Italic</Text></Pressable>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center', marginBottom: 10 }}>
+        <Text style={{ color: C.muted, fontSize: 10, fontWeight: '800' }}>Colour</Text>
+        {['#202633','#D62828','#1565C0','#16834A','#7B2CBF','#111111'].map(color => <Pressable key={color} onPress={() => updateValue('color', color)} style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: color, borderWidth: values.color === color ? 3 : 1, borderColor: values.color === color ? C.orange : C.line }} />)}
+      </View>
+    </>;
     if (activeTool === 'text') return <>
       {input('text', 'Text to add', 'Enter your text')}
       {coordinateFields}
       <View style={styles.twoColumns}>{input('x', 'Left position (%)', '10', 'numeric')}{input('y', 'Top position (%)', '20', 'numeric')}</View>
+      {formattingFields}
+    </>;
+    if (activeTool === 'existingText') return <>
+      <Text style={styles.modalHint}>Selected text: “{selectedTextBlock?.text || ''}”. Edit the text, style, or position. Leave the replacement empty to remove the visible text. This is a visual replacement layer, not secure redaction.</Text>
+      {input('text', 'Replacement text', 'Enter replacement text')}
+      <View style={styles.twoColumns}>{input('fontSize', 'Font size', '12', 'numeric')}{input('x', 'Left position (%)', '10', 'numeric')}</View>
+      <View style={styles.twoColumns}>{input('y', 'Top position (%)', '20', 'numeric')}{input('width', 'Text box width (%)', '45', 'numeric')}</View>
+      {input('height', 'Text box height (%)', '5', 'numeric')}
+      {formattingFields}
+    </>;
+    if (activeTool === 'findReplace') return <>
+      <Text style={styles.modalHint}>Find and replace matching text across all pages. Scanned pages and text converted to outlines are not searchable.</Text>
+      {input('searchText', 'Find text', 'Text to find')}
+      {input('replacementText', 'Replace with', 'New text')}
+      {input('fontSize', 'Replacement font size', '12', 'numeric')}
+      {formattingFields}
     </>;
     if (activeTool === 'cover') return <>
       <Text style={styles.modalHint}>Covers a selected rectangle with white and draws replacement text over it. This is a visual overlay, not secure redaction.</Text>
@@ -571,7 +651,7 @@ export default function App() {
         <Pressable style={styles.headerIcon} onPress={shareCurrent}><Ionicons name="share-social-outline" size={21} color={C.text} /></Pressable>
         <Pressable style={styles.headerIcon} onPress={exportCurrent}><Ionicons name="download-outline" size={22} color={C.text} /></Pressable>
       </View>
-      <View style={styles.pdfCanvas}>
+      <View style={styles.pdfCanvas} onLayout={event => setPdfCanvasSize(event.nativeEvent.layout)}>
         {currentDoc ? (
           <Pdf
             key={currentDoc.uri}
@@ -585,6 +665,7 @@ export default function App() {
             maxScale={5}
             spacing={10}
             onLoadComplete={(numberOfPages) => { setPageCount(numberOfPages); setPdfError(''); }}
+            onPageSingleTap={(page, x, y) => handlePdfTap(page, x, y)}
             onPageChanged={(page) => setPageNo(page)}
             onError={(error) => setPdfError(error?.message || 'This PDF could not be rendered.')}
             onPressLink={(url) => Alert.alert('PDF link', url)}
@@ -604,12 +685,16 @@ export default function App() {
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolbarScroll}>
           <Pressable
-            onPress={enterExistingTextEdit}
-            style={[styles.toolbarItem, styles.toolbarItemUnavailable]}
+            onPress={() => textEditMode ? (setTextEditMode(false), setTextPageData(null), setSelectedTextBlock(null)) : enterExistingTextEdit()}
+            style={[styles.toolbarItem, textEditMode && { backgroundColor: C.proBg }]}
             accessibilityLabel="Edit existing PDF text"
           >
             <Ionicons name="text-outline" size={20} color={C.faint} />
-            <Text style={styles.toolbarItemText}>Edit text</Text>
+            <Text style={styles.toolbarItemText}>{textEditMode ? 'Done editing' : 'Edit text'}</Text>
+          </Pressable>
+          <Pressable onPress={() => openTool('findReplace')} style={styles.toolbarItem}>
+            <Ionicons name="search-outline" size={19} color={C.blue} />
+            <Text style={styles.toolbarItemText}>Find / replace</Text>
           </Pressable>
           {['text','cover','image','highlight','sign','forms','rotate','split','reorder','delete','watermark','numbers'].map(id => {
             const item = TOOLS.find(t => t.id === id);
@@ -654,7 +739,7 @@ export default function App() {
             <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.modalTitle}>{TOOLS.find(t => t.id === activeTool)?.name || 'Edit PDF'}</Text>
+                <Text style={styles.modalTitle}>{activeTool === 'existingText' ? 'Edit selected text' : activeTool === 'findReplace' ? 'Find and replace' : TOOLS.find(t => t.id === activeTool)?.name || 'Edit PDF'}</Text>
                 <Text style={styles.modalSubtitle}>Changes are applied to a new copy.</Text>
               </View>
               <Pressable onPress={() => setActiveTool(null)} style={styles.closeButton}><Ionicons name="close" size={22} color={C.text} /></Pressable>
