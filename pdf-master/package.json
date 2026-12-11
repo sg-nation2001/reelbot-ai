@@ -1,5 +1,5 @@
 {
-  "name": "pdf-master",
+  "name": "sg-pdf-editor",
   "version": "1.0.0",
   "private": true,
   "main": "node_modules/expo/AppEntry.js",
@@ -16,6 +16,7 @@
     "expo": "~54.0.0",
     "expo-document-picker": "~14.0.7",
     "expo-file-system": "~19.0.17",
+    "expo-font": "~14.0.12",
     "expo-image-picker": "~17.0.8",
     "expo-sharing": "~14.0.7",
     "expo-status-bar": "~3.0.9",
