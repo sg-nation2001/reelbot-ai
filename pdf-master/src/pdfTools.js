@@ -1,6 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { decode, encode } from 'base64-arraybuffer';
 import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
+import PdfTextEngine from '../modules/pdf-text-engine/src';
 
 const OUTPUT_DIR = FileSystem.documentDirectory + 'SGPDF/';
 const clamp = (v, min, max) => Math.min(max, Math.max(min, Number.isFinite(v) ? v : min));
@@ -126,16 +127,151 @@ async function getPlacement(pdf, options) {
   const height = pct(options.height, size.height, 10);
   return { page, pageWidth: size.width, pageHeight: size.height, x, y: size.height - top - height, width, height, top };
 }
+function colorFromHex(value) {
+  const raw = String(value || '#202633').replace('#', '').trim();
+  const full = raw.length === 3 ? raw.split('').map(ch => ch + ch).join('') : raw;
+  const number = /^[0-9a-f]{6}$/i.test(full) ? parseInt(full, 16) : 0x202633;
+  return rgb(((number >> 16) & 255) / 255, ((number >> 8) & 255) / 255, (number & 255) / 255);
+}
+function chooseStandardFont(options = {}) {
+  const family = String(options.fontFamily || 'Helvetica');
+  const bold = !!options.bold;
+  const italic = !!options.italic;
+  if (family === 'TimesRoman') {
+    if (bold && italic) return StandardFonts.TimesRomanBoldItalic;
+    if (bold) return StandardFonts.TimesRomanBold;
+    if (italic) return StandardFonts.TimesRomanItalic;
+    return StandardFonts.TimesRoman;
+  }
+  if (family === 'Courier') {
+    if (bold && italic) return StandardFonts.CourierBoldOblique;
+    if (bold) return StandardFonts.CourierBold;
+    if (italic) return StandardFonts.CourierOblique;
+    return StandardFonts.Courier;
+  }
+  if (bold && italic) return StandardFonts.HelveticaBoldOblique;
+  if (bold) return StandardFonts.HelveticaBold;
+  if (italic) return StandardFonts.HelveticaOblique;
+  return StandardFonts.Helvetica;
+}
+
+export async function extractPdfTextPage(uri, pageNumber) {
+  return PdfTextEngine.extractPageText(uri, Math.max(1, Number(pageNumber) || 1));
+}
+export async function findPdfText(uri, query) {
+  return PdfTextEngine.findText(uri, String(query || ''));
+}
+
+async function drawReplacementForBlock(page, block, replacement, options = {}) {
+  const pageSize = page.getSize();
+  const pad = Math.max(1.2, Number(options.padding) || 1.8);
+  const x = clamp(Number(options.x) * pageSize.width / 100, 0, pageSize.width);
+  const top = clamp(Number(options.y) * pageSize.height / 100, 0, pageSize.height);
+  const width = clamp(Number(options.width) * pageSize.width / 100, 3, pageSize.width - x);
+  const height = clamp(Number(options.height) * pageSize.height / 100, 3, pageSize.height - top);
+  page.drawRectangle({
+    x: Math.max(0, x - pad),
+    y: pageSize.height - top - height - pad,
+    width: Math.min(pageSize.width - Math.max(0, x - pad), width + pad * 2),
+    height: height + pad * 2,
+    color: rgb(1, 1, 1),
+    opacity: 1,
+    borderWidth: 0
+  });
+  const text = String(replacement ?? '');
+  if (!text.trim()) return;
+  const size = clamp(Number(options.fontSize) || Number(block.fontSize) || 12, 5, 96);
+  const font = await page.doc?.embedFont?.(chooseStandardFont(options));
+  return { x, top, width, height, size, font };
+}
+
+export async function replacePdfTextBlock(uri, block, options = {}) {
+  const pdf = await loadPdf(uri);
+  const pageIndex = Math.max(0, Number(block.pageNumber || options.pageNumber || 1) - 1);
+  const page = pdf.getPages()[pageIndex];
+  if (!page) throw new Error('The selected text is not on a valid page.');
+  const { width: pageWidth, height: pageHeight } = page.getSize();
+  const x = clamp(Number(options.x ?? (block.x / pageWidth * 100)), 0, 100);
+  const y = clamp(Number(options.y ?? (block.y / pageHeight * 100)), 0, 100);
+  const width = clamp(Number(options.width ?? (block.width / pageWidth * 100)), 1, 100 - x);
+  const height = clamp(Number(options.height ?? (block.height / pageHeight * 100)), 1, 100 - y);
+  const pad = Math.max(1.2, Math.min(4, Number(options.padding) || 1.8));
+  const xPt = x * pageWidth / 100;
+  const topPt = y * pageHeight / 100;
+  const wPt = width * pageWidth / 100;
+  const hPt = height * pageHeight / 100;
+  page.drawRectangle({
+    x: Math.max(0, xPt - pad),
+    y: pageHeight - topPt - hPt - pad,
+    width: Math.min(pageWidth - Math.max(0, xPt - pad), wPt + pad * 2),
+    height: hPt + pad * 2,
+    color: rgb(1, 1, 1), opacity: 1, borderWidth: 0
+  });
+  const text = String(options.text ?? '');
+  if (text.trim()) {
+    const size = clamp(Number(options.fontSize) || Number(block.fontSize) || 12, 5, 96);
+    const font = await pdf.embedFont(chooseStandardFont(options));
+    page.drawText(text, {
+      x: xPt + pad,
+      y: pageHeight - topPt - size - pad,
+      size, font, color: colorFromHex(options.color),
+      maxWidth: Math.max(8, wPt - pad * 2),
+      lineHeight: size * 1.18
+    });
+  }
+  return savePdf(pdf, 'Text_Edited');
+}
+
+export async function replaceAllPdfText(uri, search, replacement, options = {}) {
+  const term = String(search || '').trim();
+  if (!term) throw new Error('Enter the text to find.');
+  const matches = await findPdfText(uri, term);
+  if (!matches.length) throw new Error('No matching text was found in this PDF.');
+  const pdf = await loadPdf(uri);
+  let changed = 0;
+  for (const block of matches) {
+    const page = pdf.getPages()[Number(block.pageNumber) - 1];
+    if (!page) continue;
+    const pageSize = page.getSize();
+    const x = Number(block.x), top = Number(block.y);
+    const width = Number(block.width), height = Number(block.height);
+    const pad = 1.8;
+    page.drawRectangle({
+      x: Math.max(0, x - pad),
+      y: pageSize.height - top - height - pad,
+      width: Math.min(pageSize.width - Math.max(0, x - pad), width + pad * 2),
+      height: height + pad * 2,
+      color: rgb(1, 1, 1), opacity: 1, borderWidth: 0
+    });
+    const text = String(block.text || '').replace(new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\export async function drawTextOverlay(uri, options) {'), 'gi'), String(replacement ?? ''));
+    if (text.trim()) {
+      const size = clamp(Number(options.fontSize) || Number(block.fontSize) || 12, 5, 96);
+      const font = await pdf.embedFont(chooseStandardFont({
+        fontFamily: options.fontFamily || 'Helvetica',
+        bold: options.bold ?? block.bold, italic: options.italic ?? block.italic
+      }));
+      page.drawText(text, {
+        x: x + pad, y: pageSize.height - top - size - pad,
+        size, font, color: colorFromHex(options.color),
+        maxWidth: Math.max(8, width - pad * 2), lineHeight: size * 1.18
+      });
+    }
+    changed += 1;
+  }
+  if (!changed) throw new Error('No matching text was found in this PDF.');
+  return savePdf(pdf, 'Find_Replace_Edited');
+}
+
 export async function drawTextOverlay(uri, options) {
   const pdf = await loadPdf(uri);
   const p = await getPlacement(pdf, options);
   const text = String(options.text || '').trim();
   if (!text) throw new Error('Enter text to add.');
-  const font = await pdf.embedFont(options.signature ? StandardFonts.TimesRomanItalic : StandardFonts.Helvetica);
+  const font = await pdf.embedFont(options.signature ? StandardFonts.TimesRomanItalic : chooseStandardFont(options));
   const size = clamp(Number(options.fontSize) || 18, 6, 96);
   p.page.drawText(text, {
     x: p.x, y: p.pageHeight - pct(options.y, p.pageHeight, 20) - size,
-    size, font, color: rgb(0.08, 0.10, 0.14),
+    size, font, color: colorFromHex(options.color),
     maxWidth: Math.max(20, p.pageWidth - p.x - 12), lineHeight: size * 1.25
   });
   return savePdf(pdf, options.signature ? 'Signed_PDF' : 'Text_Added');
