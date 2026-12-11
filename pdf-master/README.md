@@ -1,47 +1,15 @@
-# SG PDF Editor — Android app
+# SG PDF Editor
 
-SG PDF Editor is a standalone Expo / React Native Android app inside the REELBOT AI repository. It is deliberately kept in its own folder so it can be developed and built without changing the REELBOT web app or its existing mobile-control companion.
+Android-first PDF editor built with Expo SDK 54 and React Native.
 
-## Implemented locally
+## Current source capabilities
+Open and render PDFs inside the app, zoom and scroll pages, persistent recent history, merge, split, rotate, reorder, delete and insert pages, add text/image overlays, whiteout and replace visible blocks, highlight, typed signatures, watermarks, page numbers, fill supported AcroForm fields, convert images to PDF, export to a selected folder and share on demand.
 
-- Select images and create a PDF.
-- Merge two or more PDF files.
-- Extract a selected continuous page range into a new PDF.
-- Rotate every page in a PDF by 90 degrees.
-- Share processed PDFs with Android's share sheet.
-- Home and recent-files screens with a light interface.
+## Editing distinction
+Existing text objects embedded in page content streams are not directly rewritten by the current JavaScript PDF library. Add text and cover-and-replace are overlay tools. Cover-and-replace is not certified secure redaction. OCR, hand-drawn signatures, real image recompression, encryption/decryption and PDF-to-Word are not included in this build.
 
-The available operations process files locally on the device. Recent-file entries currently last only for the active app session.
+## Build
+Use EAS Build with the preview profile for an installable APK. The PDF viewer and blob utility require custom native code, so a fresh EAS build is required. Expo Go cannot load these modules.
 
-## Not connected yet
-
-Compression, page reordering, text editing, watermarking, signatures, scanning, OCR, password protection/unlocking, cloud processing, AdMob, and Google Play Billing are not implemented. They must not be marketed as working until implemented and tested. The app has no user account, analytics SDK, advertising SDK, or cloud file upload in this starter.
-
-## Run from the existing repository
-
-1. Open the existing `reelbot-ai` repository on your computer.
-2. Open a terminal in the `pdf-master` folder.
-3. Run `npm install`.
-4. Run `npx expo start` and scan the QR code with Expo Go for a development preview.
-
-For a standalone APK preview, log in to EAS and run `npm run build:preview`. For a Play Store AAB, run `npm run build:production` after setting up the EAS project and signing credentials.
-
-## Android application ID
-
-The application ID is `com.sgnation.sgpdfeditor`. Keep it unchanged after publishing the first Play Store release.
-
-## Hybrid-processing plan
-
-- Keep supported basic operations on-device so users can work offline and their documents are not uploaded unnecessarily.
-- Add cloud processing only for operations that genuinely need it, through a separate authenticated API with file-size limits, automatic deletion, transport encryption, and quota controls.
-- Never store document contents in analytics or application logs.
-
-## Release checklist
-
-- Install dependencies and launch on a real Android device.
-- Test image conversion, merge, split, rotate, and sharing using varied PDFs and images.
-- Test cancellation, malformed files, encrypted files, large files, and low-storage conditions.
-- Add a privacy policy and complete Play Console Data safety declarations.
-- Integrate AdMob with test ad units first, then configure production units after policy review.
-- Integrate Play Billing and verify purchases / entitlements before enabling Pro access.
-- Complete the closed-testing and production-access requirements that apply to the Play Console developer account.
+## Storage
+Imported and edited documents are saved in the app-private documents folder. Export and share are user-initiated.

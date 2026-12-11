@@ -1,214 +1,711 @@
-import React, { useState } from 'react';
-import { ActivityIndicator, Alert, Modal, SafeAreaView, ScrollView, StatusBar, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator, Alert, BackHandler, Dimensions, Image, KeyboardAvoidingView,
+  Modal, Platform, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet,
+  Text, TextInput, View
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
-import { imagesToPdf, mergePdfs, splitPdf, rotatePdf, getPdfPageCount } from './src/pdfTools';
+import Storage from 'expo-sqlite/kv-store';
+import Pdf from 'react-native-pdf';
+import {
+  addImageOverlay, addPageNumbers, addWatermark, coverAndReplace, deletePage,
+  drawHighlight, drawTextOverlay, fillFormField, imagesToPdf, insertBlankPage,
+  listFormFields, mergePdfs, reorderPages, rotatePdf, splitPdf
+} from './src/pdfTools';
 
-const RED = '#E34B4B';
+const C = {
+  bg: '#0B0D12', panel: '#141923', card: '#191F2B', card2: '#202837',
+  line: '#293244', text: '#F5F7FB', muted: '#9AA5B6', faint: '#687386',
+  red: '#FA4D58', orange: '#FF8B52', green: '#43D6A0', blue: '#55B7F4', yellow: '#F7CA58'
+};
+const HISTORY_KEY = 'sg-pdf-editor-history-v2';
+const ROOT = FileSystem.documentDirectory + 'SGPDF/';
+const SCREEN_W = Dimensions.get('window').width;
+
 const TOOLS = [
-  ['compress', 'Compress PDF', 'contract-outline', false], ['merge', 'Merge PDF', 'git-merge-outline', true],
-  ['split', 'Split PDF', 'cut-outline', true], ['images', 'Images to PDF', 'images-outline', true],
-  ['rotate', 'Rotate PDF', 'sync-outline', true], ['reorder', 'Reorder pages', 'reorder-three-outline', false],
-  ['pdfimages', 'PDF to images', 'image-outline', false], ['sign', 'Sign PDF', 'create-outline', false],
-  ['watermark', 'Watermark', 'water-outline', false], ['scan', 'Document scan', 'scan-outline', false],
-  ['ocr', 'OCR text', 'text-outline', false], ['protect', 'Protect PDF', 'lock-closed-outline', false],
+  { id: 'edit', name: 'Edit PDF', detail: 'Open the document editor', icon: 'create-outline', color: C.red },
+  { id: 'text', name: 'Add text', detail: 'Place text on a page', icon: 'text-outline', color: C.blue },
+  { id: 'cover', name: 'Cover & replace', detail: 'Cover a block and add text', icon: 'brush-outline', color: C.orange },
+  { id: 'image', name: 'Add image', detail: 'Insert a photo or signature image', icon: 'image-outline', color: C.blue },
+  { id: 'highlight', name: 'Highlight', detail: 'Mark an area on a page', icon: 'color-fill-outline', color: C.yellow },
+  { id: 'sign', name: 'Sign PDF', detail: 'Place a typed signature', icon: 'create', color: C.green },
+  { id: 'forms', name: 'Fill form field', detail: 'Fill interactive PDF form fields', icon: 'checkbox-outline', color: C.green },
+  { id: 'merge', name: 'Merge PDFs', detail: 'Combine multiple files', icon: 'git-merge-outline', color: C.orange },
+  { id: 'split', name: 'Split PDF', detail: 'Extract a page range', icon: 'cut-outline', color: C.red },
+  { id: 'rotate', name: 'Rotate pages', detail: 'Rotate one or all pages', icon: 'refresh-outline', color: C.blue },
+  { id: 'reorder', name: 'Reorder pages', detail: 'Set a new page sequence', icon: 'reorder-three-outline', color: C.orange },
+  { id: 'delete', name: 'Delete page', detail: 'Remove a page', icon: 'trash-outline', color: C.red },
+  { id: 'blank', name: 'Insert blank page', detail: 'Add a page to the document', icon: 'add-circle-outline', color: C.green },
+  { id: 'watermark', name: 'Watermark', detail: 'Stamp every page', icon: 'water-outline', color: C.blue },
+  { id: 'numbers', name: 'Page numbers', detail: 'Number every page', icon: 'list-outline', color: C.yellow },
+  { id: 'images', name: 'Images to PDF', detail: 'Create a PDF from photos', icon: 'images-outline', color: C.green }
 ];
 
-export default function App() {
-  const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState('Home');
-  const [recent, setRecent] = useState([]);
-  const [splitOpen, setSplitOpen] = useState(false);
-  const [start, setStart] = useState('1');
-  const [end, setEnd] = useState('2');
+function prettySize(bytes) {
+  if (!bytes) return 'PDF document';
+  if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+function cleanTitle(name) {
+  return (name || 'Document.pdf').replace(/\.pdf$/i, '');
+}
+function ActionButton({ title, icon, onPress, secondary = false }) {
+  return (
+    <Pressable onPress={onPress} style={[styles.actionButton, secondary && styles.secondaryButton]}>
+      {icon ? <Ionicons name={icon} size={18} color={secondary ? C.text : '#FFFFFF'} /> : null}
+      <Text style={[styles.actionButtonText, secondary && { color: C.text }]}>{title}</Text>
+    </Pressable>
+  );
+}
+function SmallTool({ item, onPress }) {
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => [styles.toolCard, pressed && { opacity: 0.7 }]}>
+      <View style={[styles.toolIcon, { backgroundColor: item.color + '20' }]}>
+        <Ionicons name={item.icon} size={21} color={item.color} />
+      </View>
+      <Text style={styles.toolName}>{item.name}</Text>
+      <Text style={styles.toolDetail}>{item.detail}</Text>
+    </Pressable>
+  );
+}
 
-  const pickPdfs = async (multiple = false) => {
+export default function App() {
+  const [screen, setScreen] = useState('home');
+  const [currentDoc, setCurrentDoc] = useState(null);
+  const [recent, setRecent] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [busyText, setBusyText] = useState('Working on your PDF…');
+  const [pageNo, setPageNo] = useState(1);
+  const [pageCount, setPageCount] = useState(0);
+  const [pdfError, setPdfError] = useState('');
+  const [activeTool, setActiveTool] = useState(null);
+  const [values, setValues] = useState({});
+  const [photoUri, setPhotoUri] = useState(null);
+  const [formFields, setFormFields] = useState([]);
+  const [query, setQuery] = useState('');
+
+  const updateValue = (key, value) => setValues(old => ({ ...old, [key]: value }));
+
+  const persistRecent = useCallback(async (items) => {
+    try { await Storage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 60))); } catch (e) {}
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const raw = await Storage.getItem(HISTORY_KEY);
+        const rows = raw ? JSON.parse(raw) : [];
+        const valid = [];
+        for (const item of rows) {
+          if (!item?.uri) continue;
+          const info = await FileSystem.getInfoAsync(item.uri);
+          if (info.exists) valid.push(item);
+        }
+        if (alive) setRecent(valid.slice(0, 60));
+      } catch (e) {}
+    })();
+    return () => { alive = false; };
+  }, []);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (activeTool) { setActiveTool(null); return true; }
+      if (screen === 'viewer') { setScreen('home'); return true; }
+      if (screen !== 'home') { setScreen('home'); return true; }
+      return false;
+    });
+    return () => sub.remove();
+  }, [activeTool, screen]);
+
+  const addToRecent = useCallback(async (doc) => {
+    setRecent(old => {
+      const next = [doc, ...old.filter(item => item.uri !== doc.uri)].slice(0, 60);
+      persistRecent(next);
+      return next;
+    });
+  }, [persistRecent]);
+
+  const ensureRoot = async () => {
+    const info = await FileSystem.getInfoAsync(ROOT);
+    if (!info.exists) await FileSystem.makeDirectoryAsync(ROOT, { intermediates: true });
+  };
+
+  const importAsset = async (asset) => {
+    await ensureRoot();
+    const original = asset.name || asset.fileName || 'Document.pdf';
+    const safe = original.replace(/[^a-z0-9._-]/gi, '_').replace(/\.pdf$/i, '');
+    const dest = ROOT + safe + '_' + Date.now() + '.pdf';
+    await FileSystem.copyAsync({ from: asset.uri, to: dest });
+    const info = await FileSystem.getInfoAsync(dest);
+    const doc = {
+      id: String(Date.now()), uri: dest, title: cleanTitle(original),
+      size: info.size || asset.size || 0, updatedAt: new Date().toISOString()
+    };
+    await addToRecent(doc);
+    return doc;
+  };
+
+  const openAsset = async (asset) => {
+    const doc = await importAsset(asset);
+    setCurrentDoc(doc);
+    setPageNo(1);
+    setPageCount(0);
+    setPdfError('');
+    setScreen('viewer');
+  };
+
+  const pickPdf = async (multiple = false) => {
     const result = await DocumentPicker.getDocumentAsync({
-      type: 'application/pdf', multiple, copyToCacheDirectory: true,
+      type: 'application/pdf', multiple, copyToCacheDirectory: true
     });
     return result.canceled ? [] : (result.assets || []);
   };
 
-  const saveAndShare = async (uri, title) => {
-    setRecent(items => [{ uri, title, time: new Date().toLocaleString() }, ...items].slice(0, 20));
-    setTab('Files');
-    if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri, { mimeType: 'application/pdf' });
-    Alert.alert('PDF ready', `${title} is saved in SG PDF Editor.`);
+  const chooseAndOpen = async () => {
+    try {
+      const files = await pickPdf(false);
+      if (files.length) await openAsset(files[0]);
+    } catch (e) { Alert.alert('Could not open PDF', e.message || 'Try another PDF.'); }
   };
 
-  const runTool = async id => {
-    if (id === 'split') { setSplitOpen(true); return; }
-    const tool = TOOLS.find(item => item[0] === id);
-    if (!tool?.[3]) {
-      Alert.alert('Coming soon', 'This tool is planned but is not implemented in this version.');
-      return;
-    }
+  const saveAndOpen = async (uri, title) => {
+    const info = await FileSystem.getInfoAsync(uri);
+    const doc = {
+      id: String(Date.now()), uri, title: cleanTitle(title),
+      size: info.size || 0, updatedAt: new Date().toISOString()
+    };
+    await addToRecent(doc);
+    setCurrentDoc(doc);
+    setPageNo(1);
+    setPageCount(0);
+    setPdfError('');
+    setScreen('viewer');
+  };
+
+  const withBusy = async (label, work) => {
+    if (busy) return;
     try {
       setBusy(true);
-      if (id === 'images') {
-        const result = await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ['images'], allowsMultipleSelection: true, quality: 0.92,
-        });
-        if (!result.canceled && result.assets?.length) {
-          const uri = await imagesToPdf(result.assets.map(asset => asset.uri));
-          await saveAndShare(uri, 'Images converted to PDF');
-        }
-      } else if (id === 'merge') {
-        const files = await pickPdfs(true);
+      setBusyText(label || 'Working on your PDF…');
+      await work();
+    } catch (e) {
+      Alert.alert('PDF operation failed', e?.message || 'The file could not be processed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openTool = async (id) => {
+    if (id === 'open') { await chooseAndOpen(); return; }
+    if (id === 'merge') {
+      await withBusy('Merging PDF files…', async () => {
+        const files = await pickPdf(true);
         if (files.length < 2) {
-          if (files.length) Alert.alert('Select at least two PDF files to merge.');
+          if (files.length === 1) Alert.alert('Select at least two PDF files to merge.');
           return;
         }
-        const uri = await mergePdfs(files.map(file => file.uri));
-        await saveAndShare(uri, 'PDF files merged');
-      } else if (id === 'rotate') {
-        const files = await pickPdfs(false);
-        if (files.length) {
-          const uri = await rotatePdf(files[0].uri, 90);
-          await saveAndShare(uri, 'PDF rotated by 90 degrees');
-        }
-      }
-    } catch (error) {
-      Alert.alert('PDF processing failed', error?.message || 'Please try another file.');
-    } finally {
-      setBusy(false);
+        const output = await mergePdfs(files.map(file => file.uri));
+        await saveAndOpen(output, 'Merged PDF');
+      });
+      return;
     }
-  };
+    if (id === 'images') {
+      await withBusy('Creating your PDF…', async () => {
+        const result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'], allowsMultipleSelection: true, quality: 0.94
+        });
+        if (result.canceled || !result.assets?.length) return;
+        const output = await imagesToPdf(result.assets.map(asset => asset.uri));
+        await saveAndOpen(output, 'Images to PDF');
+      });
+      return;
+    }
+    if (id === 'edit' && currentDoc) { setScreen('viewer'); return; }
 
-  const splitSelectedPdf = async () => {
-    setSplitOpen(false);
-    try {
-      setBusy(true);
-      const files = await pickPdfs(false);
+    let doc = currentDoc;
+    if (!doc) {
+      const files = await pickPdf(false);
       if (!files.length) return;
-      const pageCount = await getPdfPageCount(files[0].uri);
-      const first = Math.max(1, Number.parseInt(start, 10) || 1);
-      const last = Math.max(first, Number.parseInt(end, 10) || first);
-      if (last > pageCount) {
-        Alert.alert('Invalid page range', `This PDF contains ${pageCount} pages.`);
-        return;
-      }
-      const outputs = await splitPdf(files[0].uri, [{ start: first, end: last }]);
-      await saveAndShare(outputs[0], `Pages ${first}–${last} extracted`);
-    } catch (error) {
-      Alert.alert('Split failed', error?.message || 'Please try another file.');
-    } finally {
-      setBusy(false);
+      doc = await importAsset(files[0]);
+      setCurrentDoc(doc);
+      setScreen('viewer');
+      setPageNo(1);
     }
+    if (id === 'image') {
+      const image = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.95 });
+      if (image.canceled || !image.assets?.[0]) return;
+      setPhotoUri(image.assets[0].uri);
+    } else {
+      setPhotoUri(null);
+    }
+    if (id === 'forms') {
+      try { setFormFields(await listFormFields(doc.uri)); } catch (e) { setFormFields([]); }
+    }
+    const defaults = {
+      page: String(pageNo || 1), text: '', x: '10', y: '20', width: '45', height: '10',
+      fontSize: '18', start: '1', end: '1', angle: '90', order: '',
+      fieldName: '', fieldValue: '', watermark: 'CONFIDENTIAL', margin: '28'
+    };
+    setValues(defaults);
+    setActiveTool(id);
   };
 
-  const card = (item) => (
-    <TouchableOpacity key={item[0]} onPress={() => runTool(item[0])} style={styles.toolCard} activeOpacity={0.8}>
-      <View style={styles.toolIcon}><Ionicons name={item[2]} size={22} color={RED} /></View>
-      <Text style={styles.toolTitle}>{item[1]}</Text>
-      {!item[3] && <Text style={styles.comingSoon}>COMING SOON</Text>}
-    </TouchableOpacity>
+  const applyTool = async () => {
+    if (!currentDoc?.uri) return;
+    const tool = activeTool;
+    await withBusy('Applying changes…', async () => {
+      const p = Math.max(1, parseInt(values.page || pageNo || '1', 10) || 1);
+      const rect = {
+        page: p - 1, x: Number(values.x), y: Number(values.y),
+        width: Number(values.width), height: Number(values.height)
+      };
+      let output;
+      let name = 'Edited PDF';
+      switch (tool) {
+        case 'text':
+          output = await drawTextOverlay(currentDoc.uri, { ...rect, text: values.text, fontSize: Number(values.fontSize) || 18 });
+          name = 'Text added PDF'; break;
+        case 'cover':
+          output = await coverAndReplace(currentDoc.uri, { ...rect, text: values.text, fontSize: Number(values.fontSize) || 16 });
+          name = 'Covered and replaced PDF'; break;
+        case 'highlight':
+          output = await drawHighlight(currentDoc.uri, rect);
+          name = 'Highlighted PDF'; break;
+        case 'sign':
+          output = await drawTextOverlay(currentDoc.uri, { ...rect, text: values.text, fontSize: Number(values.fontSize) || 22, signature: true });
+          name = 'Signed PDF'; break;
+        case 'image':
+          if (!photoUri) throw new Error('Choose an image first.');
+          output = await addImageOverlay(currentDoc.uri, photoUri, p - 1);
+          name = 'Image added PDF'; break;
+        case 'watermark':
+          output = await addWatermark(currentDoc.uri, values.watermark || 'CONFIDENTIAL');
+          name = 'Watermarked PDF'; break;
+        case 'numbers':
+          output = await addPageNumbers(currentDoc.uri, Number(values.margin) || 28);
+          name = 'Numbered PDF'; break;
+        case 'split': {
+          const start = Math.max(1, parseInt(values.start, 10) || 1);
+          const end = Math.max(start, parseInt(values.end, 10) || start);
+          const outputs = await splitPdf(currentDoc.uri, [{ start, end }]);
+          output = outputs[0]; name = 'Pages ' + start + '-' + end; break;
+        }
+        case 'rotate': {
+          const page = parseInt(values.page, 10);
+          output = await rotatePdf(currentDoc.uri, Number(values.angle) || 90, page > 0 ? [page - 1] : undefined);
+          name = 'Rotated PDF'; break;
+        }
+        case 'delete':
+          output = await deletePage(currentDoc.uri, p - 1);
+          name = 'Page removed PDF'; break;
+        case 'reorder': {
+          const order = (values.order || '').split(',').map(v => parseInt(v.trim(), 10)).filter(v => Number.isFinite(v));
+          output = await reorderPages(currentDoc.uri, order);
+          name = 'Reordered PDF'; break;
+        }
+        case 'blank':
+          output = await insertBlankPage(currentDoc.uri, p - 1);
+          name = 'Blank page inserted'; break;
+        case 'forms':
+          output = await fillFormField(currentDoc.uri, values.fieldName, values.fieldValue || '');
+          name = 'Filled PDF form'; break;
+        default:
+          throw new Error('This editing action is not available yet.');
+      }
+      setActiveTool(null);
+      await saveAndOpen(output, name);
+    });
+  };
+
+  const exportCurrent = async () => {
+    if (!currentDoc?.uri) return;
+    await withBusy('Preparing export…', async () => {
+      if (Platform.OS === 'android' && FileSystem.StorageAccessFramework) {
+        const permission = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
+        if (!permission.granted) return;
+        const target = await FileSystem.StorageAccessFramework.createFileAsync(
+          permission.directoryUri, (currentDoc.title || 'Document') + '.pdf', 'application/pdf'
+        );
+        const data = await FileSystem.readAsStringAsync(currentDoc.uri, { encoding: FileSystem.EncodingType.Base64 });
+        await FileSystem.writeAsStringAsync(target, data, { encoding: FileSystem.EncodingType.Base64 });
+        Alert.alert('Saved successfully', 'Your PDF was saved to the selected folder.');
+      } else {
+        await Sharing.shareAsync(currentDoc.uri, { mimeType: 'application/pdf' });
+      }
+    });
+  };
+
+  const shareCurrent = async () => {
+    if (!currentDoc?.uri) return;
+    if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(currentDoc.uri, { mimeType: 'application/pdf' });
+    else Alert.alert('Sharing unavailable', 'Your device does not support sharing.');
+  };
+
+  const openRecent = async (doc) => {
+    const info = await FileSystem.getInfoAsync(doc.uri);
+    if (!info.exists) {
+      Alert.alert('File not found', 'This PDF is no longer stored on this device.');
+      return;
+    }
+    setCurrentDoc(doc);
+    setPageNo(1);
+    setPageCount(0);
+    setPdfError('');
+    setScreen('viewer');
+    await addToRecent({ ...doc, updatedAt: new Date().toISOString() });
+  };
+
+  const removeRecent = (doc) => {
+    Alert.alert('Remove from recent?', 'This removes the history entry. The saved PDF file is not deleted.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => {
+        setRecent(old => {
+          const next = old.filter(item => item.uri !== doc.uri);
+          persistRecent(next);
+          return next;
+        });
+      }}
+    ]);
+  };
+
+  const filteredTools = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? TOOLS.filter(t => (t.name + ' ' + t.detail).toLowerCase().includes(q)) : TOOLS;
+  }, [query]);
+
+  const renderToolFields = () => {
+    const input = (key, label, placeholder, keyboardType = 'default') => (
+      <View style={styles.formField} key={key}>
+        <Text style={styles.formLabel}>{label}</Text>
+        <TextInput
+          value={String(values[key] ?? '')}
+          onChangeText={v => updateValue(key, v)}
+          placeholder={placeholder}
+          placeholderTextColor={C.faint}
+          keyboardType={keyboardType}
+          style={styles.formInput}
+          autoCapitalize={['text','watermark','fieldValue'].includes(key) ? 'sentences' : 'none'}
+          multiline={key === 'text' || key === 'fieldValue'}
+        />
+      </View>
+    );
+    const coordinateFields = (
+      <View style={styles.twoColumns}>
+        {input('page', 'Page number', '1', 'number-pad')}
+        {input('fontSize', 'Text size', '18', 'number-pad')}
+      </View>
+    );
+    if (activeTool === 'text') return <>
+      {input('text', 'Text to add', 'Enter your text')}
+      {coordinateFields}
+      <View style={styles.twoColumns}>{input('x', 'Left position (%)', '10', 'numeric')}{input('y', 'Top position (%)', '20', 'numeric')}</View>
+    </>;
+    if (activeTool === 'cover') return <>
+      <Text style={styles.modalHint}>Covers a selected rectangle with white and draws replacement text over it. This is a visual overlay, not secure redaction.</Text>
+      {input('text', 'Replacement text', 'Type replacement text')}
+      {coordinateFields}
+      <View style={styles.twoColumns}>{input('x', 'Left (%)', '10', 'numeric')}{input('y', 'Top (%)', '20', 'numeric')}</View>
+      <View style={styles.twoColumns}>{input('width', 'Box width (%)', '45', 'numeric')}{input('height', 'Box height (%)', '10', 'numeric')}</View>
+    </>;
+    if (activeTool === 'highlight') return <>
+      {input('page', 'Page number', String(pageNo), 'number-pad')}
+      <View style={styles.twoColumns}>{input('x', 'Left (%)', '10', 'numeric')}{input('y', 'Top (%)', '20', 'numeric')}</View>
+      <View style={styles.twoColumns}>{input('width', 'Width (%)', '45', 'numeric')}{input('height', 'Height (%)', '10', 'numeric')}</View>
+      <Text style={styles.modalHint}>Position and size are percentages of the selected page.</Text>
+    </>;
+    if (activeTool === 'sign') return <>
+      {input('text', 'Signature text', 'Type your full name')}
+      {coordinateFields}
+      <View style={styles.twoColumns}>{input('x', 'Left position (%)', '10', 'numeric')}{input('y', 'Top position (%)', '75', 'numeric')}</View>
+      <Text style={styles.modalHint}>This places a typed italic signature. A hand-drawn signature pad is not included yet.</Text>
+    </>;
+    if (activeTool === 'image') return <>
+      <Text style={styles.modalHint}>{photoUri ? 'Image selected. It will be placed near the centre of the chosen page.' : 'No image selected.'}</Text>
+      {input('page', 'Page number', String(pageNo), 'number-pad')}
+    </>;
+    if (activeTool === 'watermark') return <>{input('watermark', 'Watermark text', 'CONFIDENTIAL')}</>;
+    if (activeTool === 'numbers') return <>{input('margin', 'Bottom margin (points)', '28', 'numeric')}</>;
+    if (activeTool === 'split') return <View style={styles.twoColumns}>{input('start', 'First page', '1', 'number-pad')}{input('end', 'Last page', '1', 'number-pad')}</View>;
+    if (activeTool === 'rotate') return <>
+      {input('angle', 'Rotation (90, 180 or 270)', '90', 'number-pad')}
+      {input('page', 'Specific page (0 = all pages)', '0', 'number-pad')}
+    </>;
+    if (activeTool === 'delete' || activeTool === 'blank') return <>{input('page', activeTool === 'delete' ? 'Page to delete' : 'Insert after page', String(pageNo), 'number-pad')}</>;
+    if (activeTool === 'reorder') return <>
+      {input('order', 'New page order', '3,1,2')}
+      <Text style={styles.modalHint}>Enter every page number once in the new sequence. Example: 3,1,2.</Text>
+    </>;
+    if (activeTool === 'forms') return <>
+      <Text style={styles.modalHint}>Supported fields found: {formFields.length ? formFields.map(f => f.name).join(', ') : 'No supported form fields detected.'}</Text>
+      {input('fieldName', 'Exact field name', 'Field name')}
+      {input('fieldValue', 'Value', 'Enter field value')}
+    </>;
+    return null;
+  };
+
+  const renderHome = () => (
+    <ScrollView contentContainerStyle={styles.homeContent} keyboardShouldPersistTaps="handled">
+      <View style={styles.hero}>
+        <View style={styles.heroTop}>
+          <Image source={require('./assets/sg-pdf-editor-icon.png')} style={styles.logo} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.brand}>SG PDF Editor</Text>
+            <Text style={styles.brandSub}>READ · EDIT · ORGANIZE · EXPORT</Text>
+          </View>
+          <View style={styles.proPill}><Ionicons name="sparkles" size={13} color={C.orange} /><Text style={styles.proPillText}>PRO</Text></View>
+        </View>
+        <Text style={styles.heroTitle}>Your PDFs.{"\n"}Fully in control.</Text>
+        <Text style={styles.heroBody}>A clean workspace for reading, editing, arranging and sharing your documents.</Text>
+        <ActionButton title="Open a PDF" icon="folder-open-outline" onPress={chooseAndOpen} />
+        <Pressable onPress={() => openTool('images')} style={styles.heroSecondary}>
+          <Ionicons name="images-outline" size={18} color={C.text} />
+          <Text style={styles.heroSecondaryText}>Create PDF from photos</Text>
+          <Ionicons name="arrow-forward" size={17} color={C.muted} />
+        </Pressable>
+      </View>
+
+      <View style={styles.sectionHeader}>
+        <View><Text style={styles.sectionTitle}>PDF workspace</Text><Text style={styles.sectionSub}>Tools available in this build</Text></View>
+        <Text style={styles.countLabel}>{TOOLS.length} TOOLS</Text>
+      </View>
+      <View style={styles.searchBox}>
+        <Ionicons name="search" size={18} color={C.muted} />
+        <TextInput value={query} onChangeText={setQuery} placeholder="Find a PDF tool…" placeholderTextColor={C.faint} style={styles.searchInput} />
+        {query ? <Pressable onPress={() => setQuery('')}><Ionicons name="close-circle" size={18} color={C.muted} /></Pressable> : null}
+      </View>
+      <View style={styles.toolsGrid}>
+        {filteredTools.filter(item => item.id !== 'edit').map(item => <SmallTool key={item.id} item={item} onPress={() => openTool(item.id)} />)}
+      </View>
+      <View style={styles.sectionHeader}>
+        <View><Text style={styles.sectionTitle}>Recent documents</Text><Text style={styles.sectionSub}>Your history stays on this device</Text></View>
+        <Pressable onPress={() => setScreen('recent')}><Text style={styles.viewAll}>View all</Text></Pressable>
+      </View>
+      {recent.slice(0, 3).length ? recent.slice(0, 3).map(doc => (
+        <Pressable key={doc.uri} onPress={() => openRecent(doc)} style={styles.recentCard}>
+          <View style={styles.pdfBadge}><Ionicons name="document-text" size={21} color={C.red} /></View>
+          <View style={{ flex: 1 }}>
+            <Text numberOfLines={1} style={styles.recentTitle}>{doc.title}</Text>
+            <Text style={styles.recentMeta}>{prettySize(doc.size)} · {new Date(doc.updatedAt).toLocaleDateString()}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={C.faint} />
+        </Pressable>
+      )) : <View style={styles.emptyCard}><Ionicons name="time-outline" size={25} color={C.faint} /><Text style={styles.emptyTitle}>No recent PDFs</Text><Text style={styles.emptyText}>Open or create a document and it will appear here.</Text></View>}
+      <Text style={styles.privacy}>Your files are saved inside this app. Share or export only when you choose.</Text>
+    </ScrollView>
+  );
+
+  const renderRecent = () => (
+    <ScrollView contentContainerStyle={styles.homeContent}>
+      <Text style={styles.sectionTitle}>Recent documents</Text>
+      <Text style={styles.sectionSub}>Your saved history across app restarts</Text>
+      {recent.length ? recent.map(doc => (
+        <View key={doc.uri} style={styles.recentCard}>
+          <Pressable onPress={() => openRecent(doc)} style={styles.recentOpen}>
+            <View style={styles.pdfBadge}><Ionicons name="document-text" size={21} color={C.red} /></View>
+            <View style={{ flex: 1 }}>
+              <Text numberOfLines={1} style={styles.recentTitle}>{doc.title}</Text>
+              <Text style={styles.recentMeta}>{prettySize(doc.size)} · {new Date(doc.updatedAt).toLocaleString()}</Text>
+            </View>
+          </Pressable>
+          <Pressable onPress={() => removeRecent(doc)} hitSlop={12} style={styles.moreButton}><Ionicons name="ellipsis-vertical" size={19} color={C.muted} /></Pressable>
+        </View>
+      )) : <View style={styles.emptyCard}><Ionicons name="folder-open-outline" size={28} color={C.faint} /><Text style={styles.emptyTitle}>Nothing here yet</Text><Text style={styles.emptyText}>Your opened and edited PDFs will be collected here.</Text></View>}
+    </ScrollView>
+  );
+
+  const renderViewer = () => (
+    <View style={styles.viewerScreen}>
+      <View style={styles.viewerHeader}>
+        <Pressable style={styles.headerIcon} onPress={() => setScreen('home')}><Ionicons name="arrow-back" size={22} color={C.text} /></Pressable>
+        <View style={{ flex: 1 }}>
+          <Text numberOfLines={1} style={styles.viewerTitle}>{currentDoc?.title || 'PDF document'}</Text>
+          <Text style={styles.viewerSub}>{pageCount ? 'Page ' + pageNo + ' of ' + pageCount : 'PDF viewer'}</Text>
+        </View>
+        <Pressable style={styles.headerIcon} onPress={shareCurrent}><Ionicons name="share-social-outline" size={21} color={C.text} /></Pressable>
+        <Pressable style={styles.headerIcon} onPress={exportCurrent}><Ionicons name="download-outline" size={22} color={C.text} /></Pressable>
+      </View>
+      <View style={styles.pdfCanvas}>
+        {currentDoc ? (
+          <Pdf
+            key={currentDoc.uri}
+            source={{ uri: currentDoc.uri, cache: false }}
+            style={styles.pdf}
+            trustAllCerts={false}
+            enableAntialiasing
+            enableAnnotationRendering
+            fitPolicy={0}
+            minScale={1}
+            maxScale={5}
+            spacing={10}
+            onLoadComplete={(numberOfPages) => { setPageCount(numberOfPages); setPdfError(''); }}
+            onPageChanged={(page) => setPageNo(page)}
+            onError={(error) => setPdfError(error?.message || 'This PDF could not be rendered.')}
+            onPressLink={(url) => Alert.alert('PDF link', url)}
+          />
+        ) : null}
+        {pdfError ? <View style={styles.viewerError}><Ionicons name="alert-circle-outline" size={28} color={C.red} /><Text style={styles.viewerErrorTitle}>Unable to render this PDF</Text><Text style={styles.viewerErrorText}>{pdfError}</Text><Text style={styles.viewerErrorText}>The file may be damaged, encrypted or unsupported.</Text></View> : null}
+      </View>
+      <View style={styles.editToolbar}>
+        <View style={styles.editToolbarTop}>
+          <Text style={styles.toolbarTitle}>Quick edit</Text>
+          <Text style={styles.toolbarPage}>{pageCount ? 'PAGE ' + pageNo + ' / ' + pageCount : ''}</Text>
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolbarScroll}>
+          {['text','cover','image','highlight','sign','forms','rotate','split','reorder','delete','watermark','numbers'].map(id => {
+            const item = TOOLS.find(t => t.id === id);
+            return <Pressable key={id} onPress={() => openTool(id)} style={styles.toolbarItem}>
+              <Ionicons name={item.icon} size={19} color={item.color} />
+              <Text style={styles.toolbarItemText}>{item.name}</Text>
+            </Pressable>;
+          })}
+        </ScrollView>
+        <View style={styles.editorBottom}>
+          <ActionButton title="All tools" icon="grid-outline" secondary onPress={() => setScreen('home')} />
+          <ActionButton title="Save to device" icon="download-outline" onPress={exportCurrent} />
+        </View>
+      </View>
+    </View>
   );
 
   return (
     <SafeAreaView style={styles.safe}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F6F8FB" />
-      <View style={styles.header}>
-        <View style={styles.brandRow}>
-          <View style={styles.logo}><Ionicons name="document-text" size={23} color="#FFFFFF" /></View>
-          <View><Text style={styles.brand}>SG PDF Editor</Text><Text style={styles.subtitle}>Your documents, simplified</Text></View>
-        </View>
-        <TouchableOpacity style={styles.proButton} onPress={() => Alert.alert('SG PDF Editor Pro', 'Subscriptions will be enabled after Google Play Billing is integrated.')}>
-          <Text style={styles.proText}>✦ Go Pro</Text>
-        </TouchableOpacity>
-      </View>
-
-      <ScrollView contentContainerStyle={styles.content}>
-        {tab === 'Home' ? (
-          <>
-            <View style={styles.hero}>
-              <Text style={styles.eyebrow}>PDF TOOLKIT</Text>
-              <Text style={styles.heroTitle}>Everything you need.{'\n'}One simple app.</Text>
-              <Text style={styles.smallText}>Supported operations process your documents directly on your device.</Text>
+      <StatusBar barStyle="light-content" backgroundColor={C.bg} />
+      {screen === 'viewer' ? renderViewer() : (
+        <>
+          <View style={styles.topHeader}>
+            <View style={styles.topBrand}>
+              <Image source={require('./assets/sg-pdf-editor-icon.png')} style={styles.topLogo} />
+              <View><Text style={styles.topBrandName}>SG PDF Editor</Text><Text style={styles.topBrandLine}>DOCUMENT WORKSPACE</Text></View>
             </View>
-            <View style={styles.sectionRow}><Text style={styles.sectionTitle}>All PDF tools</Text><Text style={styles.smallText}>12 tools</Text></View>
-            <View style={styles.grid}>{TOOLS.map(card)}</View>
-            <Text style={styles.privacy}>Your selected files stay on your device for supported offline tools. Cloud processing is not connected yet.</Text>
-          </>
-        ) : (
-          <>
-            <Text style={styles.sectionTitle}>Recent files</Text>
-            <Text style={styles.filesIntro}>Files created during this app session.</Text>
-            {recent.length ? recent.map((file, index) => (
-              <TouchableOpacity key={`${file.uri}-${index}`} style={styles.fileRow} onPress={() => Sharing.shareAsync(file.uri)}>
-                <Ionicons name="document-text-outline" size={23} color={RED} />
-                <View style={{ flex: 1 }}><Text style={styles.fileName}>{file.title}</Text><Text style={styles.fileTime}>{file.time}</Text></View>
-                <Ionicons name="share-outline" size={18} color="#667085" />
-              </TouchableOpacity>
-            )) : <Text style={styles.empty}>No files yet. Your processed PDFs will appear here.</Text>}
-          </>
-        )}
-        {busy && <View style={styles.loading}><ActivityIndicator color={RED} /><Text style={styles.loadingText}>Processing document…</Text></View>}
-      </ScrollView>
-
-      <View style={styles.bottomNav}>
-        <TouchableOpacity onPress={() => setTab('Home')} style={styles.navItem}><Ionicons name="home" size={20} color={tab === 'Home' ? RED : '#667085'} /><Text style={[styles.navText, tab === 'Home' && styles.activeNav]}>Home</Text></TouchableOpacity>
-        <TouchableOpacity onPress={() => setTab('Files')} style={styles.navItem}><Ionicons name="folder-outline" size={20} color={tab === 'Files' ? RED : '#667085'} /><Text style={[styles.navText, tab === 'Files' && styles.activeNav]}>Files</Text></TouchableOpacity>
-        <TouchableOpacity onPress={() => Alert.alert('Settings', 'Settings will be added in a future update.')} style={styles.navItem}><Ionicons name="settings-outline" size={20} color="#667085" /><Text style={styles.navText}>Settings</Text></TouchableOpacity>
-      </View>
-
-      <Modal visible={splitOpen} transparent animationType="fade" onRequestClose={() => setSplitOpen(false)}>
-        <View style={styles.overlay}><View style={styles.modal}>
-          <Text style={styles.modalTitle}>Split PDF</Text><Text style={styles.smallText}>Choose the page range to extract.</Text>
-          <View style={styles.rangeRow}>
-            <View style={{ flex: 1 }}><Text style={styles.rangeLabel}>From page</Text><TextInput value={start} onChangeText={setStart} keyboardType="number-pad" style={styles.input} /></View>
-            <View style={{ flex: 1 }}><Text style={styles.rangeLabel}>To page</Text><TextInput value={end} onChangeText={setEnd} keyboardType="number-pad" style={styles.input} /></View>
+            <Pressable style={styles.headerIcon} onPress={() => Alert.alert('SG PDF Editor', 'Your PDF workspace. Files are stored locally on your device.')}><Ionicons name="settings-outline" size={21} color={C.muted} /></Pressable>
           </View>
-          <TouchableOpacity onPress={splitSelectedPdf} style={styles.primaryButton}><Text style={styles.primaryButtonText}>Choose PDF and split</Text></TouchableOpacity>
-          <TouchableOpacity onPress={() => setSplitOpen(false)} style={styles.cancelButton}><Text style={styles.smallText}>Cancel</Text></TouchableOpacity>
-        </View></View>
+          {screen === 'recent' ? renderRecent() : renderHome()}
+          <View style={styles.bottomNav}>
+            <Pressable onPress={() => setScreen('home')} style={styles.navItem}><Ionicons name="home" size={20} color={screen === 'home' ? C.red : C.faint} /><Text style={[styles.navText, screen === 'home' && styles.navActive]}>Home</Text></Pressable>
+            <Pressable onPress={() => setScreen('recent')} style={styles.navItem}><Ionicons name="time-outline" size={20} color={screen === 'recent' ? C.red : C.faint} /><Text style={[styles.navText, screen === 'recent' && styles.navActive]}>Recent</Text></Pressable>
+            <Pressable onPress={chooseAndOpen} style={styles.navItem}><Ionicons name="folder-open-outline" size={20} color={C.faint} /><Text style={styles.navText}>Open PDF</Text></Pressable>
+          </View>
+        </>
+      )}
+
+      <Modal visible={!!activeTool} transparent animationType="slide" onRequestClose={() => setActiveTool(null)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHandle} />
+            <View style={styles.modalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modalTitle}>{TOOLS.find(t => t.id === activeTool)?.name || 'Edit PDF'}</Text>
+                <Text style={styles.modalSubtitle}>Changes are applied to a new copy.</Text>
+              </View>
+              <Pressable onPress={() => setActiveTool(null)} style={styles.closeButton}><Ionicons name="close" size={22} color={C.text} /></Pressable>
+            </View>
+            <ScrollView style={styles.modalScroll} keyboardShouldPersistTaps="handled">
+              {renderToolFields()}
+            </ScrollView>
+            <View style={styles.modalActions}>
+              <ActionButton title="Cancel" secondary onPress={() => setActiveTool(null)} />
+              <ActionButton title="Apply changes" icon="checkmark" onPress={applyTool} />
+            </View>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
+
+      {busy ? (
+        <View style={styles.busyOverlay}>
+          <View style={styles.busyCard}><ActivityIndicator size="large" color={C.red} /><Text style={styles.busyTitle}>{busyText}</Text><Text style={styles.busySub}>Please keep the app open while this finishes.</Text></View>
+        </View>
+      ) : null}
     </SafeAreaView>
   );
 }
 
-const styles = {
-  safe: { flex: 1, backgroundColor: '#F6F8FB' },
-  header: { padding: 18, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  logo: { backgroundColor: RED, padding: 10, borderRadius: 12 },
-  brand: { fontSize: 19, fontWeight: '800', color: '#182230' },
-  subtitle: { color: '#667085', fontSize: 11 },
-  proButton: { backgroundColor: '#FFF0F0', padding: 10, borderRadius: 18 },
-  proText: { color: RED, fontWeight: '800' },
-  content: { padding: 18, paddingBottom: 28 },
-  hero: { padding: 20, backgroundColor: '#FFF0EF', borderRadius: 20, marginBottom: 22 },
-  eyebrow: { color: RED, fontWeight: '800', fontSize: 10, letterSpacing: 1.5 },
-  heroTitle: { color: '#182230', fontSize: 25, lineHeight: 31, fontWeight: '800', marginTop: 8 },
-  smallText: { color: '#667085', fontSize: 12, marginTop: 8 },
-  sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  sectionTitle: { color: '#182230', fontSize: 18, fontWeight: '800' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
-  toolCard: { width: '31.5%', minHeight: 112, backgroundColor: '#FFFFFF', padding: 10, marginBottom: 10, borderRadius: 15, borderWidth: 1, borderColor: '#EFF1F5' },
-  toolIcon: { backgroundColor: '#FFF0F0', width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
-  toolTitle: { color: '#182230', fontSize: 11, fontWeight: '800' },
-  comingSoon: { color: '#9A6A21', fontSize: 7, fontWeight: '800', marginTop: 5 },
-  privacy: { color: '#3E6B55', fontSize: 10, backgroundColor: '#EAF7F0', padding: 12, borderRadius: 12, marginTop: 8 },
-  filesIntro: { color: '#667085', fontSize: 12, marginVertical: 14 },
-  fileRow: { flexDirection: 'row', gap: 12, alignItems: 'center', backgroundColor: '#FFFFFF', padding: 13, borderRadius: 13, marginBottom: 8 },
-  fileName: { color: '#182230', fontWeight: '700', fontSize: 12 },
-  fileTime: { color: '#667085', fontSize: 10, marginTop: 3 },
-  empty: { color: '#667085', backgroundColor: '#FFFFFF', padding: 24, textAlign: 'center', borderRadius: 16 },
-  loading: { flexDirection: 'row', gap: 10, padding: 14, backgroundColor: '#FFFFFF', borderRadius: 12, marginTop: 15, alignItems: 'center' },
-  loadingText: { color: '#182230', fontSize: 12 },
-  bottomNav: { flexDirection: 'row', justifyContent: 'space-around', backgroundColor: '#FFFFFF', borderTopWidth: 1, borderTopColor: '#E8ECF2', paddingVertical: 10 },
-  navItem: { alignItems: 'center', gap: 3 },
-  navText: { color: '#667085', fontSize: 10 },
-  activeNav: { color: RED },
-  overlay: { flex: 1, backgroundColor: 'rgba(16,24,40,0.45)', justifyContent: 'center', padding: 22 },
-  modal: { backgroundColor: '#FFFFFF', borderRadius: 20, padding: 20 },
-  modalTitle: { color: '#182230', fontWeight: '800', fontSize: 18 },
-  rangeRow: { flexDirection: 'row', gap: 12, marginVertical: 18 },
-  rangeLabel: { color: '#667085', fontSize: 11 },
-  input: { borderWidth: 1, borderColor: '#E8ECF2', padding: 12, borderRadius: 10, marginTop: 5, color: '#182230' },
-  primaryButton: { backgroundColor: RED, borderRadius: 12, padding: 14, alignItems: 'center' },
-  primaryButtonText: { color: '#FFFFFF', fontWeight: '800' },
-  cancelButton: { padding: 12, alignItems: 'center' },
-};
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: C.bg },
+  topHeader: { height: 66, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: C.line },
+  topBrand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  topLogo: { width: 38, height: 38, borderRadius: 11 },
+  topBrandName: { color: C.text, fontSize: 16, fontWeight: '900', letterSpacing: -0.3 },
+  topBrandLine: { color: C.faint, fontSize: 8, fontWeight: '800', letterSpacing: 1.25, marginTop: 2 },
+  headerIcon: { width: 40, height: 40, borderRadius: 13, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
+  homeContent: { paddingHorizontal: 17, paddingTop: 17, paddingBottom: 28 },
+  hero: { padding: 18, borderRadius: 23, backgroundColor: '#191B27', borderWidth: 1, borderColor: '#343044', marginBottom: 25, overflow: 'hidden' },
+  heroTop: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 18 },
+  logo: { width: 48, height: 48, borderRadius: 14 },
+  brand: { color: C.text, fontSize: 17, fontWeight: '900' },
+  brandSub: { color: C.muted, fontSize: 8, letterSpacing: 1, fontWeight: '800', marginTop: 4 },
+  proPill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20, backgroundColor: '#3A2B21' },
+  proPillText: { color: C.orange, fontWeight: '900', fontSize: 9, letterSpacing: 0.6 },
+  heroTitle: { color: C.text, fontSize: 31, lineHeight: 35, fontWeight: '900', letterSpacing: -1.1 },
+  heroBody: { color: C.muted, fontSize: 12, lineHeight: 18, marginTop: 9, marginBottom: 17, maxWidth: 275 },
+  actionButton: { minHeight: 46, borderRadius: 14, paddingHorizontal: 15, backgroundColor: C.red, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, flex: 1 },
+  secondaryButton: { backgroundColor: C.card2, borderWidth: 1, borderColor: C.line },
+  actionButtonText: { color: '#FFFFFF', fontWeight: '900', fontSize: 12 },
+  heroSecondary: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingTop: 15, paddingBottom: 2 },
+  heroSecondaryText: { color: C.text, fontSize: 12, fontWeight: '700', flex: 1 },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, marginTop: 3 },
+  sectionTitle: { color: C.text, fontSize: 18, fontWeight: '900', letterSpacing: -0.4 },
+  sectionSub: { color: C.muted, fontSize: 10, marginTop: 3 },
+  countLabel: { color: C.faint, fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
+  viewAll: { color: C.red, fontSize: 11, fontWeight: '800' },
+  searchBox: { height: 44, borderRadius: 13, backgroundColor: C.panel, borderWidth: 1, borderColor: C.line, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
+  searchInput: { color: C.text, fontSize: 12, flex: 1, paddingVertical: 0 },
+  toolsGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginBottom: 24 },
+  toolCard: { width: '31.6%', minHeight: 111, padding: 10, backgroundColor: C.panel, borderRadius: 15, borderWidth: 1, borderColor: C.line, marginBottom: 9 },
+  toolIcon: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
+  toolName: { color: C.text, fontSize: 10, fontWeight: '800' },
+  toolDetail: { color: C.faint, fontSize: 8, lineHeight: 11, marginTop: 4 },
+  recentCard: { minHeight: 62, backgroundColor: C.panel, borderWidth: 1, borderColor: C.line, borderRadius: 14, paddingHorizontal: 11, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
+  recentOpen: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  pdfBadge: { width: 38, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#3B2029' },
+  recentTitle: { color: C.text, fontSize: 11, fontWeight: '800' },
+  recentMeta: { color: C.faint, fontSize: 9, marginTop: 4 },
+  moreButton: { width: 28, height: 34, alignItems: 'center', justifyContent: 'center' },
+  emptyCard: { alignItems: 'center', justifyContent: 'center', padding: 25, borderRadius: 15, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel, marginBottom: 10 },
+  emptyTitle: { color: C.text, fontWeight: '800', fontSize: 13, marginTop: 9 },
+  emptyText: { color: C.muted, fontSize: 10, textAlign: 'center', marginTop: 5, lineHeight: 16 },
+  privacy: { color: C.faint, fontSize: 9, textAlign: 'center', marginTop: 10, lineHeight: 14, paddingHorizontal: 12 },
+  bottomNav: { height: 61, flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.panel },
+  navItem: { alignItems: 'center', justifyContent: 'center', gap: 3, flex: 1 },
+  navText: { color: C.faint, fontSize: 9, fontWeight: '700' },
+  navActive: { color: C.red },
+  viewerScreen: { flex: 1, paddingBottom: 5 },
+  viewerHeader: { minHeight: 61, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: C.line },
+  viewerTitle: { color: C.text, fontSize: 12, fontWeight: '800' },
+  viewerSub: { color: C.muted, fontSize: 9, marginTop: 3 },
+  pdfCanvas: { flex: 1, marginHorizontal: 8, marginTop: 8, marginBottom: 7, borderRadius: 15, overflow: 'hidden', backgroundColor: '#343A45', minHeight: 230 },
+  pdf: { flex: 1, width: SCREEN_W - 16, backgroundColor: '#343A45' },
+  viewerError: { position: 'absolute', left: 12, right: 12, top: 70, alignItems: 'center', padding: 20, backgroundColor: C.panel, borderRadius: 14 },
+  viewerErrorTitle: { color: C.text, fontSize: 14, fontWeight: '800', marginTop: 8 },
+  viewerErrorText: { color: C.muted, fontSize: 10, textAlign: 'center', marginTop: 5 },
+  editToolbar: { paddingTop: 9, paddingBottom: 9, backgroundColor: C.panel, borderTopWidth: 1, borderColor: C.line },
+  editToolbarTop: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 15, paddingBottom: 7 },
+  toolbarTitle: { color: C.text, fontSize: 12, fontWeight: '900' },
+  toolbarPage: { color: C.faint, fontSize: 8, fontWeight: '800' },
+  toolbarScroll: { paddingHorizontal: 9, gap: 4 },
+  toolbarItem: { width: 66, height: 55, alignItems: 'center', justifyContent: 'center', gap: 5, borderRadius: 10, backgroundColor: C.card },
+  toolbarItemText: { color: C.muted, fontSize: 8, fontWeight: '700' },
+  editorBottom: { flexDirection: 'row', gap: 9, paddingHorizontal: 12, paddingTop: 9 },
+  modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.68)' },
+  modalSheet: { maxHeight: '88%', borderTopLeftRadius: 25, borderTopRightRadius: 25, backgroundColor: C.panel, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 18, borderWidth: 1, borderColor: C.line },
+  modalHandle: { width: 38, height: 4, borderRadius: 3, backgroundColor: C.faint, alignSelf: 'center', marginBottom: 15 },
+  modalHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
+  modalTitle: { color: C.text, fontSize: 18, fontWeight: '900' },
+  modalSubtitle: { color: C.muted, fontSize: 10, marginTop: 3 },
+  closeButton: { height: 35, width: 35, borderRadius: 11, backgroundColor: C.card2, alignItems: 'center', justifyContent: 'center' },
+  modalScroll: { flexGrow: 0 },
+  modalHint: { color: C.muted, fontSize: 10, lineHeight: 15, backgroundColor: C.card, borderRadius: 10, padding: 10, marginBottom: 10 },
+  formField: { flex: 1, marginBottom: 11 },
+  formLabel: { color: C.muted, fontSize: 10, fontWeight: '800', marginBottom: 6 },
+  formInput: { minHeight: 43, maxHeight: 100, borderWidth: 1, borderColor: C.line, borderRadius: 11, paddingHorizontal: 11, paddingVertical: 9, color: C.text, backgroundColor: C.card, fontSize: 12 },
+  twoColumns: { flexDirection: 'row', gap: 10 },
+  modalActions: { flexDirection: 'row', gap: 9, paddingTop: 9 },
+  busyOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(3,5,9,0.76)', alignItems: 'center', justifyContent: 'center', zIndex: 50 },
+  busyCard: { width: '82%', padding: 22, alignItems: 'center', backgroundColor: C.panel, borderRadius: 20, borderWidth: 1, borderColor: C.line },
+  busyTitle: { color: C.text, fontWeight: '900', fontSize: 13, marginTop: 14 },
+  busySub: { color: C.muted, fontSize: 10, marginTop: 6, textAlign: 'center' }
+});

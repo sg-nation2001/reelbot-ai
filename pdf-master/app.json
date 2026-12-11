@@ -2,14 +2,18 @@
   "expo": {
     "name": "SG PDF Editor",
     "slug": "sg-pdf-editor",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
     "scheme": "sgpdfeditor",
+    "icon": "./assets/sg-pdf-editor-icon.png",
     "android": {
       "package": "com.sgnation.sgpdfeditor",
-      "versionCode": 1,
-      "permissions": [],
+      "versionCode": 2,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/sg-pdf-editor-icon.png",
+        "backgroundColor": "#A90F27"
+      },
       "edgeToEdgeEnabled": true
     },
     "plugins": [
@@ -17,9 +21,17 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "SG PDF Editor needs photo access only when you choose images to convert into a PDF."
+          "photosPermission": "SG PDF Editor needs photo access only when you choose images to add or convert to PDF."
         }
-      ]
-    ]
+      ],
+      "@config-plugins/react-native-blob-util",
+      "@config-plugins/react-native-pdf"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "9a74411a-65da-41d3-b1c0-abd458c8bcc4"
+      }
+    },
+    "owner": "sgnation2001"
   }
 }

@@ -46,6 +46,9 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Generate SG PDF Editor app icon
+        run: node scripts/generate-icon.mjs
+
       - name: Link SG PDF Editor to Expo project
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
