@@ -1,6 +1,12 @@
 name: SG PDF Editor Android Cloud Build
 
 on:
+  push:
+    branches:
+      - pdf-engine-foundation
+    paths:
+      - 'pdf-master/**'
+      - '.github/workflows/pdf-master-build.yml'
   workflow_dispatch:
     inputs:
       profile:
