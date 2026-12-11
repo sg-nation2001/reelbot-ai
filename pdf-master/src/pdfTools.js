@@ -127,6 +127,20 @@ async function getPlacement(pdf, options) {
   const height = pct(options.height, size.height, 10);
   return { page, pageWidth: size.width, pageHeight: size.height, x, y: size.height - top - height, width, height, top };
 }
+function replaceLiteralAll(source, search, replacement) {
+  const needle = String(search || '').toLowerCase();
+  if (!needle) return source;
+  let remaining = String(source || '');
+  let output = '';
+  while (remaining.length) {
+    const index = remaining.toLowerCase().indexOf(needle);
+    if (index < 0) return output + remaining;
+    output += remaining.slice(0, index) + replacement;
+    remaining = remaining.slice(index + needle.length);
+  }
+  return output;
+}
+
 function colorFromHex(value) {
   const raw = String(value || '#202633').replace('#', '').trim();
   const full = raw.length === 3 ? raw.split('').map(ch => ch + ch).join('') : raw;
@@ -160,29 +174,6 @@ export async function extractPdfTextPage(uri, pageNumber) {
 }
 export async function findPdfText(uri, query) {
   return PdfTextEngine.findText(uri, String(query || ''));
-}
-
-async function drawReplacementForBlock(page, block, replacement, options = {}) {
-  const pageSize = page.getSize();
-  const pad = Math.max(1.2, Number(options.padding) || 1.8);
-  const x = clamp(Number(options.x) * pageSize.width / 100, 0, pageSize.width);
-  const top = clamp(Number(options.y) * pageSize.height / 100, 0, pageSize.height);
-  const width = clamp(Number(options.width) * pageSize.width / 100, 3, pageSize.width - x);
-  const height = clamp(Number(options.height) * pageSize.height / 100, 3, pageSize.height - top);
-  page.drawRectangle({
-    x: Math.max(0, x - pad),
-    y: pageSize.height - top - height - pad,
-    width: Math.min(pageSize.width - Math.max(0, x - pad), width + pad * 2),
-    height: height + pad * 2,
-    color: rgb(1, 1, 1),
-    opacity: 1,
-    borderWidth: 0
-  });
-  const text = String(replacement ?? '');
-  if (!text.trim()) return;
-  const size = clamp(Number(options.fontSize) || Number(block.fontSize) || 12, 5, 96);
-  const font = await page.doc?.embedFont?.(chooseStandardFont(options));
-  return { x, top, width, height, size, font };
 }
 
 export async function replacePdfTextBlock(uri, block, options = {}) {
@@ -243,7 +234,7 @@ export async function replaceAllPdfText(uri, search, replacement, options = {}) 
       height: height + pad * 2,
       color: rgb(1, 1, 1), opacity: 1, borderWidth: 0
     });
-    const text = String(block.text || '').replace(new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\export async function drawTextOverlay(uri, options) {'), 'gi'), String(replacement ?? ''));
+    const text = replaceLiteralAll(String(block.text || ''), term, String(replacement ?? ''));
     if (text.trim()) {
       const size = clamp(Number(options.fontSize) || Number(block.fontSize) || 12, 5, 96);
       const font = await pdf.embedFont(chooseStandardFont({
