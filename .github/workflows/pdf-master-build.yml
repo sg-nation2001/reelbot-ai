@@ -1,0 +1,54 @@
+name: PDF Master Android Cloud Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Build profile
+        required: true
+        type: choice
+        options:
+          - preview
+          - production
+        default: preview
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pdf-master-cloud-build
+  cancel-in-progress: false
+
+jobs:
+  build-android:
+    name: Build PDF Master for Android
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pdf-master
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: pdf-master/package.json
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Link PDF Master to Expo project
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: npx eas-cli@latest init --force --non-interactive
+
+      - name: Show generated Expo project configuration
+        run: cat app.json
+
+      - name: Build Android app in Expo cloud
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: npx eas-cli@latest build --platform android --profile ${{ inputs.profile }} --non-interactive --no-wait
