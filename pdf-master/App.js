@@ -32,6 +32,8 @@ const DARK_THEME = {
   hero: '#191B27', proBg: '#3A2B21', badgeBg: '#3B2029', pdfStage: '#343A45',
   overlay: 'rgba(3,5,9,0.76)'
 };
+// Static palette reference for tool metadata; App uses a live palette per selected theme.
+const C = LIGHT_THEME;
 const THEME_KEY = 'sg-pdf-editor-theme-v1';
 const NUTRIENT_LICENSE_KEY = process.env.EXPO_PUBLIC_NUTRIENT_LICENSE_KEY || '';
 const NUTRIENT_CONTENT_EDITOR_ENABLED = process.env.EXPO_PUBLIC_NUTRIENT_CONTENT_EDITOR_ENABLED === 'true';
