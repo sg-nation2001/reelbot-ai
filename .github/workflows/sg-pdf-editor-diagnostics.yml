@@ -2,6 +2,11 @@ name: SG PDF Editor Diagnostics
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'pdf-master/**'
+      - '.github/workflows/sg-pdf-editor-diagnostics.yml'
 
 permissions:
   contents: read
