@@ -191,11 +191,16 @@ export async function replacePdfTextBlock(uri, block, options = {}) {
   const topPt = y * pageHeight / 100;
   const wPt = width * pageWidth / 100;
   const hPt = height * pageHeight / 100;
+  // Always cover the original location first. The replacement can then be moved or resized.
+  const oldX = clamp(Number(block.x) || 0, 0, pageWidth);
+  const oldTop = clamp(Number(block.y) || 0, 0, pageHeight);
+  const oldWidth = clamp(Number(block.width) || 3, 3, pageWidth - oldX);
+  const oldHeight = clamp(Math.max(Number(block.height) || 0, Number(block.fontSize) || 12), 3, pageHeight - oldTop);
   page.drawRectangle({
-    x: Math.max(0, xPt - pad),
-    y: pageHeight - topPt - hPt - pad,
-    width: Math.min(pageWidth - Math.max(0, xPt - pad), wPt + pad * 2),
-    height: hPt + pad * 2,
+    x: Math.max(0, oldX - pad),
+    y: pageHeight - oldTop - oldHeight - pad,
+    width: Math.min(pageWidth - Math.max(0, oldX - pad), oldWidth + pad * 2),
+    height: oldHeight + pad * 2,
     color: rgb(1, 1, 1), opacity: 1, borderWidth: 0
   });
   const text = String(options.text ?? '');
