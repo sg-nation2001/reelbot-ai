@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator, Alert, BackHandler, Dimensions, Image, KeyboardAvoidingView,
   Modal, Platform, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet,
-  NativeModules, Text, TextInput, View
+  Text, TextInput, View
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
@@ -11,7 +11,6 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import Storage from 'expo-sqlite/kv-store';
 import Pdf from 'react-native-pdf';
-import NutrientView from '@nutrient-sdk/react-native';
 import {
   addImageOverlay, addPageNumbers, addWatermark, coverAndReplace, deletePage,
   drawHighlight, drawTextOverlay, fillFormField, imagesToPdf, insertBlankPage,
@@ -35,8 +34,6 @@ const DARK_THEME = {
 // Static palette reference for tool metadata; App uses a live palette per selected theme.
 const C = LIGHT_THEME;
 const THEME_KEY = 'sg-pdf-editor-theme-v1';
-const NUTRIENT_LICENSE_KEY = process.env.EXPO_PUBLIC_NUTRIENT_LICENSE_KEY || '';
-const NUTRIENT_CONTENT_EDITOR_ENABLED = process.env.EXPO_PUBLIC_NUTRIENT_CONTENT_EDITOR_ENABLED === 'true';
 const HISTORY_KEY = 'sg-pdf-editor-history-v2';
 const ROOT = FileSystem.documentDirectory + 'SGPDF/';
 const SCREEN_W = Dimensions.get('window').width;
@@ -104,13 +101,8 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [theme, setTheme] = useState('light');
   const [themeReady, setThemeReady] = useState(false);
-  const [nutrientReady, setNutrientReady] = useState(!NUTRIENT_LICENSE_KEY);
-  const pdfEngineRef = useRef(null);
   const C = theme === 'light' ? LIGHT_THEME : DARK_THEME;
   const styles = useMemo(() => createStyles(C), [theme]);
-  const nativeTextEditingEnabled = Boolean(
-    NUTRIENT_LICENSE_KEY && NUTRIENT_CONTENT_EDITOR_ENABLED && nutrientReady
-  );
 
   const updateValue = (key, value) => setValues(old => ({ ...old, [key]: value }));
 
@@ -133,22 +125,6 @@ export default function App() {
   useEffect(() => {
     if (themeReady) Storage.setItem(THEME_KEY, theme).catch(() => {});
   }, [theme, themeReady]);
-
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      if (!NUTRIENT_LICENSE_KEY) return;
-      try {
-        const module = NativeModules.Nutrient;
-        if (!module?.setLicenseKey) throw new Error('Nutrient native module is unavailable.');
-        await Promise.resolve(module.setLicenseKey(NUTRIENT_LICENSE_KEY));
-        if (alive) setNutrientReady(true);
-      } catch (e) {
-        if (alive) setNutrientReady(false);
-      }
-    })();
-    return () => { alive = false; };
-  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -403,19 +379,10 @@ export default function App() {
   };
 
   const enterExistingTextEdit = () => {
-    if (!nativeTextEditingEnabled) {
-      Alert.alert(
-        'Direct text editing not enabled',
-        'This needs a Nutrient Content Editor licence and native engine configuration. The current viewer cannot edit existing PDF text objects.'
-      );
-      return;
-    }
-    const editor = pdfEngineRef.current;
-    if (!editor || typeof editor.enterContentEditingMode !== 'function') {
-      Alert.alert('Text editor unavailable', 'The native PDF editor is not ready on this installation.');
-      return;
-    }
-    editor.enterContentEditingMode();
+    Alert.alert(
+      'Direct text editing unavailable',
+      'Editing existing PDF text while preserving its original font and layout requires a licensed native PDF editing engine. You can still add text, cover and replace content, and use the other PDF tools.'
+    );
   };
 
   const toggleTheme = () => setTheme(current => current === 'light' ? 'dark' : 'light');
@@ -605,15 +572,7 @@ export default function App() {
         <Pressable style={styles.headerIcon} onPress={exportCurrent}><Ionicons name="download-outline" size={22} color={C.text} /></Pressable>
       </View>
       <View style={styles.pdfCanvas}>
-        {currentDoc ? (nativeTextEditingEnabled ? (
-          <NutrientView
-            key={currentDoc.uri}
-            ref={pdfEngineRef}
-            document={currentDoc.uri}
-            fragmentTag="SGPDFEditor"
-            style={styles.pdf}
-          />
-        ) : (
+        {currentDoc ? (
           <Pdf
             key={currentDoc.uri}
             source={{ uri: currentDoc.uri, cache: false }}
@@ -638,9 +597,7 @@ export default function App() {
           <View>
             <Text style={styles.toolbarTitle}>Quick edit</Text>
             <Text style={styles.toolbarHint}>
-              {nativeTextEditingEnabled
-                ? 'Tap Edit text, then double-tap a text block. Keep its original styling.'
-                : 'Existing text editing requires the licensed native editor.'}
+              'Add text, cover and replace content, or use the other PDF tools.'
             </Text>
           </View>
           <Text style={styles.toolbarPage}>{pageCount ? 'PAGE ' + pageNo + ' / ' + pageCount : ''}</Text>
@@ -648,10 +605,10 @@ export default function App() {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolbarScroll}>
           <Pressable
             onPress={enterExistingTextEdit}
-            style={[styles.toolbarItem, !nativeTextEditingEnabled && styles.toolbarItemUnavailable]}
+            style={[styles.toolbarItem, styles.toolbarItemUnavailable]}
             accessibilityLabel="Edit existing PDF text"
           >
-            <Ionicons name="text-outline" size={20} color={nativeTextEditingEnabled ? C.blue : C.faint} />
+            <Ionicons name="text-outline" size={20} color={C.faint} />
             <Text style={styles.toolbarItemText}>Edit text</Text>
           </Pressable>
           {['text','cover','image','highlight','sign','forms','rotate','split','reorder','delete','watermark','numbers'].map(id => {
