@@ -1,4 +1,4 @@
-# PDF Master implementation status
+# SG PDF Editor implementation status
 
 Last updated: 2026-12-11
 
