@@ -8,8 +8,10 @@
 export const PDF_ENGINE = Object.freeze({
   activeEngine: 'pdf-lib-fallback',
   nativeEngine: 'nutrient-react-native',
-  nativeEngineConfigured: false,
+  nativeEngineConfigured: true,
+  licenseRequired: true,
   licenseVerified: false,
+  contentEditorEntitlementRequired: true,
   capabilities: Object.freeze({
     renderPdf: true,
     pageOperations: true,
