@@ -443,7 +443,7 @@ export default function App() {
         fontSize: String(Math.max(5, Math.round(hit.fontSize || 12))),
         fontFamily: /times/i.test(hit.fontName || '') ? 'TimesRoman' : /courier/i.test(hit.fontName || '') ? 'Courier' : 'Helvetica', bold: !!hit.bold, italic: !!hit.italic, color: '#202633'
       }));
-      setActiveTool(null);
+      setActiveTool('existingText');
     } catch (error) { Alert.alert('Could not select text', error?.message || 'Try selecting another text line.'); }
   };
 
