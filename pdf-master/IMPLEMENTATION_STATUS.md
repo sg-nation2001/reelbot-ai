@@ -1,37 +1,34 @@
 # SG PDF Editor — implementation status
 
-Updated: 2026-12-11 (source-only preparation; no build requested or run)
+Updated: 2026-12-11 (source-only UI and native-engine preparation)
 
-## Existing implemented source features (device testing still required)
-- Native PDF viewer with zoom, scroll, page count and link taps (react-native-pdf).
-- Recent document history persisted across app restarts using Expo SQLite key-value storage.
-- Import PDFs into app-private document storage; edited files are saved as new copies.
-- Merge, split by page range, rotate selected or all pages, reorder pages, delete pages, insert blank pages.
-- Add text overlays, cover-and-replace visual overlays, whiteout rectangles, highlight rectangles and image overlays.
-- Typed signature overlay, watermarks, page numbers, and filling supported AcroForm fields.
-- Convert selected images into a PDF.
-- Explicit save/export via Android Storage Access Framework and user-initiated sharing.
-- Dark UI and SG PDF Editor icon.
+## UI changes in source
+- Added a clean light theme as the default appearance.
+- Added a persistent light/dark theme switch in the home and PDF viewer headers.
+- Refreshed the workspace, cards, page stage, modals, and controls using a simple light palette.
+- Added a dedicated **Edit text** action in the PDF viewer.
 
-## Recommended engine decision
-The next-generation editing engine is **Nutrient React Native SDK**, behind an explicit native-engine adapter. Its official React Native documentation confirms Android support, in-place PDF text editing, a document editor for page operations, and a native build requirement. Content Editor and Document Editor require separately licensed components. The app must not advertise these as active until a valid licence and native integration are supplied.
+## Direct editing of existing PDF text
+- Added the Nutrient React Native SDK 4.5.1 dependency and Expo config plugin.
+- The viewer switches to NutrientView only when an Android licence key is provided and the Content Editor entitlement is explicitly enabled.
+- When enabled, the Edit text action enters native content-editing mode; users then double-tap an existing paragraph/text block to edit it.
+- The app does not apply its own font, size, or colour values to existing text. The native editor starts from the selected block's style where supported.
+- When the licence/entitlement is missing, the fallback viewer remains active and the Edit text action explains that direct text editing is not enabled. It does not fake an edit using overlay text.
 
-Official references:
-- React Native integration: https://www.nutrient.io/guides/react-native/getting-started/
-- Text and document editing: https://www.nutrient.io/guides/react-native/editor/
-- Licensing: https://www.nutrient.io/guides/android/faq/licensing/
-- Pricing: https://www.nutrient.io/sdk/pricing/
+## Native editor limitations and safeguards
+- Text content editing requires the Content Editor licence component and a writable PDF location.
+- Nutrient documents text editing as left-to-right (LTR) only. Scanned/image-only pages require OCR first.
+- Native editing exposes formatting controls; this React Native integration does not yet lock every font/style control against user changes. To preserve the source typography, leave those controls untouched.
+- Exact visual preservation depends on the PDF's embedded/available font data and needs real-file testing. Do not promise identical font rendering for every PDF.
+- The SDK's demo mode is limited and watermarked; it is not a production licence.
+- OCR (including Malayalam), secure redaction, arbitrary PDF image-object editing, DOCX/XLSX/PPTX conversion, advanced compression, password workflows, metadata editing and comparison remain unimplemented.
 
-## Important constraints
-- No Nutrient SDK dependency or native configuration has been activated in this source-only preparation. The SDK requires a native Android setup and a licence; blindly adding an unconfigured dependency could break the existing app.
-- Nutrient's documented React Native Content Editor provides direct text editing. Do not assume arbitrary image-object editing, Malayalam OCR, or every advanced desktop feature without confirming the exact licensed component and Android support with Nutrient.
-- Existing pdf-lib tools remain fallback utilities for overlays and page manipulation. They do not rewrite arbitrary existing text objects.
-- Whiteout and cover-and-replace are visual overlays, not secure redaction.
-- OCR, Malayalam OCR, secure redaction, image-object editing, DOCX/XLSX/PPTX conversion, compression controls, password workflows, metadata editor, and compare remain unavailable unless separately implemented and verified.
-- Complex, scanned, encrypted, damaged, flattened, or unusual PDFs need explicit handling and tests.
-- Do not claim Sejda/Acrobat/WPS parity until each feature is implemented, licensed where necessary, and tested on real Android devices.
+## Existing fallback tools
+- Native PDF viewer (react-native-pdf), recent history, local file import, merge, split, rotate, reorder, delete and insert pages.
+- Text/image overlays, visual cover-and-replace, highlights, typed signatures, watermarks, page numbers, AcroForm filling and images-to-PDF.
+- Visual cover/whiteout overlays are not secure redaction.
 
 ## Build policy
-- This branch is source-only. No EAS build, APK/AAB build, deployment, or workflow dispatch is authorized by this change.
-- The user will explicitly approve a build in a later step.
-- The existing build workflow is restricted to pushes on main; this work is being kept on pdf-engine-foundation.
+- The Android EAS build workflow is manual-dispatch only. No automatic build runs on pushes.
+- This branch contains source changes only. No build, APK/AAB generation, deployment, or workflow dispatch was started.
+- Build only after the user explicitly approves.
