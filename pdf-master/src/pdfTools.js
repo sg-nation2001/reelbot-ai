@@ -205,14 +205,25 @@ export async function replacePdfTextBlock(uri, block, options = {}) {
   });
   const text = String(options.text ?? '');
   if (text.trim()) {
-    const size = clamp(Number(options.fontSize) || Number(block.fontSize) || 12, 5, 96);
-    const font = await pdf.embedFont(chooseStandardFont(options));
+    const requestedSize = clamp(Number(options.fontSize) || Number(block.fontSize) || 12, 5, 96);
+    const font = await pdf.embedFont(chooseStandardFont({
+      fontFamily: options.fontFamily || block.fontFamily || 'Helvetica',
+      bold: options.bold ?? block.bold,
+      italic: options.italic ?? block.italic
+    }));
+    const availableWidth = Math.max(8, wPt - pad * 2);
+    // Keep the detected size when possible; shrink only as much as needed to fit the original line width.
+    const measuredWidth = font.widthOfTextAtSize(text, requestedSize);
+    const size = measuredWidth > availableWidth
+      ? Math.max(5, requestedSize * availableWidth / measuredWidth)
+      : requestedSize;
+    const fittedHeight = Math.max(size, Math.min(hPt, size * 1.35));
     page.drawText(text, {
       x: xPt + pad,
-      y: pageHeight - topPt - size - pad,
+      y: pageHeight - topPt - Math.max(size, fittedHeight) - pad,
       size, font, color: colorFromHex(options.color),
-      maxWidth: Math.max(8, wPt - pad * 2),
-      lineHeight: size * 1.18
+      maxWidth: availableWidth,
+      lineHeight: size * 1.12
     });
   }
   return savePdf(pdf, 'Text_Edited');
