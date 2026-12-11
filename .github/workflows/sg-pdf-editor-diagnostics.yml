@@ -1,0 +1,27 @@
+name: SG PDF Editor Diagnostics
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostics:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pdf-master
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Expo dependency compatibility
+        run: npx expo install --check
+      - name: Expo Doctor
+        run: npx expo-doctor
+      - name: Verify Android JavaScript bundle
+        run: npx expo export --platform android
