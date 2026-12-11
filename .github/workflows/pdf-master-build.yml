@@ -45,6 +45,9 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Generate SG PDF Editor app icon
+        run: node scripts/generate-icon.mjs
+
       - name: Validate the Android JavaScript bundle
         run: npx expo export --platform android --output-dir /tmp/sg-pdf-editor-bundle
 
@@ -63,8 +66,6 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :app:assembleRelease
 
-      - name: Generate SG PDF Editor app icon
-        run: node scripts/generate-icon.mjs
 
       - name: Link SG PDF Editor to Expo project
         env:
