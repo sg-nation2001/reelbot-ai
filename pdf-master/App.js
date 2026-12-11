@@ -210,4 +210,5 @@ const styles = {
   input: { borderWidth: 1, borderColor: '#E8ECF2', padding: 12, borderRadius: 10, marginTop: 5, color: '#182230' },
   primaryButton: { backgroundColor: RED, borderRadius: 12, padding: 14, alignItems: 'center' },
   primaryButtonText: { color: '#FFFFFF', fontWeight: '800' },
-  cancelButton: { padding: 12, align
+  cancelButton: { padding: 12, alignItems: 'center' },
+};
