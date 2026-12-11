@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "PDF Master",
+    "slug": "pdf-master",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "pdfmaster",
+    "android": {
+      "package": "com.sgnation.pdfmaster",
+      "versionCode": 1,
+      "permissions": [],
+      "edgeToEdgeEnabled": true
+    },
+    "plugins": [
+      "expo-document-picker",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "PDF Master needs photo access only when you choose images to convert into a PDF."
+        }
+      ]
+    ]
+  }
+}

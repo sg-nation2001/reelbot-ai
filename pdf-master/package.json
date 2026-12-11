@@ -1,0 +1,30 @@
+{
+  "name": "pdf-master",
+  "version": "1.0.0",
+  "private": true,
+  "main": "node_modules/expo/AppEntry.js",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "web": "expo start --web",
+    "build:preview": "eas build --platform android --profile preview",
+    "build:production": "eas build --platform android --profile production"
+  },
+  "dependencies": {
+    "@expo/vector-icons": "^15.0.3",
+    "base64-arraybuffer": "^1.0.2",
+    "expo": "~54.0.0",
+    "expo-document-picker": "~14.0.7",
+    "expo-file-system": "~19.0.17",
+    "expo-image-picker": "~17.0.8",
+    "expo-sharing": "~14.0.7",
+    "expo-status-bar": "~3.0.9",
+    "pdf-lib": "^1.17.1",
+    "react": "19.1.0",
+    "react-native": "0.81.5"
+  },
+  "devDependencies": {
+    "@types/react": "~19.1.10",
+    "typescript": "~5.9.2"
+  }
+}
