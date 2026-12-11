@@ -589,7 +589,7 @@ export default function App() {
             onError={(error) => setPdfError(error?.message || 'This PDF could not be rendered.')}
             onPressLink={(url) => Alert.alert('PDF link', url)}
           />
-        )) : null}
+        ) : null}
         {pdfError ? <View style={styles.viewerError}><Ionicons name="alert-circle-outline" size={28} color={C.red} /><Text style={styles.viewerErrorTitle}>Unable to render this PDF</Text><Text style={styles.viewerErrorText}>{pdfError}</Text><Text style={styles.viewerErrorText}>The file may be damaged, encrypted or unsupported.</Text></View> : null}
       </View>
       <View style={styles.editToolbar}>
@@ -597,7 +597,7 @@ export default function App() {
           <View>
             <Text style={styles.toolbarTitle}>Quick edit</Text>
             <Text style={styles.toolbarHint}>
-              'Add text, cover and replace content, or use the other PDF tools.'
+              Add text, cover and replace content, or use the other PDF tools.
             </Text>
           </View>
           <Text style={styles.toolbarPage}>{pageCount ? 'PAGE ' + pageNo + ' / ' + pageCount : ''}</Text>
