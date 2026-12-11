@@ -39,7 +39,7 @@ const ROOT = FileSystem.documentDirectory + 'SGPDF/';
 const SCREEN_W = Dimensions.get('window').width;
 
 const TOOLS = [
-  { id: 'edit', name: 'Open PDF', detail: 'View a PDF; direct content editing requires the licensed PDF engine', icon: 'document-text-outline', color: C.red },
+  { id: 'edit', name: 'Open PDF', detail: 'View and edit detected text directly on the page', icon: 'document-text-outline', color: C.red },
   { id: 'text', name: 'Add text', detail: 'Place text on a page', icon: 'text-outline', color: C.blue },
   { id: 'cover', name: 'Cover & replace', detail: 'Cover a block and add text', icon: 'brush-outline', color: C.orange },
   { id: 'image', name: 'Add image', detail: 'Insert a photo or signature image', icon: 'image-outline', color: C.blue },
@@ -416,9 +416,15 @@ export default function App() {
     try {
       const data = textPageData?.pageNumber === page ? textPageData : await extractPdfTextPage(currentDoc.uri, page);
       if (data !== textPageData) setTextPageData(data);
-      const scale = (Math.max(1, pdfCanvasSize.width * PixelRatio.get())) / data.pageWidth;
-      const tapX = Number(x) / scale;
-      const tapY = Number(y) / scale;
+      const canvasWidthPx = Math.max(1, pdfCanvasSize.width * PixelRatio.get());
+      const canvasHeightPx = Math.max(1, pdfCanvasSize.height * PixelRatio.get());
+      const displayWidthPx = Math.min(canvasWidthPx, canvasHeightPx * data.pageWidth / data.pageHeight);
+      const displayHeightPx = displayWidthPx * data.pageHeight / data.pageWidth;
+      const pageLeftPx = (canvasWidthPx - displayWidthPx) / 2;
+      const pageTopPx = (canvasHeightPx - displayHeightPx) / 2;
+      const scale = displayWidthPx / data.pageWidth;
+      const tapX = (Number(x) - pageLeftPx) / scale;
+      const tapY = (Number(y) - pageTopPx) / scale;
       const blocks = data.blocks || [];
       const hit = blocks.find(item => tapX >= item.x - 5 && tapX <= item.x + item.width + 5 && tapY >= item.y - 8 && tapY <= item.y + item.height + 8)
         || blocks.map(item => ({ item, distance: Math.hypot((item.x + item.width / 2) - tapX, (item.y + item.height / 2) - tapY) }))
@@ -660,7 +666,9 @@ export default function App() {
             trustAllCerts={false}
             enableAntialiasing
             enableAnnotationRendering
-            fitPolicy={0}
+            fitPolicy={textEditMode ? 2 : 0}
+            enablePaging={textEditMode}
+            enableDoubleTapZoom={!textEditMode}
             minScale={1}
             maxScale={5}
             spacing={10}
