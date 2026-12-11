@@ -35,7 +35,7 @@ export default function App() {
     setRecent(items => [{ uri, title, time: new Date().toLocaleString() }, ...items].slice(0, 20));
     setTab('Files');
     if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri, { mimeType: 'application/pdf' });
-    Alert.alert('PDF ready', `${title} is saved in PDF Master.`);
+    Alert.alert('PDF ready', `${title} is saved in SG PDF Editor.`);
   };
 
   const runTool = async id => {
@@ -113,9 +113,9 @@ export default function App() {
       <View style={styles.header}>
         <View style={styles.brandRow}>
           <View style={styles.logo}><Ionicons name="document-text" size={23} color="#FFFFFF" /></View>
-          <View><Text style={styles.brand}>PDF Master</Text><Text style={styles.subtitle}>Your documents, simplified</Text></View>
+          <View><Text style={styles.brand}>SG PDF Editor</Text><Text style={styles.subtitle}>Your documents, simplified</Text></View>
         </View>
-        <TouchableOpacity style={styles.proButton} onPress={() => Alert.alert('PDF Master Pro', 'Subscriptions will be enabled after Google Play Billing is integrated.')}>
+        <TouchableOpacity style={styles.proButton} onPress={() => Alert.alert('SG PDF Editor Pro', 'Subscriptions will be enabled after Google Play Billing is integrated.')}>
           <Text style={styles.proText}>✦ Go Pro</Text>
         </TouchableOpacity>
       </View>
