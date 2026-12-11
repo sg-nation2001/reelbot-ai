@@ -1,4 +1,4 @@
-name: PDF Master Android Cloud Build
+name: SG PDF Editor Android Cloud Build
 
 on:
   workflow_dispatch:
@@ -11,17 +11,23 @@ on:
           - preview
           - production
         default: preview
+  push:
+    branches:
+      - main
+    paths:
+      - 'pdf-master/**'
+      - '.github/workflows/pdf-master-build.yml'
 
 permissions:
   contents: read
 
 concurrency:
-  group: pdf-master-cloud-build
+  group: sg-pdf-editor-cloud-build
   cancel-in-progress: false
 
 jobs:
   build-android:
-    name: Build PDF Master for Android
+    name: Build SG PDF Editor for Android
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -40,15 +46,15 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Link PDF Master to Expo project
+      - name: Link SG PDF Editor to Expo project
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: npx eas-cli@latest init --force --non-interactive
 
-      - name: Show generated Expo project configuration
+      - name: Show Expo project configuration
         run: cat app.json
 
       - name: Build Android app in Expo cloud
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-        run: npx eas-cli@latest build --platform android --profile ${{ inputs.profile }} --non-interactive --no-wait
+        run: npx eas-cli@latest build --platform android --profile ${{ github.event.inputs.profile || 'preview' }} --non-interactive --no-wait
