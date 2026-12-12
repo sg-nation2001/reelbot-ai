@@ -22,7 +22,7 @@ permissions:
 
 concurrency:
   group: sg-pdf-editor-cloud-build
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build-android:
