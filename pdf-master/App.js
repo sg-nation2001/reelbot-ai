@@ -445,8 +445,9 @@ export default function App() {
       setValues(old => ({ ...old, page: String(page), text: hit.text,
         x: String(hit.x / data.pageWidth * 100), y: String(hit.y / data.pageHeight * 100),
         width: String(hit.width / data.pageWidth * 100), height: String(Math.max(hit.height, hit.fontSize || 12) / data.pageHeight * 100),
-        fontSize: String(Math.max(5, Math.round(hit.fontSize || 12))),
-        fontFamily: /times/i.test(hit.fontName || '') ? 'TimesRoman' : /courier/i.test(hit.fontName || '') ? 'Courier' : 'Helvetica', bold: !!hit.bold, italic: !!hit.italic, color: '#202633'
+        fontSize: String(Math.max(5, Number(hit.fontSize) || 12)),
+        fontFamily: hit.fontFamily || (/times/i.test(hit.fontName || '') ? 'TimesRoman' : /courier/i.test(hit.fontName || '') ? 'Courier' : 'Helvetica'),
+        bold: !!hit.bold, italic: !!hit.italic, color: '#202633'
       }));
       setActiveTool('existingText');
     } catch (error) { Alert.alert('Could not select text', error?.message || 'Try selecting another text line.'); }
