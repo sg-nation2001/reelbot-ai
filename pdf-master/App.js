@@ -406,16 +406,21 @@ export default function App() {
     try {
       const data = textPageData?.pageNumber === page ? textPageData : await extractPdfTextPage(currentDoc.uri, page);
       if (data !== textPageData) setTextPageData(data);
-      // react-native-pdf's onPageSingleTap supplies coordinates local to the
-      // tapped page view (Android MotionEvent pixels), not coordinates local
-      // to the outer PDF canvas. Do not subtract canvas centering offsets here:
-      // doing so shifts every hit target and makes visible text unselectable.
-      const canvasWidthPx = Math.max(1, pdfCanvasSize.width * PixelRatio.get());
-      const canvasHeightPx = Math.max(1, pdfCanvasSize.height * PixelRatio.get());
-      const fitWidthPx = Math.min(canvasWidthPx, canvasHeightPx * data.pageWidth / data.pageHeight);
-      const scale = fitWidthPx / data.pageWidth;
-      const tapX = Number(x) / scale;
-      const tapY = Number(y) / scale;
+      // Android react-native-pdf forwards MotionEvent.getX()/getY() from
+      // the full PdfView, not from the centered PDF page. Convert the view-local
+      // pixel coordinates into page points using the same FIT_BOTH geometry.
+      // Text-edit mode locks zoom to 1 so this mapping remains deterministic.
+      const density = PixelRatio.get();
+      const canvasWidthPx = Math.max(1, pdfCanvasSize.width * density);
+      const canvasHeightPx = Math.max(1, pdfCanvasSize.height * density);
+      const pageAspect = data.pageWidth / data.pageHeight;
+      const displayWidthPx = Math.min(canvasWidthPx, canvasHeightPx * pageAspect);
+      const displayHeightPx = displayWidthPx / pageAspect;
+      const pageLeftPx = (canvasWidthPx - displayWidthPx) / 2;
+      const pageTopPx = (canvasHeightPx - displayHeightPx) / 2;
+      const scale = displayWidthPx / data.pageWidth;
+      const tapX = (Number(x) - pageLeftPx) / scale;
+      const tapY = (Number(y) - pageTopPx) / scale;
       const blocks = data.blocks || [];
       const hit = blocks.find(item => tapX >= item.x - 5 && tapX <= item.x + item.width + 5 && tapY >= item.y - 8 && tapY <= item.y + item.height + 8)
         || blocks.map(item => ({ item, distance: Math.hypot((item.x + item.width / 2) - tapX, (item.y + item.height / 2) - tapY) }))
@@ -665,8 +670,9 @@ export default function App() {
             fitPolicy={textEditMode ? 2 : 0}
             enablePaging={textEditMode}
             enableDoubleTapZoom={!textEditMode}
-            minScale={1}
-            maxScale={5}
+            // Lock the viewport while editing so tap-to-PDF coordinates are exact.
+            minScale={textEditMode ? 1 : 1}
+            maxScale={textEditMode ? 1 : 5}
             spacing={10}
             onLoadComplete={(numberOfPages) => { setPageCount(numberOfPages); setPdfError(''); }}
             onPageSingleTap={(page, x, y) => handlePdfTap(page, x, y)}
