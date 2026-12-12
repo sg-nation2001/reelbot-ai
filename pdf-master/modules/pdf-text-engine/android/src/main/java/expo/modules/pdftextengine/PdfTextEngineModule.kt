@@ -181,11 +181,20 @@ class PdfTextEngineModule : Module() {
       val tokens = parser.tokens.toMutableList()
       val candidates = mutableListOf<TextCandidate>()
       var activeFont: PDFont? = null
+      val fontStateStack = mutableListOf<PDFont?>()
 
       for (index in tokens.indices) {
         val token = tokens[index]
         if (token !is Operator) continue
 
+        if (token.name == "q") {
+          fontStateStack.add(activeFont)
+          continue
+        }
+        if (token.name == "Q") {
+          if (fontStateStack.isNotEmpty()) activeFont = fontStateStack.removeAt(fontStateStack.lastIndex)
+          continue
+        }
         if (token.name == "Tf") {
           val resourceName = tokens.getOrNull(index - 2) as? COSName
           activeFont = if (resourceName != null) page.resources?.getFont(resourceName) else null
