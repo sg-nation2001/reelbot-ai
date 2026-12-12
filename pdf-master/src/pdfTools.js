@@ -177,56 +177,26 @@ export async function findPdfText(uri, query) {
 }
 
 export async function replacePdfTextBlock(uri, block, options = {}) {
-  const pdf = await loadPdf(uri);
-  const pageIndex = Math.max(0, Number(block.pageNumber || options.pageNumber || 1) - 1);
-  const page = pdf.getPages()[pageIndex];
-  if (!page) throw new Error('The selected text is not on a valid page.');
-  const { width: pageWidth, height: pageHeight } = page.getSize();
-  const x = clamp(Number(options.x ?? (block.x / pageWidth * 100)), 0, 100);
-  const y = clamp(Number(options.y ?? (block.y / pageHeight * 100)), 0, 100);
-  const width = clamp(Number(options.width ?? (block.width / pageWidth * 100)), 1, 100 - x);
-  const height = clamp(Number(options.height ?? (block.height / pageHeight * 100)), 1, 100 - y);
-  const pad = Math.max(1.2, Math.min(4, Number(options.padding) || 1.8));
-  const xPt = x * pageWidth / 100;
-  const topPt = y * pageHeight / 100;
-  const wPt = width * pageWidth / 100;
-  const hPt = height * pageHeight / 100;
-  // Always cover the original location first. The replacement can then be moved or resized.
-  const oldX = clamp(Number(block.x) || 0, 0, pageWidth);
-  const oldTop = clamp(Number(block.y) || 0, 0, pageHeight);
-  const oldWidth = clamp(Number(block.width) || 3, 3, pageWidth - oldX);
-  const oldHeight = clamp(Math.max(Number(block.height) || 0, Number(block.fontSize) || 12), 3, pageHeight - oldTop);
-  page.drawRectangle({
-    x: Math.max(0, oldX - pad),
-    y: pageHeight - oldTop - oldHeight - pad,
-    width: Math.min(pageWidth - Math.max(0, oldX - pad), oldWidth + pad * 2),
-    height: oldHeight + pad * 2,
-    color: rgb(1, 1, 1), opacity: 1, borderWidth: 0
-  });
-  const text = String(options.text ?? '');
-  if (text.trim()) {
-    const requestedSize = clamp(Number(options.fontSize) || Number(block.fontSize) || 12, 5, 96);
-    const font = await pdf.embedFont(chooseStandardFont({
-      fontFamily: options.fontFamily || block.fontFamily || 'Helvetica',
-      bold: options.bold ?? block.bold,
-      italic: options.italic ?? block.italic
-    }));
-    const availableWidth = Math.max(8, wPt - pad * 2);
-    // Keep the detected size when possible; shrink only as much as needed to fit the original line width.
-    const measuredWidth = font.widthOfTextAtSize(text, requestedSize);
-    const size = measuredWidth > availableWidth
-      ? Math.max(5, requestedSize * availableWidth / measuredWidth)
-      : requestedSize;
-    const fittedHeight = Math.max(size, Math.min(hPt, size * 1.35));
-    page.drawText(text, {
-      x: xPt + pad,
-      y: pageHeight - topPt - Math.max(size, fittedHeight) - pad,
-      size, font, color: colorFromHex(options.color),
-      maxWidth: availableWidth,
-      lineHeight: size * 1.12
-    });
+  const originalText = String(block?.text || '').trim();
+  if (!originalText) throw new Error('Select a text line before editing it.');
+  const pageNumber = Math.max(1, Number(block.pageNumber || options.pageNumber || 1));
+  await ensureOutputDir();
+  const outputUri = OUTPUT_DIR + safeName('Text_Edited') + '_' + Date.now() + '.pdf';
+  try {
+    await PdfTextEngine.replaceTextBlock(
+      uri,
+      outputUri,
+      pageNumber,
+      originalText,
+      String(options.text ?? '')
+    );
+    const info = await FileSystem.getInfoAsync(outputUri);
+    if (!info.exists) throw new Error('The native PDF editor did not create the output file.');
+    return outputUri;
+  } catch (error) {
+    try { await FileSystem.deleteAsync(outputUri, { idempotent: true }); } catch (_) {}
+    throw new Error(error?.message || 'The selected PDF text could not be edited safely.');
   }
-  return savePdf(pdf, 'Text_Edited');
 }
 
 export async function replaceAllPdfText(uri, search, replacement, options = {}) {
