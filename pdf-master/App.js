@@ -406,15 +406,16 @@ export default function App() {
     try {
       const data = textPageData?.pageNumber === page ? textPageData : await extractPdfTextPage(currentDoc.uri, page);
       if (data !== textPageData) setTextPageData(data);
+      // react-native-pdf's onPageSingleTap supplies coordinates local to the
+      // tapped page view (Android MotionEvent pixels), not coordinates local
+      // to the outer PDF canvas. Do not subtract canvas centering offsets here:
+      // doing so shifts every hit target and makes visible text unselectable.
       const canvasWidthPx = Math.max(1, pdfCanvasSize.width * PixelRatio.get());
       const canvasHeightPx = Math.max(1, pdfCanvasSize.height * PixelRatio.get());
-      const displayWidthPx = Math.min(canvasWidthPx, canvasHeightPx * data.pageWidth / data.pageHeight);
-      const displayHeightPx = displayWidthPx * data.pageHeight / data.pageWidth;
-      const pageLeftPx = (canvasWidthPx - displayWidthPx) / 2;
-      const pageTopPx = (canvasHeightPx - displayHeightPx) / 2;
-      const scale = displayWidthPx / data.pageWidth;
-      const tapX = (Number(x) - pageLeftPx) / scale;
-      const tapY = (Number(y) - pageTopPx) / scale;
+      const fitWidthPx = Math.min(canvasWidthPx, canvasHeightPx * data.pageWidth / data.pageHeight);
+      const scale = fitWidthPx / data.pageWidth;
+      const tapX = Number(x) / scale;
+      const tapY = Number(y) / scale;
       const blocks = data.blocks || [];
       const hit = blocks.find(item => tapX >= item.x - 5 && tapX <= item.x + item.width + 5 && tapY >= item.y - 8 && tapY <= item.y + item.height + 8)
         || blocks.map(item => ({ item, distance: Math.hypot((item.x + item.width / 2) - tapX, (item.y + item.height / 2) - tapY) }))
