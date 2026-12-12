@@ -39,7 +39,7 @@ const ROOT = FileSystem.documentDirectory + 'SGPDF/';
 const SCREEN_W = Dimensions.get('window').width;
 
 const TOOLS = [
-  { id: 'edit', name: 'Open PDF', detail: 'View and edit detected text directly on the page', icon: 'document-text-outline', color: C.red },
+  { id: 'edit', name: 'Edit PDF', detail: 'Open a PDF and edit text directly on the page', icon: 'document-text-outline', color: C.red },
   { id: 'text', name: 'Add text', detail: 'Place text on a page', icon: 'text-outline', color: C.blue },
   { id: 'cover', name: 'Cover & replace', detail: 'Cover a block and add text', icon: 'brush-outline', color: C.orange },
   { id: 'image', name: 'Add image', detail: 'Insert a photo or signature image', icon: 'image-outline', color: C.blue },
@@ -239,6 +239,11 @@ export default function App() {
 
   const openTool = async (id) => {
     if (id === 'open') { await chooseAndOpen(); return; }
+    if (id === 'edit') {
+      if (currentDoc?.uri) setScreen('viewer');
+      else await chooseAndOpen();
+      return;
+    }
     if (id === 'merge') {
       await withBusy('Merging PDF files…', async () => {
         const files = await pickPdf(true);
@@ -611,7 +616,7 @@ export default function App() {
         {query ? <Pressable onPress={() => setQuery('')}><Ionicons name="close-circle" size={18} color={C.muted} /></Pressable> : null}
       </View>
       <View style={styles.toolsGrid}>
-        {filteredTools.filter(item => item.id !== 'edit').map(item => <SmallTool styles={styles} key={item.id} item={item} onPress={() => openTool(item.id)} />)}
+        {filteredTools.map(item => <SmallTool styles={styles} key={item.id} item={item} onPress={() => openTool(item.id)} />)}
       </View>
       <View style={styles.sectionHeader}>
         <View><Text style={styles.sectionTitle}>Recent documents</Text><Text style={styles.sectionSub}>Your history stays on this device</Text></View>
