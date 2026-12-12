@@ -39,22 +39,9 @@ const ROOT = FileSystem.documentDirectory + 'SGPDF/';
 const SCREEN_W = Dimensions.get('window').width;
 
 const TOOLS = [
-  { id: 'edit', name: 'Edit PDF', detail: 'Open a PDF and edit text directly on the page', icon: 'document-text-outline', color: C.red },
-  { id: 'text', name: 'Add text', detail: 'Place text on a page', icon: 'text-outline', color: C.blue },
-  { id: 'cover', name: 'Cover & replace', detail: 'Cover a block and add text', icon: 'brush-outline', color: C.orange },
-  { id: 'image', name: 'Add image', detail: 'Insert a photo or signature image', icon: 'image-outline', color: C.blue },
-  { id: 'highlight', name: 'Highlight', detail: 'Mark an area on a page', icon: 'color-fill-outline', color: C.yellow },
-  { id: 'sign', name: 'Sign PDF', detail: 'Place a typed signature', icon: 'create', color: C.green },
-  { id: 'forms', name: 'Fill form field', detail: 'Fill interactive PDF form fields', icon: 'checkbox-outline', color: C.green },
-  { id: 'merge', name: 'Merge PDFs', detail: 'Combine multiple files', icon: 'git-merge-outline', color: C.orange },
-  { id: 'split', name: 'Split PDF', detail: 'Extract a page range', icon: 'cut-outline', color: C.red },
-  { id: 'rotate', name: 'Rotate pages', detail: 'Rotate one or all pages', icon: 'refresh-outline', color: C.blue },
-  { id: 'reorder', name: 'Reorder pages', detail: 'Set a new page sequence', icon: 'reorder-three-outline', color: C.orange },
-  { id: 'delete', name: 'Delete page', detail: 'Remove a page', icon: 'trash-outline', color: C.red },
-  { id: 'blank', name: 'Insert blank page', detail: 'Add a page to the document', icon: 'add-circle-outline', color: C.green },
-  { id: 'watermark', name: 'Watermark', detail: 'Stamp every page', icon: 'water-outline', color: C.blue },
-  { id: 'numbers', name: 'Page numbers', detail: 'Number every page', icon: 'list-outline', color: C.yellow },
-  { id: 'images', name: 'Images to PDF', detail: 'Create a PDF from photos', icon: 'images-outline', color: C.green }
+  { id: 'edit', name: 'Edit PDF', detail: 'Select and edit existing text directly on the page', icon: 'document-text-outline', color: C.red },
+  { id: 'merge', name: 'Merge PDFs', detail: 'Combine multiple PDF files into one', icon: 'git-merge-outline', color: C.orange },
+  { id: 'split', name: 'Split PDF', detail: 'Extract the page range you need', icon: 'cut-outline', color: C.red }
 ];
 
 function prettySize(bytes) {
@@ -316,10 +303,7 @@ export default function App() {
           name = 'Text added PDF'; break;
         case 'existingText':
           if (!selectedTextBlock) throw new Error('Tap an existing text block on the PDF first.');
-          output = await replacePdfTextBlock(currentDoc.uri, selectedTextBlock, {
-            text: values.text, x: Number(values.x), y: Number(values.y), width: Number(values.width), height: Number(values.height),
-            fontSize: Number(values.fontSize), fontFamily: values.fontFamily, bold: values.bold, italic: values.italic, color: values.color
-          });
+          output = await replacePdfTextBlock(currentDoc.uri, selectedTextBlock, { text: values.text });
           name = String(values.text || '').trim() ? 'Existing Text Edited' : 'Text Removed';
           setTextEditMode(false); setSelectedTextBlock(null); setInlineEditorLayout(null); break;
         case 'findReplace':
@@ -707,7 +691,7 @@ export default function App() {
           <View>
             <Text style={styles.toolbarTitle}>Quick edit</Text>
             <Text style={styles.toolbarHint}>
-              Add text, cover and replace content, or use the other PDF tools.
+              Tap an existing text line to edit it in place with its original PDF styling.
             </Text>
           </View>
           <Text style={styles.toolbarPage}>{pageCount ? 'PAGE ' + pageNo + ' / ' + pageCount : ''}</Text>
@@ -721,17 +705,7 @@ export default function App() {
             <Ionicons name="text-outline" size={20} color={C.faint} />
             <Text style={styles.toolbarItemText}>{textEditMode ? 'Done editing' : 'Edit text'}</Text>
           </Pressable>
-          <Pressable onPress={() => openTool('findReplace')} style={styles.toolbarItem}>
-            <Ionicons name="search-outline" size={19} color={C.blue} />
-            <Text style={styles.toolbarItemText}>Find / replace</Text>
-          </Pressable>
-          {['text','cover','image','highlight','sign','forms','rotate','split','reorder','delete','watermark','numbers'].map(id => {
-            const item = TOOLS.find(t => t.id === id);
-            return <Pressable key={id} onPress={() => openTool(id)} style={styles.toolbarItem}>
-              <Ionicons name={item.icon} size={19} color={item.color} />
-              <Text style={styles.toolbarItemText}>{item.name}</Text>
-            </Pressable>;
-          })}
+
         </ScrollView>
         <View style={styles.editorBottom}>
           <ActionButton styles={styles} C={C} title="All tools" icon="grid-outline" secondary onPress={() => setScreen('home')} />
