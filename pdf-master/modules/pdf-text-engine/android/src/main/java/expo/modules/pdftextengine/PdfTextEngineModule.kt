@@ -81,6 +81,11 @@ class PdfTextEngineModule : Module() {
           "height" to (bottom - max(0f, top)).toDouble(),
           "fontSize" to (if (sizeCount > 0) sizeTotal / sizeCount else 12f).toDouble(),
           "fontName" to fontName,
+          "fontFamily" to when {
+            normalized.contains("times") -> "TimesRoman"
+            normalized.contains("courier") -> "Courier"
+            else -> "Helvetica"
+          },
           "bold" to (normalized.contains("bold") || normalized.contains("black") || normalized.contains("demi")),
           "italic" to (normalized.contains("italic") || normalized.contains("oblique"))
         )
