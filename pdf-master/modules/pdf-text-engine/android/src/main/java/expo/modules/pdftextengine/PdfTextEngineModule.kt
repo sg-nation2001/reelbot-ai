@@ -34,8 +34,8 @@ class PdfTextEngineModule : Module() {
       findTextInDocument(uri, query)
     }
 
-    AsyncFunction("replaceTextBlock") { sourceUri: String, outputUri: String, pageNumber: Int, originalText: String, replacementText: String ->
-      replaceTextBlockInDocument(sourceUri, outputUri, pageNumber, originalText, replacementText)
+    AsyncFunction("replaceTextBlock") { sourceUri: String, outputUri: String, pageNumber: Int, originalText: String, replacementText: String, occurrenceIndex: Int ->
+      replaceTextBlockInDocument(sourceUri, outputUri, pageNumber, originalText, replacementText, occurrenceIndex)
     }
   }
 
@@ -156,7 +156,8 @@ class PdfTextEngineModule : Module() {
     outputUri: String,
     pageNumber: Int,
     originalText: String,
-    replacementText: String
+    replacementText: String,
+    occurrenceIndex: Int
   ): String {
     val searchText = originalText.trim()
     if (searchText.isEmpty()) throw IllegalArgumentException("Select a text line before editing it.")
@@ -233,13 +234,16 @@ class PdfTextEngineModule : Module() {
           "This PDF stores the selected line in a layout that cannot be safely edited as one text run. Try another line. Scanned pages and text converted to shapes are not directly editable."
         )
       }
-      if (candidates.size != 1) {
+      // The UI identifies the exact visible occurrence by its reading-order
+      // index among matching extracted text blocks. Use that occurrence rather
+      // than rejecting common repeated words such as "DO", "Date", or "Total".
+      if (occurrenceIndex < 0 || occurrenceIndex >= candidates.size) {
         throw IllegalArgumentException(
-          "This same text appears in more than one place on the page. Select a unique line so the correct occurrence is changed."
+          "The selected text occurrence could not be matched safely. Please tap the text again."
         )
       }
 
-      val candidate = candidates.single()
+      val candidate = candidates[occurrenceIndex]
       val newDecoded = candidate.decodedText.replaceRange(
         candidate.matchStart,
         candidate.matchStart + searchText.length,
