@@ -188,7 +188,8 @@ export async function replacePdfTextBlock(uri, block, options = {}) {
       outputUri,
       pageNumber,
       originalText,
-      String(options.text ?? '')
+      String(options.text ?? ''),
+      Math.max(0, Number(block.occurrenceIndex) || 0)
     );
     const info = await FileSystem.getInfoAsync(outputUri);
     if (!info.exists) throw new Error('The native PDF editor did not create the output file.');
