@@ -427,7 +427,11 @@ export default function App() {
           .filter(entry => entry.distance < Math.max(24, Math.min(60, (entry.item.height || 12) * 3)))
           .sort((a, b) => a.distance - b.distance)[0]?.item;
       if (!hit) { Alert.alert('No text at this point', 'Tap directly on a visible text line.'); return; }
-      setSelectedTextBlock({ ...hit, pageNumber: page, pageWidth: data.pageWidth, pageHeight: data.pageHeight });
+      const matchingBlocks = blocks.filter(item => String(item.text || '').trim() === String(hit.text || '').trim());
+      const occurrenceIndex = Math.max(0, matchingBlocks.findIndex(item => item === hit || (
+        item.x === hit.x && item.y === hit.y && item.width === hit.width && item.height === hit.height
+      )));
+      setSelectedTextBlock({ ...hit, occurrenceIndex, pageNumber: page, pageWidth: data.pageWidth, pageHeight: data.pageHeight });
       const pageScale = Math.min(pdfCanvasSize.width / data.pageWidth, pdfCanvasSize.height / data.pageHeight);
       const pageW = data.pageWidth * pageScale;
       const pageH = data.pageHeight * pageScale;
@@ -669,10 +673,9 @@ export default function App() {
             enableAnnotationRendering
             fitPolicy={textEditMode ? 2 : 0}
             enablePaging={textEditMode}
-            enableDoubleTapZoom={!textEditMode}
-            // Lock the viewport while editing so tap-to-PDF coordinates are exact.
-            minScale={textEditMode ? 1 : 1}
-            maxScale={textEditMode ? 1 : 5}
+            enableDoubleTapZoom
+            minScale={1}
+            maxScale={5}
             spacing={10}
             onLoadComplete={(numberOfPages) => { setPageCount(numberOfPages); setPdfError(''); }}
             onPageSingleTap={(page, x, y) => handlePdfTap(page, x, y)}
