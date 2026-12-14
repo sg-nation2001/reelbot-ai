@@ -293,10 +293,9 @@ internal object PdfInlineTextEngine {
       val page = getCurrentPage() ?: return
       val crop = page.cropBox
       val box = try { font.boundingBox } catch (_: Exception) { null }
-      val llx = (box?.lowerLeftX ?: 0f) / 1000f
-      val lly = (box?.lowerLeftY ?: -220f) / 1000f
-      val urx = (box?.upperRightX ?: 1000f) / 1000f
-      val ury = (box?.upperRightY ?: 780f) / 1000f
+      val descriptor = try { font.fontDescriptor } catch (_: Exception) { null }
+      val ascent = ((descriptor?.ascent?.takeIf { it > 0f } ?: box?.upperRightY ?: 780f) / 1000f)
+      val descent = ((descriptor?.descent?.takeIf { it < 0f } ?: box?.lowerLeftY ?: -220f) / 1000f)
 
       fun transform(px: Float, py: Float): Pair<Float, Float> {
         val x = renderingMatrix.getValue(0, 0) * px +
@@ -306,9 +305,13 @@ internal object PdfInlineTextEngine {
         return Pair(x, y)
       }
 
+      // Use the glyph's actual text advance for its horizontal hit box. Using the
+      // whole font bounding box here makes every character overlap its neighbours.
       val corners = listOf(
-        transform(llx, lly), transform(llx, ury),
-        transform(urx, lly), transform(urx, ury)
+        transform(0f, descent),
+        transform(0f, ascent),
+        transform(displacement.x, descent),
+        transform(displacement.x, ascent)
       )
       val minX = corners.minOf { it.first }
       val maxX = corners.maxOf { it.first }
