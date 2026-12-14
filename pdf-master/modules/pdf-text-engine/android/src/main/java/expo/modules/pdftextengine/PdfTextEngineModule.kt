@@ -58,7 +58,7 @@ class PdfTextEngineModule : Module() {
     val blocks = mutableListOf<Map<String, Any>>()
 
     override fun writeString(text: String, textPositions: MutableList<TextPosition>) {
-      val cleanText = text.replace("\\u0000", "").trim()
+      val cleanText = text.replace("\u0000", "").trim()
       if (cleanText.isEmpty() || textPositions.isEmpty()) return
 
       var left = Float.MAX_VALUE
