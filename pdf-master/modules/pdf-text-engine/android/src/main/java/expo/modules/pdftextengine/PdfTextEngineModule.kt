@@ -19,7 +19,21 @@ class PdfTextEngineModule : Module() {
       findTextInDocument(uri, query)
     }
 
-    AsyncFunction("replaceTextBlock") { sourceUri: String, outputUri: String, pageNumber: Int, originalText: String, replacementText: String, x: Double, y: Double, width: Double, height: Double ->
+    AsyncFunction("replaceTextBlock") { sourceUri: String, outputUri: String, options: Map<String, Any> ->
+      val pageNumber = (options["pageNumber"] as? Number)?.toInt()
+        ?: throw IllegalArgumentException("A valid page number is required.")
+      val originalText = options["originalText"] as? String
+        ?: throw IllegalArgumentException("The original text is required.")
+      val replacementText = options["replacementText"] as? String
+        ?: throw IllegalArgumentException("The replacement text is required.")
+      val x = (options["x"] as? Number)?.toDouble()
+        ?: throw IllegalArgumentException("A valid text position is required.")
+      val y = (options["y"] as? Number)?.toDouble()
+        ?: throw IllegalArgumentException("A valid text position is required.")
+      val width = (options["width"] as? Number)?.toDouble()
+        ?: throw IllegalArgumentException("A valid text width is required.")
+      val height = (options["height"] as? Number)?.toDouble()
+        ?: throw IllegalArgumentException("A valid text height is required.")
       replaceTextBlockInDocument(sourceUri, outputUri, pageNumber, originalText, replacementText, x, y, width, height)
     }
   }
