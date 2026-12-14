@@ -6,6 +6,7 @@ import PdfTextEngine from '../modules/pdf-text-engine/src';
 const OUTPUT_DIR = FileSystem.documentDirectory + 'SGPDF/';
 const clamp = (v, min, max) => Math.min(max, Math.max(min, Number.isFinite(v) ? v : min));
 const safeName = (name) => (name || 'document').replace(/\.pdf$/i, '').replace(/[^a-z0-9_-]+/gi, '_').slice(0, 48) || 'document';
+let outputSequence = 0;
 
 async function ensureOutputDir() {
   const info = await FileSystem.getInfoAsync(OUTPUT_DIR);
@@ -28,9 +29,44 @@ export async function loadPdf(uri) {
 async function savePdf(pdf, name = 'Edited_PDF') {
   await ensureOutputDir();
   const bytes = await pdf.save({ useObjectStreams: true });
-  const uri = OUTPUT_DIR + safeName(name) + '_' + Date.now() + '.pdf';
-  await FileSystem.writeAsStringAsync(uri, encode(bytes), { encoding: FileSystem.EncodingType.Base64 });
-  return uri;
+  if (!bytes?.byteLength) throw new Error('The PDF engine produced an empty file.');
+  const stamp = Date.now() + '_' + (++outputSequence);
+  const uri = OUTPUT_DIR + safeName(name) + '_' + stamp + '.pdf';
+  const temporaryUri = uri + '.tmp';
+  let finalized = false;
+  try {
+    await FileSystem.writeAsStringAsync(temporaryUri, encode(bytes), {
+      encoding: FileSystem.EncodingType.Base64
+    });
+    const temporaryInfo = await FileSystem.getInfoAsync(temporaryUri);
+    if (!temporaryInfo.exists || temporaryInfo.size !== bytes.byteLength) {
+      throw new Error('The PDF could not be written completely. The original document is unchanged.');
+    }
+
+    // Reopen the written bytes before publishing the final file.
+    const validationBytes = await readBytes(temporaryUri);
+    const validationPdf = await PDFDocument.load(validationBytes, {
+      ignoreEncryption: false,
+      updateMetadata: false
+    });
+    if (validationPdf.getPageCount() !== pdf.getPageCount()) {
+      throw new Error('The saved PDF failed page-count validation. The original document is unchanged.');
+    }
+
+    await FileSystem.moveAsync({ from: temporaryUri, to: uri });
+    const finalInfo = await FileSystem.getInfoAsync(uri);
+    if (!finalInfo.exists || finalInfo.size !== bytes.byteLength) {
+      throw new Error('The final PDF file did not pass storage verification.');
+    }
+    finalized = true;
+    return uri;
+  } catch (error) {
+    try { await FileSystem.deleteAsync(temporaryUri, { idempotent: true }); } catch (_) {}
+    if (finalized) {
+      try { await FileSystem.deleteAsync(uri, { idempotent: true }); } catch (_) {}
+    }
+    throw error;
+  }
 }
 function pct(value, total, fallback) {
   return clamp(Number(value ?? fallback), 0, 100) * total / 100;
@@ -51,30 +87,57 @@ export async function imagesToPdf(imageUris, name = 'Images_to_PDF') {
   return savePdf(pdf, name);
 }
 export async function mergePdfs(uris, name = 'Merged_PDF') {
-  if (!uris || uris.length < 2) throw new Error('Choose at least two PDF files to merge.');
+  if (!Array.isArray(uris) || uris.length < 2 || uris.some(uri => typeof uri !== 'string' || !uri.trim())) {
+    throw new Error('Choose at least two valid PDF files to merge.');
+  }
   const output = await PDFDocument.create();
+  let copiedPageCount = 0;
   for (const uri of uris) {
     const source = await loadPdf(uri);
+    const pageCount = source.getPageCount();
+    if (!pageCount) throw new Error('One of the selected PDFs has no pages.');
     const pages = await output.copyPages(source, source.getPageIndices());
     pages.forEach(page => output.addPage(page));
+    copiedPageCount += pages.length;
   }
+  if (!copiedPageCount) throw new Error('No pages were available to merge.');
   return savePdf(output, name);
 }
 export async function splitPdf(uri, ranges) {
   const source = await loadPdf(uri);
   const total = source.getPageCount();
-  const results = [];
-  for (const range of ranges || []) {
-    const start = Math.max(1, Math.floor(range.start));
-    const end = Math.min(total, Math.floor(range.end));
-    if (start > end || start > total) continue;
-    const output = await PDFDocument.create();
-    const indices = Array.from({ length: end - start + 1 }, (_, i) => start - 1 + i);
-    const pages = await output.copyPages(source, indices);
-    pages.forEach(page => output.addPage(page));
-    results.push(await savePdf(output, 'Pages_' + start + '-' + end));
+  if (!total) throw new Error('This PDF contains no pages to split.');
+  if (!Array.isArray(ranges) || ranges.length === 0) {
+    throw new Error('Enter at least one page range to split.');
   }
-  if (!results.length) throw new Error('Enter a valid page range from 1 to ' + total + '.');
+
+  // Validate every range before creating any output, so a bad later range
+  // cannot leave the user with only a partial set of split files.
+  const validatedRanges = ranges.map((range, index) => {
+    const start = Number(range?.start);
+    const end = Number(range?.end);
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start || end > total) {
+      throw new Error('Range ' + (index + 1) + ' must use whole page numbers from 1 to ' + total + ', with the end page not before the start page.');
+    }
+    return { start, end };
+  });
+
+  const results = [];
+  try {
+    for (const { start, end } of validatedRanges) {
+      const output = await PDFDocument.create();
+      const indices = Array.from({ length: end - start + 1 }, (_, i) => start - 1 + i);
+      const pages = await output.copyPages(source, indices);
+      if (pages.length !== indices.length) {
+        throw new Error('The PDF engine could not copy every page in range ' + start + '-' + end + '.');
+      }
+      pages.forEach(page => output.addPage(page));
+      results.push(await savePdf(output, 'Pages_' + start + '-' + end));
+    }
+  } catch (error) {
+    await Promise.all(results.map(file => FileSystem.deleteAsync(file, { idempotent: true }).catch(() => {})));
+    throw error;
+  }
   return results;
 }
 export async function rotatePdf(uri, angle = 90, pageIndices) {
@@ -90,7 +153,9 @@ export async function rotatePdf(uri, angle = 90, pageIndices) {
 export async function deletePage(uri, index) {
   const pdf = await loadPdf(uri);
   if (pdf.getPageCount() <= 1) throw new Error('A PDF must contain at least one page.');
-  if (index < 0 || index >= pdf.getPageCount()) throw new Error('Page number is outside this document.');
+  if (!Number.isInteger(index) || index < 0 || index >= pdf.getPageCount()) {
+    throw new Error('Choose a valid page number from this document.');
+  }
   pdf.removePage(index);
   return savePdf(pdf, 'Page_Removed');
 }
