@@ -45,6 +45,10 @@ jobs:
         run: npx expo-doctor
       - name: Verify Android JavaScript bundle
         run: npx expo export --platform android --output-dir /tmp/sg-pdf-editor-bundle
+      - name: Verify the local PDFBox Expo module is discovered
+        run: |
+          npx expo-modules-autolinking search --platform android --json > /tmp/expo-modules.json
+          node -e "const modules = require('/tmp/expo-modules.json'); const entry = modules['sg-pdf-text-engine']; if (!entry || !entry.config?.android?.modules?.includes('expo.modules.pdftextengine.PdfTextEngineModule')) { console.error('Local PDFBox module was not registered by Expo autolinking.'); process.exit(1); }"
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
