@@ -913,15 +913,16 @@ internal object PdfInlineTextEngine {
           ?: throw IllegalArgumentException("The selected PDF text fragments could not be located in the TJ array.")
         val lastSelectedElement = selectedElements.maxOrNull()
           ?: throw IllegalArgumentException("The selected PDF text fragments could not be located in the TJ array.")
+        // The insertion epoch's replacement already includes every original
+        // TJ gap across the complete line. Later independently positioned
+        // epochs keep their own original TJ numbers and receive per-run
+        // compensation, so their spacing numbers must remain intact.
+        val suppressInternalTjGaps = changes.any { it.positionEpoch == replacementEpoch }
         for (index in 0 until originalArray.size()) {
           val item = originalArray.getObject(index)
           val change = byElement[index]
           if (change == null) {
-            // The original TJ adjustments between selected fragments were
-            // already included in the measured complete line width. Once the
-            // replacement is inserted at the first fragment, retaining those
-            // numbers would apply the same spacing a second time.
-            val isInternalSelectedGap = item is COSNumber &&
+            val isInternalSelectedGap = suppressInternalTjGaps && item is COSNumber &&
               index > firstSelectedElement && index < lastSelectedElement
             if (item is COSBase && !isInternalSelectedGap) result.add(item)
           } else {
