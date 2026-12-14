@@ -34,8 +34,8 @@ class PdfTextEngineModule : Module() {
       findTextInDocument(uri, query)
     }
 
-    AsyncFunction("replaceTextBlock") { sourceUri: String, outputUri: String, pageNumber: Int, originalText: String, replacementText: String, occurrenceIndex: Int ->
-      replaceTextBlockInDocument(sourceUri, outputUri, pageNumber, originalText, replacementText, occurrenceIndex)
+    AsyncFunction("replaceTextBlock") { sourceUri: String, outputUri: String, pageNumber: Int, originalText: String, replacementText: String, x: Double, y: Double, width: Double, height: Double ->
+      replaceTextBlockInDocument(sourceUri, outputUri, pageNumber, originalText, replacementText, x, y, width, height)
     }
   }
 
@@ -157,7 +157,10 @@ class PdfTextEngineModule : Module() {
     pageNumber: Int,
     originalText: String,
     replacementText: String,
-    occurrenceIndex: Int
+    x: Double,
+    y: Double,
+    width: Double,
+    height: Double
   ): String {
     val searchText = originalText.trim()
     if (searchText.isEmpty()) throw IllegalArgumentException("Select a text line before editing it.")
@@ -176,121 +179,17 @@ class PdfTextEngineModule : Module() {
         throw IllegalArgumentException("Page $pageNumber does not exist in this PDF.")
       }
 
-      val page = document.getPage(pageNumber - 1)
-      val parser = PDFStreamParser(page)
-      parser.parse()
-      val tokens = parser.tokens.toMutableList()
-      val candidates = mutableListOf<TextCandidate>()
-      var activeFont: PDFont? = null
-      val fontStateStack = mutableListOf<PDFont?>()
-
-      for (index in tokens.indices) {
-        val token = tokens[index]
-        if (token !is Operator) continue
-
-        if (token.name == "q") {
-          fontStateStack.add(activeFont)
-          continue
-        }
-        if (token.name == "Q") {
-          if (fontStateStack.isNotEmpty()) activeFont = fontStateStack.removeAt(fontStateStack.lastIndex)
-          continue
-        }
-        if (token.name == "Tf") {
-          val resourceName = tokens.getOrNull(index - 2) as? COSName
-          activeFont = if (resourceName != null) page.resources?.getFont(resourceName) else null
-          continue
-        }
-
-        val font = activeFont ?: continue
-        if (token.name == "Tj" && index >= 1) {
-          val sourceString = tokens[index - 1] as? COSString ?: continue
-          val decoded = try { decodePdfString(font, sourceString.bytes) } catch (_: Exception) { continue }
-          val start = decoded.indexOf(searchText)
-          if (start >= 0) {
-            if (decoded.indexOf(searchText, start + searchText.length) >= 0) {
-              throw IllegalArgumentException("This line contains the same text more than once. Select a smaller text run to avoid changing the wrong occurrence.")
-            }
-            candidates.add(TextCandidate(index - 1, index, null, decoded, start, font, sourceString))
-          }
-        } else if (token.name == "TJ" && index >= 1) {
-          val array = tokens[index - 1] as? COSArray ?: continue
-          for (elementIndex in 0 until array.size()) {
-            val sourceString = array.getObject(elementIndex) as? COSString ?: continue
-            val decoded = try { decodePdfString(font, sourceString.bytes) } catch (_: Exception) { continue }
-            val start = decoded.indexOf(searchText)
-            if (start >= 0) {
-              if (decoded.indexOf(searchText, start + searchText.length) >= 0) {
-                throw IllegalArgumentException("This line contains the same text more than once. Select a smaller text run to avoid changing the wrong occurrence.")
-              }
-              candidates.add(TextCandidate(index - 1, index, elementIndex, decoded, start, font, sourceString))
-            }
-          }
-        }
-      }
-
-      if (candidates.isEmpty()) {
-        throw IllegalArgumentException(
-          "This PDF stores the selected line in a layout that cannot be safely edited as one text run. Try another line. Scanned pages and text converted to shapes are not directly editable."
-        )
-      }
-      // Text extraction is sorted by visual reading order, while PDF content
-      // operators are stored in stream order. Those indexes are not interchangeable.
-      // Until glyph-to-operator geometry mapping is available, editing is permitted
-      // only when the selected text maps to exactly one unambiguous PDF string.
-      // This prevents a repeated label elsewhere on the page from being overwritten.
-      if (candidates.size != 1) {
-        throw IllegalArgumentException(
-          "This text appears in more than one PDF text operation, so its exact position cannot yet be identified safely. Select a more specific text line."
-        )
-      }
-      if (occurrenceIndex < 0) {
-        throw IllegalArgumentException("The selected text position is invalid. Tap the text again.")
-      }
-
-      val candidate = candidates.single()
-      val newDecoded = candidate.decodedText.replaceRange(
-        candidate.matchStart,
-        candidate.matchStart + searchText.length,
-        replacementText
+      PdfInlineTextEngine.replace(
+        document,
+        pageNumber,
+        searchText,
+        replacementText,
+        x,
+        y,
+        width,
+        height
       )
-      val newBytes = try {
-        candidate.font.encode(newDecoded)
-      } catch (error: Exception) {
-        throw IllegalArgumentException(
-          "The original embedded font cannot encode one or more replacement characters. Use characters supported by this PDF font.",
-          error
-        )
-      }
-      val widthDifference = measureEncodedText(candidate.font, newBytes) -
-        measureEncodedText(candidate.font, candidate.sourceString.bytes)
-      val compensation = if (kotlin.math.abs(widthDifference) < 0.01f) 0f else widthDifference
 
-      if (candidate.arrayElementIndex == null) {
-        val replacementArray = COSArray()
-        replacementArray.add(COSString(newBytes))
-        if (compensation != 0f) replacementArray.add(COSFloat(compensation))
-        tokens[candidate.operandIndex] = replacementArray
-        tokens[candidate.operatorIndex] = Operator.getOperator("TJ")
-      } else {
-        val originalArray = tokens[candidate.operandIndex] as COSArray
-        val replacementArray = COSArray()
-        for (elementIndex in 0 until originalArray.size()) {
-          if (elementIndex == candidate.arrayElementIndex) {
-            replacementArray.add(COSString(newBytes))
-            if (compensation != 0f) replacementArray.add(COSFloat(compensation))
-          } else {
-            replacementArray.add(originalArray.get(elementIndex))
-          }
-        }
-        tokens[candidate.operandIndex] = replacementArray
-      }
-
-      val rewrittenContent = PDStream(document)
-      rewrittenContent.createOutputStream().use { output ->
-        ContentStreamWriter(output).writeTokens(tokens)
-      }
-      page.setContents(rewrittenContent)
       val temporary = File(destination.parentFile, destination.name + ".validating")
       if (temporary.exists()) temporary.delete()
       try {
