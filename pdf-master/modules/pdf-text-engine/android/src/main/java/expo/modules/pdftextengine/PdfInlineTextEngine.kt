@@ -901,7 +901,7 @@ internal object PdfInlineTextEngine {
           ?: throw IllegalArgumentException("This text operator has an ambiguous edit mapping.")
         val original = (arguments.getOrNull(change.operandIndex) as? COSString)?.bytes
           ?: throw IllegalArgumentException("The original PDF text string could not be found.")
-        appendRewrittenString(result, original, change, replacementElements)
+        appendRewrittenString(result, original, change, replacementElements, replacementEpoch)
       }
       "TJ" -> {
         val operandIndex = changes.first().operandIndex
