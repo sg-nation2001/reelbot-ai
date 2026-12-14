@@ -6,6 +6,7 @@ on:
       - main
       - pdf-engine-foundation
       - pdf-inline-editing-fixes
+      - pdf-custom-engine-build
     paths:
       - 'pdf-master/**'
       - '.github/workflows/sg-pdf-editor-diagnostics.yml'
@@ -60,4 +61,4 @@ jobs:
         run: |
           cd android
           chmod +x ./gradlew
-          ./gradlew :app:assembleRelease
+          ./gradlew testDebugUnitTest :app:assembleRelease
