@@ -2,21 +2,12 @@ package expo.modules.pdftextengine
 
 import android.net.Uri
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
-import com.tom_roush.pdfbox.cos.COSArray
-import com.tom_roush.pdfbox.cos.COSFloat
-import com.tom_roush.pdfbox.cos.COSName
-import com.tom_roush.pdfbox.cos.COSString
-import com.tom_roush.pdfbox.contentstream.operator.Operator
-import com.tom_roush.pdfbox.pdfparser.PDFStreamParser
-import com.tom_roush.pdfbox.pdfwriter.ContentStreamWriter
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.common.PDStream
-import com.tom_roush.pdfbox.pdmodel.font.PDFont
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.Locale
 import kotlin.math.max
@@ -108,49 +99,6 @@ class PdfTextEngineModule : Module() {
   }
 
 
-  /**
-   * Replaces the selected text inside the original page content stream.
-   *
-   * The original PDF font resource, size, colour, text rendering mode, character spacing,
-   * word spacing and text matrix remain in place. A TJ compensation is inserted so text
-   * that follows the edited run keeps its original starting position.
-   *
-   * This deliberately supports unambiguous text strings in Tj/TJ operators only. PDFs
-   * assembled from glyph outlines, scanned pages, form XObjects, or highly fragmented
-   * text runs are rejected rather than being covered with a white rectangle or redrawn
-   * in a different font.
-   */
-  private data class TextCandidate(
-    val operandIndex: Int,
-    val operatorIndex: Int,
-    val arrayElementIndex: Int?,
-    val decodedText: String,
-    val matchStart: Int,
-    val font: PDFont,
-    val sourceString: COSString
-  )
-
-  private fun decodePdfString(font: PDFont, bytes: ByteArray): String {
-    val input = ByteArrayInputStream(bytes)
-    val output = StringBuilder()
-    while (input.available() > 0) {
-      val code = font.readCode(input)
-      val unicode = font.toUnicode(code)
-      if (unicode != null) output.append(unicode)
-    }
-    return output.toString()
-  }
-
-  private fun measureEncodedText(font: PDFont, bytes: ByteArray): Float {
-    val input = ByteArrayInputStream(bytes)
-    var width = 0f
-    while (input.available() > 0) {
-      val code = font.readCode(input)
-      width += font.getWidth(code)
-    }
-    return width
-  }
-
   private fun replaceTextBlockInDocument(
     sourceUri: String,
     outputUri: String,
@@ -201,7 +149,6 @@ class PdfTextEngineModule : Module() {
           if (checkDocument.numberOfPages != document.numberOfPages) {
             throw IllegalStateException("The edited PDF failed page-count validation.")
           }
-          val checkPage = checkDocument.getPage(pageNumber - 1)
           val stripper = PDFTextStripper()
           stripper.startPage = pageNumber
           stripper.endPage = pageNumber
