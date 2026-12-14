@@ -665,7 +665,10 @@ export default function App() {
       <View style={styles.pdfCanvas} onLayout={event => setPdfCanvasSize(event.nativeEvent.layout)}>
         {currentDoc ? (
           <Pdf
-            key={currentDoc.uri}
+            // Recreate the native PDF view when entering/leaving edit mode.
+            // This resets any previous pinch zoom while preserving the current page.
+            key={currentDoc.uri + ':' + (textEditMode ? 'edit' : 'view')}
+            page={pageNo}
             source={{ uri: currentDoc.uri, cache: false }}
             style={styles.pdf}
             trustAllCerts={false}
