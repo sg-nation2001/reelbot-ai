@@ -14,6 +14,7 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDStream
 import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
+import com.tom_roush.pdfbox.pdmodel.graphics.form.PDTransparencyGroup
 import com.tom_roush.pdfbox.pdmodel.font.PDFont
 import com.tom_roush.pdfbox.pdmodel.graphics.state.PDTextState
 import com.tom_roush.pdfbox.util.Matrix
@@ -71,6 +72,7 @@ internal object PdfInlineTextEngine {
     val wordSpacing: Float,
     val renderingMode: String,
     val colorKey: String,
+    val colorHex: String,
     val advance: Float,
     val originX: Float,
     val horizontalScaleX: Float,
@@ -134,6 +136,17 @@ internal object PdfInlineTextEngine {
       streamFrames.addLast(StreamFrame(form))
       try {
         super.showForm(form)
+      } finally {
+        streamFrames.removeLast()
+      }
+    }
+
+    override fun showTransparencyGroup(group: PDTransparencyGroup) {
+      val streamKey = group.cosObject
+      formVisits[streamKey] = (formVisits[streamKey] ?: 0) + 1
+      streamFrames.addLast(StreamFrame(group))
+      try {
+        super.showTransparencyGroup(group)
       } finally {
         streamFrames.removeLast()
       }
@@ -354,6 +367,17 @@ internal object PdfInlineTextEngine {
         }
       } catch (_: Exception) { "unknown" }
       val colorKey = "fill=$nonStrokingColor;stroke=$strokingColor"
+      val colorHex = try {
+        val chosen = if (textState.renderingMode.toString().contains("STROKE") &&
+          !textState.renderingMode.toString().contains("FILL")) {
+          graphicsState.strokingColor
+        } else {
+          graphicsState.nonStrokingColor
+        }
+        "#%06X".format(Locale.US, chosen.toRGB())
+      } catch (_: Exception) {
+        "#202633"
+      }
 
       glyphs.add(
         GlyphRecord(
@@ -371,6 +395,7 @@ internal object PdfInlineTextEngine {
           wordSpacing = textState.wordSpacing,
           renderingMode = textState.renderingMode.toString(),
           colorKey = colorKey,
+          colorHex = colorHex,
           advance = advance,
           originX = renderingMatrix.getValue(2, 0) - crop.lowerLeftX,
           horizontalScaleX = horizontalScaleX,
@@ -458,7 +483,8 @@ internal object PdfInlineTextEngine {
               else -> "Helvetica"
             },
             "bold" to (normalized.contains("bold") || normalized.contains("black") || normalized.contains("demi")),
-            "italic" to (normalized.contains("italic") || normalized.contains("oblique"))
+            "italic" to (normalized.contains("italic") || normalized.contains("oblique")),
+            "color" to first.colorHex
           )
         )
       }
