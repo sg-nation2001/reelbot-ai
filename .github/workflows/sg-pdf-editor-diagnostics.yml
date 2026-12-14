@@ -1,21 +1,7 @@
 name: SG PDF Editor Diagnostics
 
 on:
-  push:
-    branches:
-      - main
-      - pdf-engine-foundation
-      - pdf-inline-editing-fixes
-      - pdf-custom-engine-build
-    paths:
-      - 'pdf-master/**'
-      - '.github/workflows/sg-pdf-editor-diagnostics.yml'
-  pull_request:
-    paths:
-      - 'pdf-master/**'
-      - '.github/workflows/sg-pdf-editor-diagnostics.yml'
   workflow_dispatch:
-
 permissions:
   contents: read
 
