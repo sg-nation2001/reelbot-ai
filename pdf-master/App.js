@@ -216,15 +216,18 @@ export default function App() {
     } catch (e) { Alert.alert('Could not open PDF', e.message || 'Try another PDF.'); }
   };
 
-  const saveAndOpen = async (uri, title) => {
+  const saveAndOpen = async (uri, title, requestedPage = 1) => {
     const info = await FileSystem.getInfoAsync(uri);
+    if (!info.exists || info.isDirectory || !info.size) {
+      throw new Error('The PDF output was not saved correctly. Your source document remains available.');
+    }
     const doc = {
       id: String(Date.now()), uri, title: cleanTitle(title),
       size: info.size || 0, updatedAt: new Date().toISOString()
     };
     await addToRecent(doc);
     setCurrentDoc(doc);
-    setPageNo(1);
+    setPageNo(Math.max(1, Math.floor(Number(requestedPage) || 1)));
     setPageCount(0);
     setPdfError('');
     setScreen('viewer');
@@ -312,6 +315,9 @@ export default function App() {
   const applyTool = async () => {
     if (!currentDoc?.uri) return;
     const tool = activeTool;
+    const returnPage = tool === 'existingText'
+      ? Math.max(1, Number(selectedTextBlock?.pageNumber || pageNo))
+      : 1;
     await withBusy('Applying changes…', async () => {
       const p = Math.max(1, parseInt(values.page || pageNo || '1', 10) || 1);
       const rect = {
@@ -390,7 +396,7 @@ export default function App() {
           throw new Error('This editing action is not available yet.');
       }
       setActiveTool(null);
-      await saveAndOpen(output, name);
+      await saveAndOpen(output, name, returnPage);
     });
   };
 
