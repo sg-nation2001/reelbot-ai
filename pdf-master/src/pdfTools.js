@@ -248,13 +248,27 @@ export async function replacePdfTextBlock(uri, block, options = {}) {
   await ensureOutputDir();
   const outputUri = OUTPUT_DIR + safeName('Text_Edited') + '_' + Date.now() + '.pdf';
   try {
+    const geometry = {
+      x: Number(block.x),
+      y: Number(block.y),
+      width: Number(block.width),
+      height: Number(block.height)
+    };
+    if (!Object.values(geometry).every(Number.isFinite) ||
+        geometry.x < 0 || geometry.y < 0 ||
+        geometry.width <= 0 || geometry.height <= 0) {
+      throw new Error('The selected text position is invalid. Tap the text again.');
+    }
     await PdfTextEngine.replaceTextBlock(
       uri,
       outputUri,
       pageNumber,
       originalText,
       String(options.text ?? ''),
-      Math.max(0, Number(block.occurrenceIndex) || 0)
+      geometry.x,
+      geometry.y,
+      geometry.width,
+      geometry.height
     );
     const info = await FileSystem.getInfoAsync(outputUri);
     if (!info.exists) throw new Error('The native PDF editor did not create the output file.');
