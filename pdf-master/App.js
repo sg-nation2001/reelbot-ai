@@ -334,7 +334,7 @@ export default function App() {
           if (!selectedTextBlock) throw new Error('Tap an existing text block on the PDF first.');
           output = await replacePdfTextBlock(currentDoc.uri, selectedTextBlock, { text: values.text });
           name = String(values.text || '').trim() ? 'Existing Text Edited' : 'Text Removed';
-          setTextEditMode(false); setSelectedTextBlock(null); setInlineEditorLayout(null); break;
+          break;
         case 'findReplace':
           output = await replaceAllPdfText(currentDoc.uri, values.searchText, values.replacementText, {
             fontSize: Number(values.fontSize), fontFamily: values.fontFamily, bold: values.bold, italic: values.italic, color: values.color
@@ -395,8 +395,15 @@ export default function App() {
         default:
           throw new Error('This editing action is not available yet.');
       }
-      setActiveTool(null);
+      // Keep the editor state intact until the output is verified and reopened.
       await saveAndOpen(output, name, returnPage);
+      setActiveTool(null);
+      if (tool === 'existingText') {
+        setTextEditMode(false);
+        setSelectedTextBlock(null);
+        setInlineEditorLayout(null);
+        setTextPageData(null);
+      }
     });
   };
 
@@ -444,6 +451,7 @@ export default function App() {
 
   const handlePdfTap = async (page, x, y) => {
     if (!textEditMode || !currentDoc?.uri || busyRef.current) return;
+    busyRef.current = true;
     try {
       const data = textPageData?.pageNumber === page ? textPageData : await extractPdfTextPage(currentDoc.uri, page);
       if (data !== textPageData) setTextPageData(data);
@@ -485,7 +493,11 @@ export default function App() {
         bold: !!hit.bold, italic: !!hit.italic, color: '#202633'
       }));
       setActiveTool('existingText');
-    } catch (error) { Alert.alert('Could not select text', error?.message || 'Try selecting another text line.'); }
+    } catch (error) {
+      Alert.alert('Could not select text', friendlyPdfError(error));
+    } finally {
+      busyRef.current = false;
+    }
   };
 
   const toggleTheme = () => setTheme(current => current === 'light' ? 'dark' : 'light');
