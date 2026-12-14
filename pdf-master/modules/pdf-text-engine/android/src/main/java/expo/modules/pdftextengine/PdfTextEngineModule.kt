@@ -234,16 +234,21 @@ class PdfTextEngineModule : Module() {
           "This PDF stores the selected line in a layout that cannot be safely edited as one text run. Try another line. Scanned pages and text converted to shapes are not directly editable."
         )
       }
-      // The UI identifies the exact visible occurrence by its reading-order
-      // index among matching extracted text blocks. Use that occurrence rather
-      // than rejecting common repeated words such as "DO", "Date", or "Total".
-      if (occurrenceIndex < 0 || occurrenceIndex >= candidates.size) {
+      // Text extraction is sorted by visual reading order, while PDF content
+      // operators are stored in stream order. Those indexes are not interchangeable.
+      // Until glyph-to-operator geometry mapping is available, editing is permitted
+      // only when the selected text maps to exactly one unambiguous PDF string.
+      // This prevents a repeated label elsewhere on the page from being overwritten.
+      if (candidates.size != 1) {
         throw IllegalArgumentException(
-          "The selected text occurrence could not be matched safely. Please tap the text again."
+          "This text appears in more than one PDF text operation, so its exact position cannot yet be identified safely. Select a more specific text line."
         )
       }
+      if (occurrenceIndex < 0) {
+        throw IllegalArgumentException("The selected text position is invalid. Tap the text again.")
+      }
 
-      val candidate = candidates[occurrenceIndex]
+      val candidate = candidates.single()
       val newDecoded = candidate.decodedText.replaceRange(
         candidate.matchStart,
         candidate.matchStart + searchText.length,
@@ -286,7 +291,39 @@ class PdfTextEngineModule : Module() {
         ContentStreamWriter(output).writeTokens(tokens)
       }
       page.setContents(rewrittenContent)
-      document.save(destination)
+      val temporary = File(destination.parentFile, destination.name + ".validating")
+      if (temporary.exists()) temporary.delete()
+      try {
+        document.save(temporary)
+        // Re-open the produced file before exposing it to the app. A successful
+        // write alone is not enough: malformed streams or unsupported encodings
+        // must never replace the user's working document.
+        PDDocument.load(temporary).use { checkDocument ->
+          if (checkDocument.numberOfPages != document.numberOfPages) {
+            throw IllegalStateException("The edited PDF failed page-count validation.")
+          }
+          val checkPage = checkDocument.getPage(pageNumber - 1)
+          val stripper = PDFTextStripper()
+          stripper.startPage = pageNumber
+          stripper.endPage = pageNumber
+          val savedText = stripper.getText(checkDocument)
+          if (replacementText.isNotEmpty() && !savedText.contains(replacementText)) {
+            throw IllegalStateException("The edited text could not be verified in the saved PDF. The original file was left unchanged.")
+          }
+          if (replacementText.isEmpty() && savedText.contains(searchText)) {
+            throw IllegalStateException("The text removal could not be verified. The original file was left unchanged.")
+          }
+        }
+        if (destination.exists() && !destination.delete()) {
+          throw IllegalStateException("Could not replace the temporary edited PDF.")
+        }
+        if (!temporary.renameTo(destination)) {
+          throw IllegalStateException("Could not finalize the validated edited PDF.")
+        }
+      } catch (error: Exception) {
+        temporary.delete()
+        throw error
+      }
     }
 
     return destination.absolutePath
