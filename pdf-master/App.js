@@ -673,9 +673,12 @@ export default function App() {
             enableAnnotationRendering
             fitPolicy={textEditMode ? 2 : 0}
             enablePaging={textEditMode}
-            enableDoubleTapZoom
+            // Text hit-testing uses the unzoomed FIT_BOTH page geometry below.
+            // Keep the viewer at 1x while selecting/editing so tap coordinates and
+            // the inline editor cannot drift after a double-tap or pinch gesture.
+            enableDoubleTapZoom={!textEditMode}
             minScale={1}
-            maxScale={5}
+            maxScale={textEditMode ? 1 : 5}
             spacing={10}
             onLoadComplete={(numberOfPages) => { setPageCount(numberOfPages); setPdfError(''); }}
             onPageSingleTap={(page, x, y) => handlePdfTap(page, x, y)}
