@@ -72,6 +72,8 @@ internal object PdfInlineTextEngine {
     val renderingMode: String,
     val colorKey: String,
     val advance: Float,
+    val originX: Float,
+    val horizontalScaleX: Float,
     val left: Float,
     val top: Float,
     val right: Float,
@@ -326,12 +328,16 @@ internal object PdfInlineTextEngine {
       val bottom = crop.upperRightY - minY
 
       val horizontalScaling = textState.horizontalScaling / 100f
-      val inputWordSpacing = if (byteEnd - byteStart == 1 && unicode == " ") textState.wordSpacing else 0f
+      val inputWordSpacing = if (unicode == " ") textState.wordSpacing else 0f
       val advance = if (font.isVertical) {
         displacement.y * textState.fontSize + textState.characterSpacing + inputWordSpacing
       } else {
         (displacement.x * textState.fontSize + textState.characterSpacing + inputWordSpacing) * horizontalScaling
       }
+      val textScaleDenominator = textState.fontSize * horizontalScaling
+      val horizontalScaleX = if (abs(textScaleDenominator) > 0.001f) {
+        renderingMatrix.getValue(0, 0) / textScaleDenominator
+      } else 0f
       val horizontal = !font.isVertical &&
         abs(renderingMatrix.getValue(0, 1)) < max(0.5f, abs(renderingMatrix.getValue(0, 0)) * 0.025f)
       val colorKey = try {
@@ -359,6 +365,8 @@ internal object PdfInlineTextEngine {
           renderingMode = textState.renderingMode.toString(),
           colorKey = colorKey,
           advance = advance,
+          originX = renderingMatrix.getValue(2, 0) - crop.lowerLeftX,
+          horizontalScaleX = horizontalScaleX,
           left = left,
           top = top,
           right = right,
@@ -454,7 +462,18 @@ internal object PdfInlineTextEngine {
         error
       )
     }
-    val oldAdvance = selected.sumOf { it.advance.toDouble() }.toFloat()
+    if (first.horizontalScaleX <= 0.001f ||
+      selected.any { abs(it.horizontalScaleX - first.horizontalScaleX) > 0.001f }) {
+      throw IllegalArgumentException("This line uses a mirrored or changing page transform. The custom editor cannot safely preserve its text direction.")
+    }
+    if (selected.zipWithNext().any { (left, right) -> right.originX < left.originX - 0.5f }) {
+      throw IllegalArgumentException("This line is not stored in left-to-right reading order and cannot yet be edited safely.")
+    }
+    // Measure from the actual first glyph origin to the actual last glyph end.
+    // This includes TJ positioning numbers between string fragments, which are
+    // not represented by summing glyph widths alone.
+    val oldAdvance = (selected.last().originX - first.originX) / first.horizontalScaleX +
+      selected.last().advance
     val replacementElements = buildFittedReplacement(first.font, replacementBytes, first, oldAdvance)
     val changes = buildChanges(selected, replacementElements)
     rewriteOwner(document, owner, changes)
@@ -470,6 +489,7 @@ internal object PdfInlineTextEngine {
       abs(a.horizontalScaling - b.horizontalScaling) < 0.002f &&
       abs(a.characterSpacing - b.characterSpacing) < 0.05f &&
       abs(a.wordSpacing - b.wordSpacing) < 0.05f &&
+      abs(a.horizontalScaleX - b.horizontalScaleX) < 0.001f &&
       a.renderingMode == b.renderingMode &&
       a.colorKey == b.colorKey
   }
