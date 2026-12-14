@@ -233,9 +233,12 @@ internal object PdfInlineTextEngine {
      */
     override fun showText(string: ByteArray) {
       val source = activeTextSource
-        ?: throw IllegalArgumentException("A visible glyph could not be mapped to its original PDF text operation.")
       val font = graphicsState.textState.font
         ?: throw IllegalArgumentException("The selected text has no active PDF font.")
+      if (source == null) {
+        super.showText(string)
+        return
+      }
       val previousSpans = activeByteSpans
       val previousIndex = activeByteSpanIndex
       val spans = mutableListOf<Pair<Int, Int>>()
@@ -269,9 +272,11 @@ internal object PdfInlineTextEngine {
       displacement: Vector
     ) {
       val source = activeTextSource
-        ?: throw IllegalArgumentException("The selected glyph has no source PDF text operation.")
       val span = activeByteSpans.getOrNull(activeByteSpanIndex++)
-        ?: throw IllegalArgumentException("The PDF renderer returned an unexpected glyph sequence.")
+      if (source == null || span == null) {
+        super.showGlyph(textRenderingMatrix, font, code, unicode, displacement)
+        return
+      }
       recordGlyph(
         source = source,
         byteStart = span.first,
@@ -375,6 +380,96 @@ internal object PdfInlineTextEngine {
         )
       )
     }
+  }
+
+  /**
+   * Extract selectable line blocks from the same glyph trace used for editing.
+   * This keeps UI tap geometry and native byte mapping in one coordinate system.
+   */
+  fun extractPage(document: PDDocument, pageNumber: Int): Map<String, Any> {
+    if (pageNumber < 1 || pageNumber > document.numberOfPages) {
+      throw IllegalArgumentException("Page $pageNumber does not exist in this PDF.")
+    }
+    val page = document.getPage(pageNumber - 1)
+    val crop = page.cropBox
+    val engine = GlyphTraceEngine()
+    engine.processPage(page)
+
+    val visible = engine.glyphs.filter {
+      !it.unicode.isNullOrEmpty() && it.right >= it.left && it.bottom >= it.top
+    }
+    val lineBuckets = mutableListOf<MutableList<GlyphRecord>>()
+    for (glyph in visible.sortedWith(compareBy<GlyphRecord>({ (it.top + it.bottom) / 2f }, { it.originX }, { it.sequence }))) {
+      val baseline = (glyph.top + glyph.bottom) / 2f
+      val line = lineBuckets.firstOrNull { bucket ->
+        val first = bucket.first()
+        val baselineDifference = abs((first.top + first.bottom) / 2f - baseline)
+        baselineDifference <= max(2.5f, min(first.fontSize, glyph.fontSize) * 0.42f) &&
+          sameStyle(first, glyph)
+      }
+      if (line == null) lineBuckets.add(mutableListOf(glyph)) else line.add(glyph)
+    }
+
+    val blocks = mutableListOf<Map<String, Any>>()
+    for (bucket in lineBuckets) {
+      val ordered = bucket.sortedWith(compareBy<GlyphRecord>({ it.originX }, { it.sequence }))
+      val segments = mutableListOf<MutableList<GlyphRecord>>()
+      for (glyph in ordered) {
+        val last = segments.lastOrNull()?.lastOrNull()
+        val gap = if (last == null) 0f else glyph.originX -
+          (last.originX + last.advance * last.horizontalScaleX)
+        val splitDistance = max(28f, glyph.fontSize * 3.0f)
+        if (last == null || gap <= splitDistance) {
+          if (segments.isEmpty()) segments.add(mutableListOf())
+          segments.last().add(glyph)
+        } else {
+          segments.add(mutableListOf(glyph))
+        }
+      }
+
+      for (segment in segments) {
+        if (segment.isEmpty()) continue
+        val lineGlyphs = segment.sortedBy { it.sequence }
+        val text = lineGlyphs.joinToString("") { it.unicode ?: "" }.trim()
+        if (text.isEmpty()) continue
+        val left = segment.minOf { it.left }
+        val top = segment.minOf { it.top }
+        val right = segment.maxOf { it.right }
+        val bottom = segment.maxOf { it.bottom }
+        if (right <= left || bottom <= top) continue
+
+        val first = segment.first()
+        val fontName = first.fontName
+        val normalized = fontName.lowercase(Locale.ROOT)
+        blocks.add(
+          mapOf(
+            "text" to text,
+            "x" to left.toDouble(),
+            "y" to max(0f, top).toDouble(),
+            "width" to (right - left).toDouble(),
+            "height" to (bottom - max(0f, top)).toDouble(),
+            "fontSize" to segment.map { it.fontSize }.average(),
+            "fontName" to fontName,
+            "fontFamily" to when {
+              normalized.contains("times") -> "TimesRoman"
+              normalized.contains("courier") -> "Courier"
+              else -> "Helvetica"
+            },
+            "bold" to (normalized.contains("bold") || normalized.contains("black") || normalized.contains("demi")),
+            "italic" to (normalized.contains("italic") || normalized.contains("oblique"))
+          )
+        )
+      }
+    }
+
+    blocks.sortWith(compareBy<Map<String, Any>>({ it["y"] as Double }, { it["x"] as Double }))
+    return mapOf(
+      "pageNumber" to pageNumber,
+      "pageWidth" to crop.width.toDouble(),
+      "pageHeight" to crop.height.toDouble(),
+      "pageRotation" to page.rotation,
+      "blocks" to blocks
+    )
   }
 
   fun replace(
