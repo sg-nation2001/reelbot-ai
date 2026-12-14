@@ -3,8 +3,6 @@ package expo.modules.pdftextengine
 import android.net.Uri
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
-import com.tom_roush.pdfbox.pdmodel.common.PDStream
-import com.tom_roush.pdfbox.text.PDFTextStripper
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
@@ -39,6 +37,107 @@ class PdfTextEngineModule : Module() {
       ?: appContext.currentActivity?.applicationContext
       ?: throw IllegalStateException("Android context is not available.")
     PDFBoxResourceLoader.init(context)
+  }
+
+  private fun replaceTextBlockInDocument(
+    sourceUri: String,
+    outputUri: String,
+    pageNumber: Int,
+    originalText: String,
+    replacementText: String,
+    x: Double,
+    y: Double,
+    width: Double,
+    height: Double
+  ): String {
+    val searchText = originalText.trim()
+    if (searchText.isEmpty()) throw IllegalArgumentException("Select a text line before editing it.")
+    if (!listOf(x, y, width, height).all { it.isFinite() } ||
+      x < 0.0 || y < 0.0 || width <= 0.0 || height <= 0.0) {
+      throw IllegalArgumentException("The selected text position is invalid. Tap the text again.")
+    }
+    initializePdfBox()
+
+    val source = pdfFile(sourceUri)
+    val output = Uri.parse(outputUri)
+    val destination = File(output.path ?: outputUri)
+    if (source.absolutePath == destination.absolutePath) {
+      throw IllegalArgumentException("The edited PDF must be saved as a new copy.")
+    }
+    destination.parentFile?.let {
+      if (!it.exists() && !it.mkdirs()) {
+        throw IllegalStateException("Could not create the PDF output folder.")
+      }
+    }
+
+    PDDocument.load(source).use { document ->
+      if (pageNumber < 1 || pageNumber > document.numberOfPages) {
+        throw IllegalArgumentException("Page $pageNumber does not exist in this PDF.")
+      }
+
+      PdfInlineTextEngine.replace(
+        document,
+        pageNumber,
+        searchText,
+        replacementText,
+        x,
+        y,
+        width,
+        height
+      )
+
+      val temporary = File(destination.parentFile, destination.name + ".validating")
+      if (temporary.exists() && !temporary.delete()) {
+        throw IllegalStateException("Could not clear an earlier temporary PDF output.")
+      }
+      try {
+        document.save(temporary)
+        PDDocument.load(temporary).use { checkDocument ->
+          if (checkDocument.numberOfPages != document.numberOfPages) {
+            throw IllegalStateException("The edited PDF failed page-count validation.")
+          }
+
+          val pageData = PdfInlineTextEngine.extractPage(checkDocument, pageNumber)
+          @Suppress("UNCHECKED_CAST")
+          val blocks = pageData["blocks"] as? List<Map<String, Any>> ?: emptyList()
+          val nearText = blocks.filter { block ->
+            val bx = (block["x"] as? Number)?.toDouble() ?: return@filter false
+            val by = (block["y"] as? Number)?.toDouble() ?: return@filter false
+            val bw = (block["width"] as? Number)?.toDouble() ?: return@filter false
+            val bh = (block["height"] as? Number)?.toDouble() ?: return@filter false
+            bx <= x + width + 5.0 && bx + bw >= x - 5.0 &&
+              by <= y + height + 5.0 && by + bh >= y - 5.0
+          }.joinToString(" ") { it["text"] as? String ?: "" }
+
+          fun normalized(value: String) =
+            value.filterNot { it.isWhitespace() || it == '\u00ad' || it == '\u200b' }
+
+          if (replacementText.isNotEmpty() &&
+            !normalized(nearText).contains(normalized(replacementText))) {
+            throw IllegalStateException(
+              "The edited text could not be verified at its original position. The original file was left unchanged."
+            )
+          }
+          if (replacementText.isEmpty() && normalized(nearText).contains(normalized(searchText))) {
+            throw IllegalStateException(
+              "The selected text removal could not be verified at its original position. The original file was left unchanged."
+            )
+          }
+        }
+
+        if (destination.exists() && !destination.delete()) {
+          throw IllegalStateException("Could not replace the temporary edited PDF.")
+        }
+        if (!temporary.renameTo(destination)) {
+          throw IllegalStateException("Could not finalize the validated edited PDF.")
+        }
+      } catch (error: Exception) {
+        temporary.delete()
+        throw error
+      }
+    }
+
+    return destination.absolutePath
   }
 
   private fun extractPage(uri: String, pageNumber: Int): Map<String, Any> {
