@@ -1,5 +1,6 @@
 package expo.modules.pdftextengine
 
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
@@ -9,10 +10,20 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import kotlin.math.abs
 
+@RunWith(RobolectricTestRunner::class)
 class PdfInlineTextEngineTest {
+  @Before
+  fun initializePdfBoxResources() {
+    PDFBoxResourceLoader.init(RuntimeEnvironment.getApplication())
+  }
+
   private fun createFragmentedLine(): PDDocument {
     val document = PDDocument()
     val page = PDPage()
