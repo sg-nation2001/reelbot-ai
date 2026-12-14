@@ -54,11 +54,11 @@ async function savePdf(pdf, name = 'Edited_PDF') {
     }
 
     await FileSystem.moveAsync({ from: temporaryUri, to: uri });
+    finalized = true;
     const finalInfo = await FileSystem.getInfoAsync(uri);
     if (!finalInfo.exists || finalInfo.size !== bytes.byteLength) {
       throw new Error('The final PDF file did not pass storage verification.');
     }
-    finalized = true;
     return uri;
   } catch (error) {
     try { await FileSystem.deleteAsync(temporaryUri, { idempotent: true }); } catch (_) {}
