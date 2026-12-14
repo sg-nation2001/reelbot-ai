@@ -1,36 +1,58 @@
 # SG PDF Editor
 
-Android-first PDF editor built with Expo SDK 54 and React Native.
+Android-first PDF editor built with Expo SDK 54, React Native 0.81 and a local Android PDFBox module.
 
-## Text editing
+## Main features
 
-The Android build includes a local Expo native module backed by the Apache-2.0 PdfBox-Android library. It extracts selectable text lines and their page coordinates, font name and approximate font size from text-based PDFs.
+The first release stays focused on three workflows:
 
-From the PDF viewer:
-- Choose **Edit text**, then tap a text line on the page to select it.
-- Replace or remove the selected line, change the supported font family (Helvetica, Times or Courier), font size, bold, italic and colour.
-- Change the selected text box's position and size before applying the edit.
-- Use **Find / replace** to replace matching text across all pages.
-- Export the edited PDF using **Save to device**.
+- **Edit PDF** — view a PDF and select existing text for direct text editing.
+- **Merge PDF** — combine two or more PDFs into one document.
+- **Split PDF** — export validated page ranges into separate PDF files.
 
-Text replacement is implemented as a white cover plus a new text layer using pdf-lib. This preserves the rest of the PDF page visually but is not a content-stream rewrite or secure redaction: the original text may remain extractable underneath the cover. The output uses standard PDF fonts and may not reproduce the exact original typeface, kerning or complex text layout. Scanned/image-only pages, outlined text, and phrases that span multiple extracted text lines are not selectable/searchable in this engine. PDFBox extraction is Android-only in this release.
+Imported source PDFs are kept unchanged. Editing and page operations create new files in the app-private documents folder.
 
-## Interface
+## Existing text editing: current implementation and limits
 
-The app defaults to a clean light theme and includes a persistent light/dark theme switch in the home and PDF viewer headers. The viewer keeps the PDF page prominent with quick tools and a separate save action.
+The Android text engine uses PDFBox-Android to extract visible text blocks and their approximate page coordinates, then edits the original page content stream.
 
-## Existing PDF tools
+The current replacement implementation can edit a selected text string only when it maps unambiguously to one text operand in a top-level page content stream (`Tj` or one `TJ` array element). It attempts to keep the original font resource and compensate for the changed text width.
 
-Open and view PDFs, persistent recent history, merge, split, rotate, reorder, delete and insert pages, add text/image overlays, visual cover-and-replace, highlight, typed signature, watermarks, page numbers, fill supported AcroForm fields, convert images to PDF and export to a selected folder.
+It may reject text split across multiple PDF operations, repeated ambiguous strings, text stored in nested Form XObjects, outlined/vector text, scanned pages, and replacement characters not supported by the embedded font. This guard protects the user's document from accidental edits elsewhere on the page. The engine is **not yet equivalent to Sejda** and has not yet passed complete Android device acceptance tests.
+
+The saved native edit is reopened and checked for page count and the expected text. This is a basic integrity check, not a guarantee that every visual detail, spacing value, or line wrap is preserved. Exact appearance depends on the source PDF structure and its fonts.
+
+## Save and split safeguards
+
+- PDF outputs are written to a temporary file first.
+- The temporary PDF is reopened and page count is checked before it is moved to its final filename.
+- Split ranges are validated as whole page numbers before any output files are created.
+- If one split output fails, any earlier outputs from that same split operation are removed.
+- Rapid repeated actions are guarded to prevent concurrent PDF writes in the app.
+
+## Local Android build (Windows)
+
+From the `pdf-master` folder in VS Code terminal:
+
+```powershell
+npm install
+npm run build:android:local
+```
+
+The local build command does not invoke EAS. It runs Expo prebuild and the Android Gradle release task on your Windows PC.
+
+The APK is generated under:
+
+```
+pdf-master/android/app/build/outputs/apk/release/app-release.apk
+```
+
+The diagnostics workflow also performs an Android Gradle release compile on GitHub Actions. It does **not** invoke Expo EAS or consume the user's Expo cloud build quota. The separate EAS workflow is not used by this local-build path.
 
 ## Important limitations
 
-Cover-and-replace and whiteout are visual overlays, not secure redaction. OCR (including Malayalam), secure redaction, arbitrary existing image-object editing, PDF-to-Word/Excel/PowerPoint, advanced compression, encryption/decryption, and robust password workflows remain unimplemented.
-
-## Build and release
-
-The Android build is launched from GitHub Actions using the **workflow_dispatch** trigger. The workflow runs JavaScript bundling and Android native compilation checks before submitting the release to Expo EAS. A custom native build is required for the PDFBox-based Android text extraction module.
+Scanned pages need OCR before their text can be edited. Text converted to vector outlines is not selectable text. The current app does not provide OCR, secure redaction, password recovery, or arbitrary editing of embedded image objects. A white cover/overlay is not secure redaction.
 
 ## Storage
 
-Imported PDFs are saved in the app-private documents folder. The existing tools save new copies rather than overwriting imported source files.
+Imported PDFs and generated outputs are stored inside the app's private documents directory. The original imported PDF is not overwritten by the editing workflows.

@@ -1,19 +1,32 @@
 name: SG PDF Editor Diagnostics
 
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
+      - pdf-engine-foundation
+      - pdf-inline-editing-fixes
     paths:
       - 'pdf-master/**'
       - '.github/workflows/sg-pdf-editor-diagnostics.yml'
+  pull_request:
+    paths:
+      - 'pdf-master/**'
+      - '.github/workflows/sg-pdf-editor-diagnostics.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: sg-pdf-editor-diagnostics-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   diagnostics:
+    name: Validate and compile Android locally
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: pdf-master
@@ -23,7 +36,7 @@ jobs:
         with:
           node-version: 22
       - name: Install dependencies
-        run: npm install
+        run: npm install --no-audit --no-fund
       - name: Generate SG PDF Editor app icon
         run: node scripts/generate-icon.mjs
       - name: Expo dependency compatibility
@@ -31,4 +44,20 @@ jobs:
       - name: Expo Doctor
         run: npx expo-doctor
       - name: Verify Android JavaScript bundle
-        run: npx expo export --platform android
+        run: npx expo export --platform android --output-dir /tmp/sg-pdf-editor-bundle
+      - name: Verify the local PDFBox Expo module is discovered
+        run: |
+          npx expo-modules-autolinking resolve --platform android --json > /tmp/expo-modules-resolved.json
+          node -e "const result = require('/tmp/expo-modules-resolved.json'); const entry = result.modules?.find(module => module.packageName === 'sg-pdf-text-engine' && module.projects?.some(project => project.modules?.includes('expo.modules.pdftextengine.PdfTextEngineModule'))); if (!entry) { console.error('Local PDFBox module was not resolved for Android autolinking.'); process.exit(1); }"
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Generate Android native project and link local modules
+        run: npx expo prebuild --platform android --clean --no-install
+      - name: Compile Android release without Expo cloud build
+        run: |
+          cd android
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease

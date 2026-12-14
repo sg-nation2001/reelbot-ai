@@ -1,0 +1,9 @@
+{
+  "name": "sg-pdf-text-engine",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/index.js",
+  "peerDependencies": {
+    "expo-modules-core": "*"
+  }
+}
