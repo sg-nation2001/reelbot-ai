@@ -660,8 +660,8 @@ internal object PdfInlineTextEngine {
     }
 
     val perGapAdjustment = totalTjAdjustment / (encodedGlyphs.size - 1)
-    if (perGapAdjustment > 145f) {
-      throw IllegalArgumentException("The replacement is too long for the selected line. Shorten it to preserve its original font size and layout.")
+    if (abs(perGapAdjustment) > 145f) {
+      throw IllegalArgumentException("The replacement length differs too much to preserve the original line safely. Shorten or slightly expand the replacement and try again.")
     }
 
     val result = mutableListOf<COSBase>()
@@ -897,11 +897,22 @@ internal object PdfInlineTextEngine {
         val originalArray = arguments.getOrNull(operandIndex) as? COSArray
           ?: throw IllegalArgumentException("The original PDF TJ array could not be found.")
         val byElement = changes.associateBy { it.arrayElementIndex }
+        val selectedElements = byElement.keys.filterNotNull()
+        val firstSelectedElement = selectedElements.minOrNull()
+          ?: throw IllegalArgumentException("The selected PDF text fragments could not be located in the TJ array.")
+        val lastSelectedElement = selectedElements.maxOrNull()
+          ?: throw IllegalArgumentException("The selected PDF text fragments could not be located in the TJ array.")
         for (index in 0 until originalArray.size()) {
           val item = originalArray.getObject(index)
           val change = byElement[index]
           if (change == null) {
-            if (item is COSBase) result.add(item)
+            // The original TJ adjustments between selected fragments were
+            // already included in the measured complete line width. Once the
+            // replacement is inserted at the first fragment, retaining those
+            // numbers would apply the same spacing a second time.
+            val isInternalSelectedGap = item is COSNumber &&
+              index > firstSelectedElement && index < lastSelectedElement
+            if (item is COSBase && !isInternalSelectedGap) result.add(item)
           } else {
             val bytes = (item as? COSString)?.bytes
               ?: throw IllegalArgumentException("The original PDF TJ element is not a text string.")
