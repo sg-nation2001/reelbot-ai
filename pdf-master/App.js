@@ -52,6 +52,24 @@ function prettySize(bytes) {
 function cleanTitle(name) {
   return (name || 'Document.pdf').replace(/\.pdf$/i, '');
 }
+
+function friendlyPdfError(error) {
+  const raw = String(error?.message || 'The PDF operation could not be completed.');
+  const causeMarker = raw.lastIndexOf('Caused by:');
+  let message = causeMarker >= 0 ? raw.slice(causeMarker + 'Caused by:'.length).trim() : raw;
+  message = message.replace(/^(?:java\.[\w.]+|kotlin\.[\w.]+|Error):\s*/i, '').trim();
+
+  if (/cannot be safely edited as one text run|split across multiple|more than one PDF text operation/i.test(message)) {
+    return 'This text is split across multiple parts inside the PDF. The editor cannot safely replace it yet, so your original document has been left unchanged.';
+  }
+  if (/cannot encode one or more replacement characters/i.test(message)) {
+    return 'The original PDF font does not support one or more characters in the new text. Try characters supported by that font.';
+  }
+  if (/password|encrypt/i.test(message)) {
+    return 'This PDF is password-protected or encrypted. Open an unlocked copy to continue.';
+  }
+  return message.replace(/^Call to function '[^']+' has been rejected\.\s*/i, '') || 'The PDF operation could not be completed.';
+}
 function ActionButton({ title, icon, onPress, secondary = false, styles, C }) {
   return (
     <Pressable onPress={onPress} style={[styles.actionButton, secondary && styles.secondaryButton]}>
@@ -77,6 +95,7 @@ export default function App() {
   const [currentDoc, setCurrentDoc] = useState(null);
   const [recent, setRecent] = useState([]);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [busyText, setBusyText] = useState('Working on your PDF…');
   const [pageNo, setPageNo] = useState(1);
   const [pageCount, setPageCount] = useState(0);
@@ -197,29 +216,36 @@ export default function App() {
     } catch (e) { Alert.alert('Could not open PDF', e.message || 'Try another PDF.'); }
   };
 
-  const saveAndOpen = async (uri, title) => {
+  const saveAndOpen = async (uri, title, requestedPage = 1) => {
     const info = await FileSystem.getInfoAsync(uri);
+    if (!info.exists || info.isDirectory || !info.size) {
+      throw new Error('The PDF output was not saved correctly. Your source document remains available.');
+    }
     const doc = {
       id: String(Date.now()), uri, title: cleanTitle(title),
       size: info.size || 0, updatedAt: new Date().toISOString()
     };
     await addToRecent(doc);
     setCurrentDoc(doc);
-    setPageNo(1);
+    setPageNo(Math.max(1, Math.floor(Number(requestedPage) || 1)));
     setPageCount(0);
     setPdfError('');
     setScreen('viewer');
   };
 
   const withBusy = async (label, work) => {
-    if (busy) return;
+    // State updates are asynchronous; a ref prevents two rapid taps from
+    // starting overlapping writes against the same PDF.
+    if (busyRef.current) return;
+    busyRef.current = true;
     try {
       setBusy(true);
       setBusyText(label || 'Working on your PDF…');
       await work();
     } catch (e) {
-      Alert.alert('PDF operation failed', e?.message || 'The file could not be processed.');
+      Alert.alert('PDF operation failed', friendlyPdfError(e));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -289,6 +315,9 @@ export default function App() {
   const applyTool = async () => {
     if (!currentDoc?.uri) return;
     const tool = activeTool;
+    const returnPage = tool === 'existingText'
+      ? Math.max(1, Number(selectedTextBlock?.pageNumber || pageNo))
+      : 1;
     await withBusy('Applying changes…', async () => {
       const p = Math.max(1, parseInt(values.page || pageNo || '1', 10) || 1);
       const rect = {
@@ -305,7 +334,7 @@ export default function App() {
           if (!selectedTextBlock) throw new Error('Tap an existing text block on the PDF first.');
           output = await replacePdfTextBlock(currentDoc.uri, selectedTextBlock, { text: values.text });
           name = String(values.text || '').trim() ? 'Existing Text Edited' : 'Text Removed';
-          setTextEditMode(false); setSelectedTextBlock(null); setInlineEditorLayout(null); break;
+          break;
         case 'findReplace':
           output = await replaceAllPdfText(currentDoc.uri, values.searchText, values.replacementText, {
             fontSize: Number(values.fontSize), fontFamily: values.fontFamily, bold: values.bold, italic: values.italic, color: values.color
@@ -331,8 +360,16 @@ export default function App() {
           output = await addPageNumbers(currentDoc.uri, Number(values.margin) || 28);
           name = 'Numbered PDF'; break;
         case 'split': {
-          const start = Math.max(1, parseInt(values.start, 10) || 1);
-          const end = Math.max(start, parseInt(values.end, 10) || start);
+          const startText = String(values.start ?? '').trim();
+          const endText = String(values.end ?? '').trim();
+          if (!/^\d+$/.test(startText) || !/^\d+$/.test(endText)) {
+            throw new Error('Enter whole page numbers for both the start and end of the split range.');
+          }
+          const start = Number(startText);
+          const end = Number(endText);
+          if (start < 1 || end < start || end > pageCount) {
+            throw new Error('Enter a valid split range between page 1 and page ' + pageCount + '.');
+          }
           const outputs = await splitPdf(currentDoc.uri, [{ start, end }]);
           output = outputs[0]; name = 'Pages ' + start + '-' + end; break;
         }
@@ -358,8 +395,15 @@ export default function App() {
         default:
           throw new Error('This editing action is not available yet.');
       }
+      // Keep the editor state intact until the output is verified and reopened.
+      await saveAndOpen(output, name, returnPage);
       setActiveTool(null);
-      await saveAndOpen(output, name);
+      if (tool === 'existingText') {
+        setTextEditMode(false);
+        setSelectedTextBlock(null);
+        setInlineEditorLayout(null);
+        setTextPageData(null);
+      }
     });
   };
 
@@ -388,21 +432,33 @@ export default function App() {
   };
 
   const enterExistingTextEdit = async () => {
-    if (!currentDoc?.uri) return;
+    if (!currentDoc?.uri || busyRef.current) return;
+    busyRef.current = true;
     try {
       setBusy(true); setBusyText('Detecting text on this page…');
       const data = await extractPdfTextPage(currentDoc.uri, pageNo);
+      if (Number(data.pageRotation || 0) % 360 !== 0) {
+        Alert.alert(
+          'Rotate this page first',
+          'The custom text editor currently needs a page in its normal orientation so text selection remains accurate.'
+        );
+        return;
+      }
       setTextPageData(data); setTextEditMode(true);
       Alert.alert('Text selection is on', data.blocks?.length
         ? 'Tap directly on an existing text line to edit it. Scanned/image-only pages have no selectable text.'
         : 'No selectable text was found on this page. It may be a scanned image or contain outlined text.');
     } catch (error) {
-      Alert.alert('Text detection failed', error?.message || 'Could not read text positions from this PDF.');
-    } finally { setBusy(false); }
+      Alert.alert('Text detection failed', friendlyPdfError(error));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
   };
 
   const handlePdfTap = async (page, x, y) => {
-    if (!textEditMode || !currentDoc?.uri) return;
+    if (!textEditMode || !currentDoc?.uri || busyRef.current) return;
+    busyRef.current = true;
     try {
       const data = textPageData?.pageNumber === page ? textPageData : await extractPdfTextPage(currentDoc.uri, page);
       if (data !== textPageData) setTextPageData(data);
@@ -441,10 +497,14 @@ export default function App() {
         width: String(hit.width / data.pageWidth * 100), height: String(Math.max(hit.height, hit.fontSize || 12) / data.pageHeight * 100),
         fontSize: String(Math.max(5, Number(hit.fontSize) || 12)),
         fontFamily: hit.fontFamily || (/times/i.test(hit.fontName || '') ? 'TimesRoman' : /courier/i.test(hit.fontName || '') ? 'Courier' : 'Helvetica'),
-        bold: !!hit.bold, italic: !!hit.italic, color: '#202633'
+        bold: !!hit.bold, italic: !!hit.italic, color: hit.color || '#202633'
       }));
       setActiveTool('existingText');
-    } catch (error) { Alert.alert('Could not select text', error?.message || 'Try selecting another text line.'); }
+    } catch (error) {
+      Alert.alert('Could not select text', friendlyPdfError(error));
+    } finally {
+      busyRef.current = false;
+    }
   };
 
   const toggleTheme = () => setTheme(current => current === 'light' ? 'dark' : 'light');
@@ -665,7 +725,10 @@ export default function App() {
       <View style={styles.pdfCanvas} onLayout={event => setPdfCanvasSize(event.nativeEvent.layout)}>
         {currentDoc ? (
           <Pdf
-            key={currentDoc.uri}
+            // Recreate the native PDF view when entering/leaving edit mode.
+            // This resets any previous pinch zoom while preserving the current page.
+            key={currentDoc.uri + ':' + (textEditMode ? 'edit' : 'view')}
+            page={pageNo}
             source={{ uri: currentDoc.uri, cache: false }}
             style={styles.pdf}
             trustAllCerts={false}
@@ -673,9 +736,12 @@ export default function App() {
             enableAnnotationRendering
             fitPolicy={textEditMode ? 2 : 0}
             enablePaging={textEditMode}
-            enableDoubleTapZoom
+            // Text hit-testing uses the unzoomed FIT_BOTH page geometry below.
+            // Keep the viewer at 1x while selecting/editing so tap coordinates and
+            // the inline editor cannot drift after a double-tap or pinch gesture.
+            enableDoubleTapZoom={!textEditMode}
             minScale={1}
-            maxScale={5}
+            maxScale={textEditMode ? 1 : 5}
             spacing={10}
             onLoadComplete={(numberOfPages) => { setPageCount(numberOfPages); setPdfError(''); }}
             onPageSingleTap={(page, x, y) => handlePdfTap(page, x, y)}

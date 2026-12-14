@@ -1,34 +1,55 @@
 # SG PDF Editor — implementation status
 
-Updated: 2026-12-11 (source-only UI and native-engine preparation)
+Updated: 2026-12-14
 
-## UI changes in source
-- Added a clean light theme as the default appearance.
-- Added a persistent light/dark theme switch in the home and PDF viewer headers.
-- Refreshed the workspace, cards, page stage, modals, and controls using a simple light palette.
-- Added a dedicated **Edit text** action in the PDF viewer.
+## Direct existing-text editing
 
-## Direct editing of existing PDF text
-- Added the Nutrient React Native SDK 4.5.1 dependency and Expo config plugin.
-- The viewer switches to NutrientView only when an Android licence key is provided and the Content Editor entitlement is explicitly enabled.
-- When enabled, the Edit text action enters native content-editing mode; users then double-tap an existing paragraph/text block to edit it.
-- The app does not apply its own font, size, or colour values to existing text. The native editor starts from the selected block's style where supported.
-- When the licence/entitlement is missing, the fallback viewer remains active and the Edit text action explains that direct text editing is not enabled. It does not fake an edit using overlay text.
+The custom Android engine is implemented in `modules/pdf-text-engine` using PDFBox-Android.
 
-## Native editor limitations and safeguards
-- Text content editing requires the Content Editor licence component and a writable PDF location.
-- Nutrient documents text editing as left-to-right (LTR) only. Scanned/image-only pages require OCR first.
-- Native editing exposes formatting controls; this React Native integration does not yet lock every font/style control against user changes. To preserve the source typography, leave those controls untouched.
-- Exact visual preservation depends on the PDF's embedded/available font data and needs real-file testing. Do not promise identical font rendering for every PDF.
-- The SDK's demo mode is limited and watermarked; it is not a production licence.
-- OCR (including Malayalam), secure redaction, arbitrary PDF image-object editing, DOCX/XLSX/PPTX conversion, advanced compression, password workflows, metadata editing and comparison remain unimplemented.
+It no longer relies on matching an extracted paragraph to a single raw PDF string. During page processing it records each decoded glyph and links it to:
+- The original page or Form XObject content stream.
+- The source text-show operator and the exact string or `TJ` array element.
+- The encoded byte range for that glyph.
+- The original PDF font resource, text size, horizontal scaling, character/word spacing, rendering mode and text colour.
+- The glyph's page-space position and advance.
 
-## Existing fallback tools
-- Native PDF viewer (react-native-pdf), recent history, local file import, merge, split, rotate, reorder, delete and insert pages.
-- Text/image overlays, visual cover-and-replace, highlights, typed signatures, watermarks, page numbers, AcroForm filling and images-to-PDF.
-- Visual cover/whiteout overlays are not secure redaction.
+Text extraction and editing use the same glyph trace, so tap geometry and source-byte mapping share one coordinate system. Rewriting changes the original encoded text operands and retains the source font resource; it does not cover the text with a white rectangle or draw the replacement in a generic font.
 
-## Build policy
-- The Android EAS build workflow is manual-dispatch only. No automatic build runs on pushes.
-- This branch contains source changes only. No build, APK/AAB generation, deployment, or workflow dispatch was started.
-- Build only after the user explicitly approves.
+The current engine can handle a selected, horizontal, single-style line fragmented across multiple `Tj` / `TJ` operations. It also traces separately positioned runs in one visual line, and can process text in a Form XObject when editing it cannot affect another reuse. A temporary output is saved, reopened, and checked for page count and the expected replacement text at the original page area before being finalized.
+
+## Deliberate safety limits
+
+The editor rejects cases it cannot yet prove safe, including:
+- A selection spanning multiple lines or mixed fonts, sizes, or colours.
+- Rotated or vertical text, right-to-left text, and mirrored/changing transforms.
+- Glyphs without usable Unicode mappings, or replacement characters the original font cannot encode.
+- A text line spanning multiple different content streams.
+- Reused Form XObject content where editing one appearance could change another.
+- Replacements that would require extreme spacing changes to fit the original line.
+
+Scanned/image-only text and vector-outlined lettering are not editable text. The app currently presents an on-page input overlay while editing; it is not yet a full paragraph-reflow editor. Text remains on the same line and is fitted to the original line advance when it can be done safely. Complex wrapping, arbitrary layout reconstruction and mixed-style paragraphs are not supported.
+
+## Native regression tests
+
+Tests in `modules/pdf-text-engine/android/src/test` cover:
+1. Replacing a visible line split across independent text-show operators.
+2. Saving and reopening the edited PDF, then checking its text and page count.
+3. Replacing a line split across text matrices while checking that following bold text remains at its original horizontal position.
+4. Rejecting a selection whose supplied text does not match the mapped glyphs.
+
+The Android diagnostics workflow is configured to run the native unit tests before the release APK compilation. The current CI result for the latest commit must be checked before treating those tests or the Android release build as passing.
+
+## Other PDF features
+
+Merge and split continue to use pdf-lib. The existing home screen, viewer and three initial release workflows are retained. The app's source file is never overwritten by a text edit; an edited output is created separately. Visual cover/whiteout overlays are not secure redaction.
+
+## Remaining acceptance gates
+
+Do not merge or release this branch until all of the following are true:
+1. The latest native unit-test run passes.
+2. The Android release Gradle compile passes.
+3. The supplied multi-page business PDF is edited on an Android device, saved, closed and reopened successfully.
+4. The edited output is visually compared with the source for font appearance, colour, baseline, spacing and preservation of neighbouring table content.
+5. Repeated edits, deletion and a replacement that changes line length are checked on-device.
+
+The custom engine is a substantial step beyond the old single-string matcher, but it is not yet a universal Sejda-equivalent editor or production-verified for every PDF structure.
