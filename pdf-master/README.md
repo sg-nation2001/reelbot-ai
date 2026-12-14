@@ -12,15 +12,15 @@ The first release stays focused on three workflows:
 
 Imported source PDFs are kept unchanged. Editing and page operations create new files in the app-private documents folder.
 
-## Existing text editing: current implementation and limits
+## Existing text editing: custom glyph-level engine
 
-The Android text engine uses PDFBox-Android to extract visible text blocks and their approximate page coordinates, then edits the original page content stream.
+The Android `pdf-text-engine` module uses PDFBox-Android to trace rendered glyphs to their original page/Form XObject content-stream operands. It records the source text-show operator, exact encoded byte ranges, font resource, text state, colour, glyph position and advance. It edits the source PDF text operators instead of using a white cover and substitute-font redraw.
 
-The current replacement implementation can edit a selected text string only when it maps unambiguously to one text operand in a top-level page content stream (`Tj` or one `TJ` array element). It attempts to keep the original font resource and compensate for the changed text width.
+The engine can replace a selected horizontal, single-style line even when it is fragmented across multiple `Tj` / `TJ` operators or separately positioned runs. It retains the original font resource and measures the replacement against the selected line's original advance. A saved edit is written to a temporary file, reopened, and checked for page count and the expected replacement text at the original page location before it is accepted.
 
-It may reject text split across multiple PDF operations, repeated ambiguous strings, text stored in nested Form XObjects, outlined/vector text, scanned pages, and replacement characters not supported by the embedded font. This guard protects the user's document from accidental edits elsewhere on the page. The engine is **not yet equivalent to Sejda** and has not yet passed complete Android device acceptance tests.
+The editor deliberately rejects selections it cannot safely preserve: multi-line or mixed-style selections, rotated/vertical or right-to-left text, unsupported font encodings, a line spanning separate content streams, reused Form XObject content, and replacements requiring extreme spacing adjustments. Scanned pages and vector-outlined text do not provide editable glyphs.
 
-The saved native edit is reopened and checked for page count and the expected text. This is a basic integrity check, not a guarantee that every visual detail, spacing value, or line wrap is preserved. Exact appearance depends on the source PDF structure and its fonts.
+The UI uses an on-page text input overlay while the user types. The saved PDF is modified at the native content-stream level; the input overlay itself is not embedded in the output. This is not yet a full paragraph reflow engine, and arbitrary line wrapping or mixed-style paragraphs are not supported. The custom engine is not yet universal Sejda-equivalent; Android device acceptance is still required.
 
 ## Save and split safeguards
 
@@ -58,26 +58,9 @@ Scanned pages need OCR before their text can be edited. Text converted to vector
 Imported PDFs and generated outputs are stored inside the app's private documents directory. The original imported PDF is not overwritten by the editing workflows.
 
 
-## Custom inline PDF text engine
+## Native regression tests
 
-The `pdf-text-engine` Android module uses PDFBox-Android to trace rendered glyphs back to the original PDF content-stream operands. It records the source stream, text-show operator, string/TJ-array element, byte range, font, text state, colour and glyph position. Editing rewrites the original encoded text operands rather than painting a white rectangle and drawing substitute text.
-
-The engine is designed to replace a selected horizontal, single-style text line even when that line is fragmented across multiple `Tj` / `TJ` text-show operations. It can also trace text inside a Form XObject when that form is used only once. It preserves the source font resource and uses PDF text positioning adjustments to fit a replacement to the selected line's measured advance.
-
-### Regression tests
-
-Native unit tests under `modules/pdf-text-engine/android/src/test` exercise:
-- A visible line split across multiple independent text-show operators.
-- Save/edit extraction checks and page-count integrity.
-- Rejection of a text selection that does not map to the selected glyphs.
-
-The Android diagnostics workflow runs these tests before compiling the release APK.
-
-### Known unsupported cases
-
-This is a custom PDF content editor, not a complete universal PDF layout engine yet. It deliberately rejects cases it cannot safely preserve, including multi-line selections, mixed-font or mixed-colour selections, vertical/rotated text, unsupported font encodings, ambiguous/reused form content, and replacement text that would require extreme spacing changes. Scanned/image-only pages and vector-outlined text do not contain editable text glyphs.
-
-The UI provides an on-page text input overlay positioned over the selected line. The saved PDF is edited at the content-stream level; the overlay itself is not embedded into the output. Device testing is still required to validate tap alignment, fonts, spacing, and the supplied salary-slip PDF.
+Tests in `modules/pdf-text-engine/android/src/test` cover text split across multiple text-show operators, save/reopen persistence, preserving a following differently styled run after editing across text matrices, and rejection of mismatched selections. The diagnostics workflow runs these tests before the Android release compile.
 
 ### Local Windows release build
 
