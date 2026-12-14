@@ -437,6 +437,13 @@ export default function App() {
     try {
       setBusy(true); setBusyText('Detecting text on this page…');
       const data = await extractPdfTextPage(currentDoc.uri, pageNo);
+      if (Number(data.pageRotation || 0) % 360 !== 0) {
+        Alert.alert(
+          'Rotate this page first',
+          'The custom text editor currently needs a page in its normal orientation so text selection remains accurate.'
+        );
+        return;
+      }
       setTextPageData(data); setTextEditMode(true);
       Alert.alert('Text selection is on', data.blocks?.length
         ? 'Tap directly on an existing text line to edit it. Scanned/image-only pages have no selectable text.'
