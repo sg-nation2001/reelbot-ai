@@ -50,7 +50,7 @@ class PdfInlineTextEngineTest {
       // A font change separates this run from the selected plain text without
       // resetting the text matrix. It should remain at its original position.
       stream.setFont(PDType1Font.HELVETICA_BOLD, 12f)
-      stream.showText(" TOTAL")
+      stream.showText("TOTAL")
       stream.endText()
     }
     return document
