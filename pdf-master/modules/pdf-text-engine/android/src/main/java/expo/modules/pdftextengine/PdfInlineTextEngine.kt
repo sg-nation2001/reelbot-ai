@@ -345,13 +345,17 @@ internal object PdfInlineTextEngine {
       } else 0f
       val horizontal = !font.isVertical &&
         abs(renderingMatrix.getValue(0, 1)) < max(0.5f, abs(renderingMatrix.getValue(0, 0)) * 0.025f)
-      val colorKey = try {
+      val nonStrokingColor = try {
         graphicsState.nonStrokingColor.components.joinToString(",") {
           "%.4f".format(Locale.US, it)
         }
-      } catch (_: Exception) {
-        "unknown"
-      }
+      } catch (_: Exception) { "unknown" }
+      val strokingColor = try {
+        graphicsState.strokingColor.components.joinToString(",") {
+          "%.4f".format(Locale.US, it)
+        }
+      } catch (_: Exception) { "unknown" }
+      val colorKey = "fill=$nonStrokingColor;stroke=$strokingColor"
 
       glyphs.add(
         GlyphRecord(
@@ -522,6 +526,21 @@ internal object PdfInlineTextEngine {
       throw IllegalArgumentException("The selected line could not be matched to the PDF's encoded glyphs. Select one complete text line.")
     }
 
+    val selectedSequences = selected.map { it.sequence }.toHashSet()
+    val firstOrigin = selected.minOf { it.originX }
+    val lastOrigin = selected.maxOf { it.originX }
+    val averageBaseline = selected.map { (it.top + it.bottom) / 2f }.average().toFloat()
+    val lineTolerance = max(3f, selected.map { it.fontSize }.average().toFloat() * 0.45f)
+    val omittedGlyph = engine.glyphs.any { glyph ->
+      glyph.sequence !in selectedSequences &&
+        abs((glyph.top + glyph.bottom) / 2f - averageBaseline) <= lineTolerance &&
+        glyph.originX > firstOrigin + 0.25f &&
+        glyph.originX < lastOrigin - 0.25f
+    }
+    if (omittedGlyph) {
+      throw IllegalArgumentException("The selected area contains another character between its first and last glyph. Select the complete text line to avoid changing unrelated content.")
+    }
+
     val centerYs = selected.map { (it.top + it.bottom) / 2f }
     val lineSpread = (centerYs.maxOrNull() ?: 0f) - (centerYs.minOrNull() ?: 0f)
     val averageSize = selected.map { it.fontSize }.average().toFloat()
@@ -578,7 +597,8 @@ internal object PdfInlineTextEngine {
     value.filterNot { it.isWhitespace() || it == '\u00ad' || it == '\u200b' }
 
   private fun sameStyle(a: GlyphRecord, b: GlyphRecord): Boolean {
-    return a.font.javaClass == b.font.javaClass &&
+    return a.font.cosObject === b.font.cosObject &&
+      a.font.javaClass == b.font.javaClass &&
       a.fontName == b.fontName &&
       abs(a.fontSize - b.fontSize) < 0.15f &&
       abs(a.horizontalScaling - b.horizontalScaling) < 0.002f &&
