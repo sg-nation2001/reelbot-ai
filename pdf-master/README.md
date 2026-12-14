@@ -36,10 +36,10 @@ From the `pdf-master` folder in VS Code terminal:
 
 ```powershell
 npm install
-npx expo prebuild --platform android --no-install
-cd android
-.\gradlew.bat :app:assembleRelease
+npm run build:android:local
 ```
+
+The local build command does not invoke EAS. It runs Expo prebuild and the Android Gradle release task on your Windows PC.
 
 The APK is generated under:
 
