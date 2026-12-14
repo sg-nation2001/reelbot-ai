@@ -56,3 +56,36 @@ Scanned pages need OCR before their text can be edited. Text converted to vector
 ## Storage
 
 Imported PDFs and generated outputs are stored inside the app's private documents directory. The original imported PDF is not overwritten by the editing workflows.
+
+
+## Custom inline PDF text engine
+
+The `pdf-text-engine` Android module uses PDFBox-Android to trace rendered glyphs back to the original PDF content-stream operands. It records the source stream, text-show operator, string/TJ-array element, byte range, font, text state, colour and glyph position. Editing rewrites the original encoded text operands rather than painting a white rectangle and drawing substitute text.
+
+The engine is designed to replace a selected horizontal, single-style text line even when that line is fragmented across multiple `Tj` / `TJ` text-show operations. It can also trace text inside a Form XObject when that form is used only once. It preserves the source font resource and uses PDF text positioning adjustments to fit a replacement to the selected line's measured advance.
+
+### Regression tests
+
+Native unit tests under `modules/pdf-text-engine/android/src/test` exercise:
+- A visible line split across multiple independent text-show operators.
+- Save/edit extraction checks and page-count integrity.
+- Rejection of a text selection that does not map to the selected glyphs.
+
+The Android diagnostics workflow runs these tests before compiling the release APK.
+
+### Known unsupported cases
+
+This is a custom PDF content editor, not a complete universal PDF layout engine yet. It deliberately rejects cases it cannot safely preserve, including multi-line selections, mixed-font or mixed-colour selections, vertical/rotated text, unsupported font encodings, ambiguous/reused form content, and replacement text that would require extreme spacing changes. Scanned/image-only pages and vector-outlined text do not contain editable text glyphs.
+
+The UI provides an on-page text input overlay positioned over the selected line. The saved PDF is edited at the content-stream level; the overlay itself is not embedded into the output. Device testing is still required to validate tap alignment, fonts, spacing, and the supplied salary-slip PDF.
+
+### Local Windows release build
+
+From `pdf-master`:
+
+```powershell
+npm install
+npm run build:android:local
+```
+
+This uses local Expo prebuild and Gradle on the PC; it does not invoke Expo EAS.
