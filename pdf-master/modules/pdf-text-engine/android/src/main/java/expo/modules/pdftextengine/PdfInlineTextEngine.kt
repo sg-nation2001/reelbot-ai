@@ -100,6 +100,7 @@ internal object PdfInlineTextEngine {
   private data class OperandChange(
     val operandIndex: Int,
     val arrayElementIndex: Int?,
+    val positionEpoch: Int,
     val originalBytes: ByteArray,
     val ranges: List<EditRange>
   )
@@ -571,10 +572,6 @@ internal object PdfInlineTextEngine {
     if (lineSpread > max(3f, averageSize * 0.45f)) {
       throw IllegalArgumentException("Select one text line at a time. The selected area contains multiple lines.")
     }
-    if (selected.map { it.positionEpoch }.distinct().size != 1) {
-      throw IllegalArgumentException("The selected line is split across separately positioned text objects. The custom editor cannot safely join those objects yet.")
-    }
-
     val first = selected.first()
     if (selected.any { !sameStyle(first, it) }) {
       throw IllegalArgumentException("This selection contains mixed fonts, sizes or colours. Select a single consistently styled line.")
@@ -752,6 +749,7 @@ internal object PdfInlineTextEngine {
         OperandChange(
           operandIndex = sourceKey.operandIndex,
           arrayElementIndex = sourceKey.arrayElementIndex,
+          positionEpoch = sourceGlyphs.first().positionEpoch,
           originalBytes = originalBytes,
           ranges = ranges
         )
@@ -819,7 +817,11 @@ internal object PdfInlineTextEngine {
           output.addAll(arguments)
           output.add(token)
         } else {
-          val textArray = buildChangedTextArray(token.name, arguments, operatorChanges, changes.replacementElements)
+          val replacementEpoch = selectedReplacementEpoch(changes)
+          val textArray = buildChangedTextArray(
+            token.name, arguments, operatorChanges,
+            changes.replacementElements, replacementEpoch
+          )
           when (token.name) {
             "Tj", "TJ" -> {
               output.add(textArray)
@@ -869,11 +871,20 @@ internal object PdfInlineTextEngine {
     }
   }
 
+  private fun selectedReplacementEpoch(changes: StreamChanges): Int {
+    return changes.byOperator.values.flatten()
+      .flatMap { it.ranges }
+      .firstOrNull { it.insertReplacement }
+      ?.let { range -> range.glyphs.first().positionEpoch }
+      ?: throw IllegalArgumentException("The original text insertion point could not be identified.")
+  }
+
   private fun buildChangedTextArray(
     operatorName: String,
     arguments: List<COSBase>,
     changes: List<OperandChange>,
-    replacementElements: List<COSBase>
+    replacementElements: List<COSBase>,
+    replacementEpoch: Int
   ): COSArray {
     val result = COSArray()
 
@@ -883,7 +894,7 @@ internal object PdfInlineTextEngine {
           ?: throw IllegalArgumentException("This text operator has an ambiguous edit mapping.")
         val original = (arguments.getOrNull(change.operandIndex) as? COSString)?.bytes
           ?: throw IllegalArgumentException("The original PDF text string could not be found.")
-        appendRewrittenString(result, original, change, replacementElements)
+        appendRewrittenString(result, original, change, replacementElements, replacementEpoch)
       }
       "\"" -> {
         val change = changes.singleOrNull()
@@ -916,7 +927,7 @@ internal object PdfInlineTextEngine {
           } else {
             val bytes = (item as? COSString)?.bytes
               ?: throw IllegalArgumentException("The original PDF TJ element is not a text string.")
-            appendRewrittenString(result, bytes, change, replacementElements)
+            appendRewrittenString(result, bytes, change, replacementElements, replacementEpoch)
           }
         }
       }
@@ -929,7 +940,8 @@ internal object PdfInlineTextEngine {
     output: COSArray,
     originalBytes: ByteArray,
     change: OperandChange,
-    replacementElements: List<COSBase>
+    replacementElements: List<COSBase>,
+    replacementEpoch: Int
   ) {
     var cursor = 0
     for (range in change.ranges.sortedBy { it.start }) {
@@ -942,9 +954,12 @@ internal object PdfInlineTextEngine {
 
       if (range.insertReplacement && replacementElements.isNotEmpty()) {
         replacementElements.forEach { output.add(it) }
-      } else if (replacementElements.isEmpty()) {
-        // A deletion has no replacement width. Advance the text matrix by the
-        // removed glyphs' original width so later, unselected PDF text stays put.
+      } else if (replacementElements.isEmpty() || change.positionEpoch != replacementEpoch) {
+        // For a deletion, preserve the original advance. For a replacement
+        // that spans separately positioned text objects, restore the advance
+        // of each later object so any unselected suffix in that object stays
+        // at its original position. Runs in the insertion epoch need no
+        // compensation because the replacement already spans the whole line.
         appendPositionCompensation(output, range)
       }
       cursor = range.end
