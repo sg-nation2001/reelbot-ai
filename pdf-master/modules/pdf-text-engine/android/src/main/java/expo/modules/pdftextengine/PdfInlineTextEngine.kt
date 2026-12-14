@@ -273,21 +273,18 @@ internal object PdfInlineTextEngine {
     ) {
       val source = activeTextSource
       val span = activeByteSpans.getOrNull(activeByteSpanIndex++)
-      if (source == null || span == null) {
-        super.showGlyph(textRenderingMatrix, font, code, unicode, displacement)
-        return
-      }
+      if (source == null || span == null) return
       recordGlyph(
         source = source,
         byteStart = span.first,
         byteEnd = span.second,
         unicode = unicode,
+        code = code,
         font = font,
         textState = graphicsState.textState,
         renderingMatrix = textRenderingMatrix,
         displacement = displacement
       )
-      super.showGlyph(textRenderingMatrix, font, code, unicode, displacement)
     }
 
     private fun recordGlyph(
@@ -295,6 +292,7 @@ internal object PdfInlineTextEngine {
       byteStart: Int,
       byteEnd: Int,
       unicode: String?,
+      code: Int,
       font: PDFont,
       textState: PDTextState,
       renderingMatrix: Matrix,
@@ -333,7 +331,7 @@ internal object PdfInlineTextEngine {
       val bottom = crop.upperRightY - minY
 
       val horizontalScaling = textState.horizontalScaling / 100f
-      val inputWordSpacing = if (unicode == " ") textState.wordSpacing else 0f
+      val inputWordSpacing = if (byteEnd - byteStart == 1 && code == 32) textState.wordSpacing else 0f
       val advance = if (font.isVertical) {
         displacement.y * textState.fontSize + textState.characterSpacing + inputWordSpacing
       } else {
