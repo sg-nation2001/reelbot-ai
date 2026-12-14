@@ -497,7 +497,7 @@ export default function App() {
         width: String(hit.width / data.pageWidth * 100), height: String(Math.max(hit.height, hit.fontSize || 12) / data.pageHeight * 100),
         fontSize: String(Math.max(5, Number(hit.fontSize) || 12)),
         fontFamily: hit.fontFamily || (/times/i.test(hit.fontName || '') ? 'TimesRoman' : /courier/i.test(hit.fontName || '') ? 'Courier' : 'Helvetica'),
-        bold: !!hit.bold, italic: !!hit.italic, color: '#202633'
+        bold: !!hit.bold, italic: !!hit.italic, color: hit.color || '#202633'
       }));
       setActiveTool('existingText');
     } catch (error) {
