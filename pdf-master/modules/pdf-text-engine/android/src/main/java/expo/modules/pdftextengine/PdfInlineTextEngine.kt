@@ -58,6 +58,7 @@ internal object PdfInlineTextEngine {
 
   private data class GlyphRecord(
     val sequence: Int,
+    val positionEpoch: Int,
     val unicode: String?,
     val source: TextSource,
     val byteStart: Int,
@@ -112,6 +113,7 @@ internal object PdfInlineTextEngine {
     private val streamFrames = ArrayDeque<StreamFrame>()
     private val operationFrames = ArrayDeque<OperationFrame>()
     private var activeTextSource: TextSource? = null
+    private var positionEpoch = 0
 
     override fun processPage(page: PDPage) {
       streamFrames.addLast(StreamFrame(page))
@@ -134,6 +136,10 @@ internal object PdfInlineTextEngine {
     }
 
     override fun processOperator(operator: Operator, arguments: MutableList<COSBase>) {
+      if (operator.name == "BT" || operator.name == "Tm" ||
+        operator.name == "Td" || operator.name == "TD" || operator.name == "T*") {
+        positionEpoch += 1
+      }
       val stream = streamFrames.peekLast()
       if (stream == null) {
         super.processOperator(operator, arguments)
@@ -332,6 +338,7 @@ internal object PdfInlineTextEngine {
       glyphs.add(
         GlyphRecord(
           sequence = glyphs.size,
+          positionEpoch = positionEpoch,
           unicode = unicode,
           source = source,
           byteStart = byteStart,
@@ -405,10 +412,14 @@ internal object PdfInlineTextEngine {
       throw IllegalArgumentException("The selected line could not be matched to the PDF's encoded glyphs. Select one complete text line.")
     }
 
-    val verticalSpread = (selected.maxOf { it.bottom } - selected.minOf { it.top })
+    val centerYs = selected.map { (it.top + it.bottom) / 2f }
+    val lineSpread = (centerYs.maxOrNull() ?: 0f) - (centerYs.minOrNull() ?: 0f)
     val averageSize = selected.map { it.fontSize }.average().toFloat()
-    if (verticalSpread > max(averageSize * 2.4f, height.toFloat() * 1.55f)) {
+    if (lineSpread > max(3f, averageSize * 0.45f)) {
       throw IllegalArgumentException("Select one text line at a time. The selected area contains multiple lines.")
+    }
+    if (selected.map { it.positionEpoch }.distinct().size != 1) {
+      throw IllegalArgumentException("The selected line is split across separately positioned text objects. The custom editor cannot safely join those objects yet.")
     }
 
     val first = selected.first()
@@ -752,13 +763,11 @@ internal object PdfInlineTextEngine {
         output.add(COSString(originalBytes.copyOfRange(cursor, range.start)))
       }
 
-      if (range.insertReplacement) {
-        if (replacementElements.isNotEmpty()) {
-          replacementElements.forEach { output.add(it) }
-        } else {
-          appendPositionCompensation(output, range)
-        }
-      } else {
+      if (range.insertReplacement && replacementElements.isNotEmpty()) {
+        replacementElements.forEach { output.add(it) }
+      } else if (replacementElements.isEmpty()) {
+        // A deletion has no replacement width. Advance the text matrix by the
+        // removed glyphs' original width so later, unselected PDF text stays put.
         appendPositionCompensation(output, range)
       }
       cursor = range.end
