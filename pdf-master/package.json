@@ -9,7 +9,9 @@
     "web": "expo start --web",
     "build:preview": "eas build --platform android --profile preview",
     "build:production": "eas build --platform android --profile production",
-    "assets:icon": "node scripts/generate-icon.mjs"
+    "assets:icon": "node scripts/generate-icon.mjs",
+    "prebuild:android": "expo prebuild --platform android --no-install",
+    "build:android:local": "expo prebuild --platform android --no-install && cd android && gradlew.bat :app:assembleRelease"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",
