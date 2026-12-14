@@ -34,5 +34,10 @@
     "@types/react": "~19.1.10",
     "sharp": "^0.34.4",
     "typescript": "~5.9.2"
+  },
+  "expo": {
+    "autolinking": {
+      "nativeModulesDir": "./modules"
+    }
   }
 }
