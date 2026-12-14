@@ -114,6 +114,8 @@ internal object PdfInlineTextEngine {
     private val operationFrames = ArrayDeque<OperationFrame>()
     private var activeTextSource: TextSource? = null
     private var positionEpoch = 0
+    private var activeByteSpans: List<Pair<Int, Int>> = emptyList()
+    private var activeByteSpanIndex = 0
 
     override fun processPage(page: PDPage) {
       streamFrames.addLast(StreamFrame(page))
@@ -222,61 +224,63 @@ internal object PdfInlineTextEngine {
     }
 
     /**
-     * This follows PDFStreamEngine's own decoding and text-matrix update logic,
-     * adding the source byte offset before each glyph callback.
+     * Decode byte boundaries once, then let PDFBox execute the text-show
+     * operation itself. Its showGlyph callback supplies the exact text-rendering
+     * matrix and displacement used by the renderer, avoiding a second,
+     * potentially divergent reimplementation of PDF text positioning.
      */
     override fun showText(string: ByteArray) {
       val source = activeTextSource
         ?: throw IllegalArgumentException("A visible glyph could not be mapped to its original PDF text operation.")
-      val state = graphicsState
-      val textState = state.textState
-      val font = textState.font
+      val font = graphicsState.textState.font
         ?: throw IllegalArgumentException("The selected text has no active PDF font.")
-      val fontSize = textState.fontSize
-      val horizontalScaling = textState.horizontalScaling / 100f
-      val characterSpacing = textState.characterSpacing
+      val previousSpans = activeByteSpans
+      val previousIndex = activeByteSpanIndex
+      val spans = mutableListOf<Pair<Int, Int>>()
       val input = ByteArrayInputStream(string)
-      var byteOffset = 0
-
-      val parameters = Matrix(
-        fontSize * horizontalScaling, 0f,
-        0f, fontSize,
-        0f, textState.rise
-      )
-
+      var offset = 0
       while (input.available() > 0) {
         val before = input.available()
-        val code = font.readCode(input)
-        val codeLength = before - input.available()
-        if (codeLength <= 0) break
-        val start = byteOffset
-        byteOffset += codeLength
-
-        val unicode = font.toUnicode(code)
-        val wordSpacing = if (codeLength == 1 && code == 32) textState.wordSpacing else 0f
-        val renderingMatrix = parameters.multiply(getTextMatrix())
-          .multiply(state.currentTransformationMatrix)
-        if (font.isVertical) {
-          renderingMatrix.translate(font.getPositionVector(code))
+        font.readCode(input)
+        val length = before - input.available()
+        if (length <= 0) {
+          throw IllegalArgumentException("The PDF font returned an invalid character-code length.")
         }
-
-        val displacement = font.getDisplacement(code)
-        recordGlyph(
-          source, start, byteOffset, unicode, font, textState,
-          renderingMatrix, displacement, wordSpacing
-        )
-
-        val tx: Float
-        val ty: Float
-        if (font.isVertical) {
-          tx = 0f
-          ty = displacement.y * fontSize + characterSpacing + wordSpacing
-        } else {
-          tx = (displacement.x * fontSize + characterSpacing + wordSpacing) * horizontalScaling
-          ty = 0f
-        }
-        getTextMatrix().concatenate(Matrix.getTranslateInstance(tx, ty))
+        spans.add(Pair(offset, offset + length))
+        offset += length
       }
+      activeByteSpans = spans
+      activeByteSpanIndex = 0
+      try {
+        super.showText(string)
+      } finally {
+        activeByteSpans = previousSpans
+        activeByteSpanIndex = previousIndex
+      }
+    }
+
+    override fun showGlyph(
+      textRenderingMatrix: Matrix,
+      font: PDFont,
+      code: Int,
+      unicode: String?,
+      displacement: Vector
+    ) {
+      val source = activeTextSource
+        ?: throw IllegalArgumentException("The selected glyph has no source PDF text operation.")
+      val span = activeByteSpans.getOrNull(activeByteSpanIndex++)
+        ?: throw IllegalArgumentException("The PDF renderer returned an unexpected glyph sequence.")
+      recordGlyph(
+        source = source,
+        byteStart = span.first,
+        byteEnd = span.second,
+        unicode = unicode,
+        font = font,
+        textState = graphicsState.textState,
+        renderingMatrix = textRenderingMatrix,
+        displacement = displacement
+      )
+      super.showGlyph(textRenderingMatrix, font, code, unicode, displacement)
     }
 
     private fun recordGlyph(
@@ -287,8 +291,7 @@ internal object PdfInlineTextEngine {
       font: PDFont,
       textState: PDTextState,
       renderingMatrix: Matrix,
-      displacement: Vector,
-      wordSpacing: Float
+      displacement: Vector
     ) {
       val page = getCurrentPage() ?: return
       val crop = page.cropBox
@@ -323,10 +326,11 @@ internal object PdfInlineTextEngine {
       val bottom = crop.upperRightY - minY
 
       val horizontalScaling = textState.horizontalScaling / 100f
+      val inputWordSpacing = if (byteEnd - byteStart == 1 && unicode == " ") textState.wordSpacing else 0f
       val advance = if (font.isVertical) {
-        displacement.y * textState.fontSize + textState.characterSpacing + wordSpacing
+        displacement.y * textState.fontSize + textState.characterSpacing + inputWordSpacing
       } else {
-        (displacement.x * textState.fontSize + textState.characterSpacing + wordSpacing) * horizontalScaling
+        (displacement.x * textState.fontSize + textState.characterSpacing + inputWordSpacing) * horizontalScaling
       }
       val horizontal = !font.isVertical &&
         abs(renderingMatrix.getValue(0, 1)) < max(0.5f, abs(renderingMatrix.getValue(0, 0)) * 0.025f)
