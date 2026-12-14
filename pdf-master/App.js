@@ -52,6 +52,24 @@ function prettySize(bytes) {
 function cleanTitle(name) {
   return (name || 'Document.pdf').replace(/\.pdf$/i, '');
 }
+
+function friendlyPdfError(error) {
+  const raw = String(error?.message || 'The PDF operation could not be completed.');
+  const causeMarker = raw.lastIndexOf('Caused by:');
+  let message = causeMarker >= 0 ? raw.slice(causeMarker + 'Caused by:'.length).trim() : raw;
+  message = message.replace(/^(?:java\.[\w.]+|kotlin\.[\w.]+|Error):\s*/i, '').trim();
+
+  if (/cannot be safely edited as one text run|split across multiple|more than one PDF text operation/i.test(message)) {
+    return 'This text is split across multiple parts inside the PDF. The editor cannot safely replace it yet, so your original document has been left unchanged.';
+  }
+  if (/cannot encode one or more replacement characters/i.test(message)) {
+    return 'The original PDF font does not support one or more characters in the new text. Try characters supported by that font.';
+  }
+  if (/password|encrypt/i.test(message)) {
+    return 'This PDF is password-protected or encrypted. Open an unlocked copy to continue.';
+  }
+  return message.replace(/^Call to function '[^']+' has been rejected\.\s*/i, '') || 'The PDF operation could not be completed.';
+}
 function ActionButton({ title, icon, onPress, secondary = false, styles, C }) {
   return (
     <Pressable onPress={onPress} style={[styles.actionButton, secondary && styles.secondaryButton]}>
@@ -77,6 +95,7 @@ export default function App() {
   const [currentDoc, setCurrentDoc] = useState(null);
   const [recent, setRecent] = useState([]);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [busyText, setBusyText] = useState('Working on your PDF…');
   const [pageNo, setPageNo] = useState(1);
   const [pageCount, setPageCount] = useState(0);
@@ -212,14 +231,18 @@ export default function App() {
   };
 
   const withBusy = async (label, work) => {
-    if (busy) return;
+    // State updates are asynchronous; a ref prevents two rapid taps from
+    // starting overlapping writes against the same PDF.
+    if (busyRef.current) return;
+    busyRef.current = true;
     try {
       setBusy(true);
       setBusyText(label || 'Working on your PDF…');
       await work();
     } catch (e) {
-      Alert.alert('PDF operation failed', e?.message || 'The file could not be processed.');
+      Alert.alert('PDF operation failed', friendlyPdfError(e));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -331,8 +354,16 @@ export default function App() {
           output = await addPageNumbers(currentDoc.uri, Number(values.margin) || 28);
           name = 'Numbered PDF'; break;
         case 'split': {
-          const start = Math.max(1, parseInt(values.start, 10) || 1);
-          const end = Math.max(start, parseInt(values.end, 10) || start);
+          const startText = String(values.start ?? '').trim();
+          const endText = String(values.end ?? '').trim();
+          if (!/^\d+$/.test(startText) || !/^\d+$/.test(endText)) {
+            throw new Error('Enter whole page numbers for both the start and end of the split range.');
+          }
+          const start = Number(startText);
+          const end = Number(endText);
+          if (start < 1 || end < start || end > pageCount) {
+            throw new Error('Enter a valid split range between page 1 and page ' + pageCount + '.');
+          }
           const outputs = await splitPdf(currentDoc.uri, [{ start, end }]);
           output = outputs[0]; name = 'Pages ' + start + '-' + end; break;
         }
@@ -388,7 +419,8 @@ export default function App() {
   };
 
   const enterExistingTextEdit = async () => {
-    if (!currentDoc?.uri) return;
+    if (!currentDoc?.uri || busyRef.current) return;
+    busyRef.current = true;
     try {
       setBusy(true); setBusyText('Detecting text on this page…');
       const data = await extractPdfTextPage(currentDoc.uri, pageNo);
@@ -397,12 +429,15 @@ export default function App() {
         ? 'Tap directly on an existing text line to edit it. Scanned/image-only pages have no selectable text.'
         : 'No selectable text was found on this page. It may be a scanned image or contain outlined text.');
     } catch (error) {
-      Alert.alert('Text detection failed', error?.message || 'Could not read text positions from this PDF.');
-    } finally { setBusy(false); }
+      Alert.alert('Text detection failed', friendlyPdfError(error));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
   };
 
   const handlePdfTap = async (page, x, y) => {
-    if (!textEditMode || !currentDoc?.uri) return;
+    if (!textEditMode || !currentDoc?.uri || busyRef.current) return;
     try {
       const data = textPageData?.pageNumber === page ? textPageData : await extractPdfTextPage(currentDoc.uri, page);
       if (data !== textPageData) setTextPageData(data);
